@@ -9,10 +9,12 @@ HWP/HWPX 문서를 브라우저에서 열고, 고치고, 사무실의 여러 사
 ## 고객 PC에 깔기 (설치 파일)
 
 ```powershell
-npm run setup    # 화면 빌드 → 꾸러미(release\hwpRo) → release\hwpRo-setup-<판>.exe
+npm run setup    # 화면 빌드 → 꾸러미(<작업 폴더>\release\hwpRo) → <작업 폴더>\release\hwpRo-setup-<판>.exe
 npm run package  # 꾸러미만 (설치 파일 없이)
 ```
 
+- 결과는 저장소(OneDrive) 밖 작업 폴더의 `release`에 둔다(기본 `D:\work_hwpRo\release`, `HWPRO_WORK_DIR`·`HWPRO_RELEASE_DIR`로 바꿈). 새 판을 만들면 옛 판 설치 파일은 지운다.
+- 실제 기관 문서로 하는 시험 자료는 공개 저장소에 넣지 않고 작업 폴더의 `fixtures-private`에 둔다(`HWPRO_PRIVATE_FIXTURES`로 바꿈). 없으면 그 시험은 건너뛴다.
 - 판 번호는 `package.json`의 `version`이다. Inno Setup 6(`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`, 다른 곳이면 환경 변수 `HWPRO_ISCC`)과 Node 26 이상(`--build-sea`)이 필요하다.
 - 꾸러미의 서버는 exe 하나(`hwpRo.exe`, Node 단일 실행 파일)라 고객 PC에 Node가 필요 없다. 들머리는 `server/src/entry.ts`다. `--open`(기본: 켜고 브라우저)·`--start`(창 없이 켜기)·`--stop`·`--serve`(서버 자체)·`--backup`·`--clean`·`--reset-master`. 설정은 곁의 `settings.json`(설치 파일이 쓴다).
 - 아이콘은 `install/icon/hwpRo.svg`가 원본이다. 바꿨으면 `node install/make-icon.mjs`로 `hwpRo.ico`를 다시 만든다(exe·설치 파일·바로가기에 들어간다). 화면 탭 아이콘은 `web/public/favicon.svg`(같은 그림).

@@ -497,3 +497,5 @@
 - [x] [374] 라이선스: 설치 파일 docs\licenses(rhwp MIT·이음오피스 Apache-2.0·Node.js·CanvasKit·noble·OFL·GUST 전문, 한컴 공개 문서 고지·상표), 시작 메뉴 '저작권과 오픈소스 고지', 저장소 LICENSE(hwpRo 코드는 모든 권리 보유). 라이선스 전문이 없는 글꼴 3종(카페24 ×2, 행복고딕)은 설치판에서 뺌. 설명서 5-7 글꼴 더하기·11 저작권
 - [x] [375] [358] 다시: inert 는 iframe 안 문서가 스스로 잡는 초점을 막지 못했다(E2E 로그 a:'IFRAME', inert:true). 편집기 안 focusin 에서 그 자리로 바로 돌려줌 → 10번 연속 통과
 - [x] [376] GitHub 공개(2026-12-01): 실문서(fixtures/private)·deepRFP 자료(reference/, engine/deeprfp-rowbreak.bundle)를 빼고 이력 없는 첫 커밋 하나로. 기존 저장소는 사용자 결정으로 삭제하고 같은 이름 YU-DOSAM/hwpRo 를 공개로 새로 만듦. 빠진 파일은 이 PC 에만(.gitignore). 전체 이력 백업 D:\work_hwpRo\hwpRo-full-history-20261201.bundle. 작성자 메일은 GitHub 공개용 주소
+- [x] [377] 시험 때 생긴 방화벽 규칙 2개(hwpro.exe 공용 허용, release\hwpRo\hwpRo.exe) 지움(사용자 요청, 관리자 권한 창은 사용자가 허락)
+- [x] [378] 저장소(OneDrive) 용량 줄이기: 설치 파일 꾸러미·결과는 작업 폴더 D:\work_hwpRo\release 로(install/release-dir.mjs), 실문서 시험 자료는 D:\work_hwpRo\fixtures-private 로(server/test/helpers.ts fixtureUrl, 시험 수 그대로 373). 옛 이력 객체 정리(.git 81→33MB, 이력은 백업 bundle 에). test-results 지움. 648MB → 아래 기록

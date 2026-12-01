@@ -1,18 +1,19 @@
-// 설치 파일에 넣을 꾸러미를 만든다 → release/hwpRo. 서버는 exe 하나(Node 단일 실행 파일, 고객 PC 에 Node 를 깔지 않는다), 곁에 화면·엔진·사용 설명서·관리 명령 (bujaRo install/build-package.mjs 방식)
+// 설치 파일에 넣을 꾸러미를 만든다 → <작업 폴더>/release/hwpRo(install/release-dir.mjs). 서버는 exe 하나(Node 단일 실행 파일, 고객 PC 에 Node 를 깔지 않는다), 곁에 화면·엔진·사용 설명서·관리 명령 (bujaRo install/build-package.mjs 방식)
 //
 // 원본은 파일 자리를 「그 소스 파일 곁」(import.meta.url)으로 찾는다. 묶으면 그 자리가 사라지므로 소스마다의 import.meta.url 을
 // 「설치 폴더 안의 같은 상대 자리」로 바꿔 넣는다. 그래서 화면(dist/web·dist/studio)·엔진(vendor/rhwp/pkg/rhwp_bg.wasm) 자리는 저장소와 같다.
-// 쓰는 법: npm run package   (--debug: 줄이지 않은 release/hwpRo/server/hwpro.mjs 만 만들고 exe 는 안 만든다. node 로 돌려 원인 찾기용)
+// 쓰는 법: npm run package   (--debug: 줄이지 않은 <release>/hwpRo/server/hwpro.mjs 만 만들고 exe 는 안 만든다. node 로 돌려 원인 찾기용)
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as ResEdit from 'resedit';
 import { build } from 'rolldown';
+import { RELEASE } from './release-dir.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const OUT = resolve(ROOT, 'release/hwpRo');
-const WORK = resolve(ROOT, 'release/work');
+const OUT = resolve(RELEASE, 'hwpRo');
+const WORK = resolve(RELEASE, 'work');
 const DEBUG = process.argv.includes('--debug');
 
 if (!existsSync(resolve(ROOT, 'dist/web/index.html')) || !existsSync(resolve(ROOT, 'dist/web/manual.html')) || !existsSync(resolve(ROOT, 'dist/studio/index.html'))) {

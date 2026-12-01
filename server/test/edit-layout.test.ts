@@ -2,10 +2,11 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { loadEngine } from '../src/engine.ts';
+import { fixtureUrl } from './helpers.ts';
 
 const rhwp = loadEngine();
 type Doc = InstanceType<typeof rhwp.HwpDocument>;
-const POST = new URL('../../fixtures/private/post.hwpx', import.meta.url);
+const POST = fixtureUrl('private/post.hwpx');
 
 // 한 문단의 줄마다 시작 위치(x)를 쪽 텍스트 배치에서 뽑는다
 function lineStarts(doc: Doc, para: number): number[] {
@@ -53,7 +54,7 @@ describe.skipIf(!existsSync(POST))('편집 후 문단 모양 (post.hwpx 40번 �
   });
 });
 
-const NFDS = (name: string) => new URL(`../../fixtures/private/nfds-rfp-${name}.hwpx`, import.meta.url);
+const NFDS = (name: string) => fixtureUrl(`private/nfds-rfp-${name}.hwpx`);
 
 describe.skipIf(!existsSync(NFDS('original')))('사용자 보고 문서 (소방청 RFP 39번 문단, ❍ 글머리 + 내어쓰기 -40.1pt)', () => {
   const open = (name: string) => new rhwp.HwpDocument(new Uint8Array(readFileSync(NFDS(name))));
@@ -82,7 +83,7 @@ describe('편집 후 줄 수 유지 (문단 끝에서 글자를 넣었다 지우
     ['private/nfds-rfp-original.hwpx', [64, 163, 166, 242, 281, 288, 289]],
   ] as const;
   for (const [name, paras] of cases) {
-    const url = new URL(`../../fixtures/${name}`, import.meta.url);
+    const url = fixtureUrl(name);
     it.skipIf(!existsSync(url)).each(paras)(`${name} %i번 문단`, (para) => {
       const doc = new rhwp.HwpDocument(new Uint8Array(readFileSync(url)));
       const before = lineStarts(doc, para);
@@ -97,7 +98,7 @@ describe('편집 후 줄 수 유지 (문단 끝에서 글자를 넣었다 지우
 // 그대로인지 본다. 줄 수가 달라지는 문제(줄 나눔 폭 차이)는 별개라서 위치 종류만 비교한다.
 describe('편집 후 들여쓰기·내어쓰기 유지 (문서 전체 훑기)', () => {
   const docs = ['samples', 'private'].flatMap((dir) => {
-    const url = new URL(`../../fixtures/${dir}/`, import.meta.url);
+    const url = new URL('.', fixtureUrl(`${dir}/x`)); // 그 폴더
     if (!existsSync(url)) return [];
     return readdirSync(url)
       .filter((f) => /\.hwpx?$/i.test(f) && !f.includes('-password-') && f !== 'broken.hwp' && !f.includes('edited'))

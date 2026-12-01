@@ -2,6 +2,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { loadEngine } from '../src/engine.ts';
+import { fixtureUrl } from './helpers.ts';
 
 const rhwp = loadEngine();
 type Doc = InstanceType<typeof rhwp.HwpDocument>;
@@ -33,7 +34,7 @@ function controlCounts(doc: Doc): Record<string, number> {
 }
 
 const docs = ['samples', 'private'].flatMap((dir) => {
-  const url = new URL(`../../fixtures/${dir}/`, import.meta.url);
+  const url = new URL('.', fixtureUrl(`${dir}/x`)); // 그 폴더 (private 는 작업 폴더의 fixtures-private)
   if (!existsSync(url)) return [];
   return readdirSync(url)
     .filter((f) => /\.hwpx?$/i.test(f) && !f.includes('-password-') && f !== 'broken.hwp')

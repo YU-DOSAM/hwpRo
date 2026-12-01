@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { loadEngine } from '../src/engine.ts';
+import { fixtureUrl } from './helpers.ts';
 
 const rhwp = loadEngine();
 type Doc = InstanceType<typeof rhwp.HwpDocument>;
@@ -46,7 +47,7 @@ function changedPages(bytes: Uint8Array, para: number): { before: number; after:
   return { before, after, pages };
 }
 
-const file = (rel: string) => new URL(`../../fixtures/${rel}`, import.meta.url);
+const file = (rel: string) => fixtureUrl(rel);
 
 // 알려진 차이(2026-11-05 이 PC 빌드). 이 밖의 쪽이 달라지면 실패한다
 // - SO-SUEOP 103: 고친 문단의 줄 끝 글자 하나가 다음 줄로 (알려진 한계 180)

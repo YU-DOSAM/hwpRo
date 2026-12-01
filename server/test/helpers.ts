@@ -2,10 +2,17 @@
 import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import type { Config } from '../src/config.ts';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { loadConfig, type Config } from '../src/config.ts';
 
 export const fixture = (name: string) => new URL(`../../fixtures/samples/${name}`, import.meta.url);
+
+// 실제 기관 문서(공개 저장소에 넣지 않음)는 작업 폴더의 fixtures-private 에 둔다(HWPRO_PRIVATE_FIXTURES 로 바꿈). 없으면 그 시험은 건너뛴다
+export const PRIVATE_FIXTURES = process.env.HWPRO_PRIVATE_FIXTURES || join(dirname(loadConfig().docsRoot), 'fixtures-private');
+/** 'samples/…' 는 저장소, 'private/…' 는 작업 폴더의 fixtures-private */
+export const fixtureUrl = (rel: string) =>
+  rel.startsWith('private/') ? pathToFileURL(join(PRIVATE_FIXTURES, rel.slice('private/'.length))) : new URL(`../../fixtures/${rel}`, import.meta.url);
 
 export function tempConfig(overrides: Partial<Config> = {}): Config {
   const work = mkdtempSync(join(tmpdir(), 'hwpro-test-'));
