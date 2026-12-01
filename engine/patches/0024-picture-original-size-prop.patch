@@ -1,0 +1,63 @@
+From 07910972c80517c44dd4bbd0b87496d5829c1020 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Thu, 5 Nov 2026 17:21:56 +0900
+Subject: [PATCH] =?UTF-8?q?feat(picture):=20=EA=B7=B8=EB=A6=BC=20=EC=86=8D?=
+ =?UTF-8?q?=EC=84=B1=EC=97=90=EC=84=9C=20=EC=9B=90=EB=9E=98=20=ED=81=AC?=
+ =?UTF-8?q?=EA=B8=B0(originalWidth=C2=B7originalHeight)=EB=A5=BC=20?=
+ =?UTF-8?q?=EC=84=A4=EC=A0=95=ED=95=9C=EB=8B=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+다른 프로그램에서 붙인 그림은 넣을 때 표시 크기가 원래 크기가 되어 '원래 크기로'가 한컴과 달랐다. 자르기 없이 전체를 쓰던 그림은 자르기 기준 범위(img_dim·crop)도 새 원래 크기 전체로 옮겨, 속성 창이 차이를 잘라 낸 양으로 보이지 않게 한다. 그림 영역(네 꼭짓점)도 원래 크기 기준으로 옮긴다. 현재 크기로 두면 한컴이 그림을 현재/원래 배로 더 작게 그렸다(사용자 확인 2026-11-06).
+---
+ src/document_core/commands/object_ops/picture.rs | 33 ++++++++++++++++++++++++
+ 1 file changed, 33 insertions(+)
+
+diff --git a/src/document_core/commands/object_ops/picture.rs b/src/document_core/commands/object_ops/picture.rs
+index 7209499cf..5095e5e4e 100644
+--- a/src/document_core/commands/object_ops/picture.rs
++++ b/src/document_core/commands/object_ops/picture.rs
+@@ -1182,6 +1182,39 @@ impl DocumentCore {
+             Self::set_picture_crop_from_ui_amounts(pic, left, top, right, bottom);
+         }
+ 
++        // [hwpRo] 원래 크기(그림 속성의 '원래 크기'). 다른 프로그램에서 붙인 그림은 넣을 때 표시 크기가 원래 크기가 되어
++        // '원래 크기로'가 한컴과 달랐다. 자르기 없이 전체를 쓰던 그림은 자르기 기준 범위(img_dim·crop)도 새 원래 크기 전체로 옮긴다
++        // (그대로 두면 속성 창이 원래 크기와의 차이를 '잘라 낸 양'으로 보였다)
++        let original_w = json_u32(props_json, "originalWidth");
++        let original_h = json_u32(props_json, "originalHeight");
++        if original_w.is_some() || original_h.is_some() {
++            let whole = match pic.crop_reference_size() {
++                Some((w, h)) => {
++                    pic.crop.left <= 0 && pic.crop.top <= 0 && pic.crop.right >= w as i32 && pic.crop.bottom >= h as i32
++                }
++                None => false,
++            };
++            if let Some(v) = original_w {
++                pic.shape_attr.original_width = v;
++            }
++            if let Some(v) = original_h {
++                pic.shape_attr.original_height = v;
++            }
++            if whole {
++                let (w, h) = (pic.shape_attr.original_width, pic.shape_attr.original_height);
++                pic.img_dim = (w, h);
++                pic.crop.left = 0;
++                pic.crop.top = 0;
++                pic.crop.right = w as i32;
++                pic.crop.bottom = h as i32;
++                // 그림 영역(네 꼭짓점)도 원래 크기 기준으로. 한컴은 이 영역을 원래 크기 틀 안의 자리로 보고 현재 크기에 맞춰 그려,
++                // 현재 크기 그대로 두면 그림이 현재/원래 배(예: 0.59배)로 더 작게 보였다(한컴이 줄인 그림도 원래 크기 영역을 쓴다)
++                let (wi, hi) = (w as i32, h as i32);
++                pic.border_x = [0, 0, wi, 0];
++                pic.border_y = [wi, hi, 0, hi];
++            }
++        }
++
+         // 안쪽 여백 (그림 여백)
+         if let Some(v) = json_i16(props_json, "paddingLeft") {
+             pic.padding.left = v;
+-- 
+2.55.0.windows.5
+

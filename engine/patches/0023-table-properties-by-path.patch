@@ -1,0 +1,168 @@
+From f3d8cc9297cb92af1039584ca125272234a09025 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Thu, 5 Nov 2026 12:47:52 +0900
+Subject: [PATCH] =?UTF-8?q?feat(table):=20=EC=A4=91=EC=B2=A9=20=ED=91=9C?=
+ =?UTF-8?q?=20=EC=86=8D=EC=84=B1=20=EC=A1=B0=ED=9A=8C=C2=B7=EC=88=98?=
+ =?UTF-8?q?=EC=A0=95=20(getTablePropertiesByPath=C2=B7setTablePropertiesBy?=
+ =?UTF-8?q?Path)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+칸 안 문단에 든 중첩 표는 표 속성을 읽거나 바꿀 길이 없었다. 칸 경로(getTableDimensionsByPath 와 같은 형식)로 표를 찾아 setTableProperties 와 같은 값을 받는다. 기존 setTableProperties 는 같은 본문을 [문단, 표] 경로로 부른다.
+---
+ src/document_core/commands/table_ops.rs | 66 ++++++++++++++++++++++---
+ src/wasm_api.rs                         | 24 +++++++++
+ 2 files changed, 83 insertions(+), 7 deletions(-)
+
+diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
+index 53228b1..5c5f13a 100644
+--- a/src/document_core/commands/table_ops.rs
++++ b/src/document_core/commands/table_ops.rs
+@@ -2808,7 +2808,50 @@ impl DocumentCore {
+                 ))
+             }
+         };
++        self.table_properties_json(table)
++    }
++
++    /// [hwpRo] 칸 경로(중첩 표)로 가리킨 표의 속성을 조회한다. 경로 형식은 getTableDimensionsByPath 와 같다
++    pub(crate) fn get_table_properties_by_cell_path_native(
++        &self,
++        section_idx: usize,
++        parent_para_idx: usize,
++        path_json: &str,
++    ) -> Result<String, HwpError> {
++        let path = Self::parse_cell_path(path_json)?;
++        let table = self.resolve_table_by_path(section_idx, parent_para_idx, &path)?;
++        self.table_properties_json(table)
++    }
+ 
++    /// [hwpRo] 칸 경로(중첩 표)로 가리킨 표의 속성을 수정한다. 받는 값은 setTableProperties 와 같다
++    pub(crate) fn set_table_properties_by_cell_path_native(
++        &mut self,
++        section_idx: usize,
++        parent_para_idx: usize,
++        path_json: &str,
++        json: &str,
++    ) -> Result<String, HwpError> {
++        let cell_path = Self::parse_cell_path(path_json)?;
++        if cell_path.is_empty() {
++            return Err(HwpError::RenderError("경로가 비어있습니다".to_string()));
++        }
++        // 칸 경로 [(표, 칸 번호, 칸 문단)…, (표)] → 문서 경로 [문단, 표, 칸(행,열), 문단, …, 표]
++        let mut path = vec![PathSegment::Paragraph(parent_para_idx)];
++        for (i, &(ctrl_idx, cell_idx, cell_para_idx)) in cell_path.iter().enumerate() {
++            path.push(PathSegment::Control(ctrl_idx));
++            if i + 1 < cell_path.len() {
++                let table = self.resolve_table_by_path(section_idx, parent_para_idx, &cell_path[..=i])?;
++                let cell = table.cells.get(cell_idx).ok_or_else(|| {
++                    HwpError::RenderError(format!("경로[{}]: 셀 {} 범위 초과", i, cell_idx))
++                })?;
++                path.push(PathSegment::Cell(cell.row, cell.col));
++                path.push(PathSegment::Paragraph(cell_para_idx));
++            }
++        }
++        self.set_table_properties_at_path(section_idx, &path, json)
++    }
++
++    fn table_properties_json(&self, table: &crate::model::table::Table) -> Result<String, HwpError> {
+         let pb = match table.page_break {
+             crate::model::table::TablePageBreak::None => 0,
+             crate::model::table::TablePageBreak::CellBreak => 1,
+@@ -2954,6 +2997,17 @@ impl DocumentCore {
+         parent_para_idx: usize,
+         control_idx: usize,
+         json: &str,
++    ) -> Result<String, HwpError> {
++        let path = path_from_flat(parent_para_idx, control_idx);
++        self.set_table_properties_at_path(section_idx, &path, json)
++    }
++
++    /// [hwpRo] 문서 경로(최상위 표면 [문단, 표], 중첩 표면 칸을 거친 경로)로 가리킨 표의 속성을 수정한다
++    fn set_table_properties_at_path(
++        &mut self,
++        section_idx: usize,
++        path: &[PathSegment],
++        json: &str,
+     ) -> Result<String, HwpError> {
+         use super::super::helpers::{json_bool, json_i16, json_i32, json_str, json_u32, json_u8};
+ 
+@@ -2968,7 +3022,7 @@ impl DocumentCore {
+             .map(|(idx, s)| (idx as u8, s.para_shape_id, s.char_shape_id as u32))
+             .unwrap_or((0, 0, 0));
+ 
+-        let table = self.get_table_mut(section_idx, parent_para_idx, control_idx)?;
++        let table = self.get_table_by_path(section_idx, path)?;
+ 
+         if let Some(v) = json_i16(json, "cellSpacing") {
+             table.cell_spacing = v;
+@@ -3279,7 +3333,7 @@ impl DocumentCore {
+             || json.contains("\"centerLine\"");
+         if has_border_fill_change {
+             let new_bf_id = self.create_border_fill_from_json(json);
+-            let table = self.get_table_mut(section_idx, parent_para_idx, control_idx)?;
++            let table = self.get_table_by_path(section_idx, path)?;
+             table.border_fill_id = new_bf_id;
+             for cell in &mut table.cells {
+                 cell.border_fill_id = new_bf_id;
+@@ -3291,10 +3345,8 @@ impl DocumentCore {
+         // 중간 표 캡션 삭제 시 남은 표 번호가 한컴처럼 1부터 이어지도록 보장한다.
+         if caption_created || caption_changed {
+             crate::parser::assign_auto_numbers(&mut self.document);
+-            if let Some(crate::model::control::Control::Table(ref mut tbl)) =
+-                self.document.sections[section_idx].paragraphs[parent_para_idx]
+-                    .controls
+-                    .get_mut(control_idx)
++            if let Ok(tbl) =
++                navigate_path_to_table(&mut self.document.sections[section_idx].paragraphs, path)
+             {
+                 if let Some(ref mut cap) = tbl.caption {
+                     let available_width_hu = if matches!(
+@@ -3328,7 +3380,7 @@ impl DocumentCore {
+ 
+         if caption_created {
+             let char_offset = {
+-                let table = self.get_table_mut(section_idx, parent_para_idx, control_idx)?;
++                let table = self.get_table_by_path(section_idx, path)?;
+                 table.caption.as_ref().map_or(0, |c| {
+                     c.paragraphs.first().map_or(0, |p| p.text.chars().count())
+                 })
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 96a36d2..f571810 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -3509,6 +3509,30 @@ impl HwpDocument {
+         .map_err(|e| e.into())
+     }
+ 
++    /// [hwpRo] 경로 기반 표 속성 조회 (중첩 표). 경로 형식은 getTableDimensionsByPath 와 같다
++    #[wasm_bindgen(js_name = getTablePropertiesByPath)]
++    pub fn get_table_properties_by_path(
++        &self,
++        section_idx: u32,
++        parent_para_idx: u32,
++        path_json: &str,
++    ) -> Result<String, JsValue> {
++        self.get_table_properties_by_cell_path_native(section_idx as usize, parent_para_idx as usize, path_json)
++            .map_err(|e| e.into())
++    }
++
++    /// [hwpRo] 경로 기반 표 속성 수정 (중첩 표). 받는 값은 setTableProperties 와 같다
++    #[wasm_bindgen(js_name = setTablePropertiesByPath)]
++    pub fn set_table_properties_by_path(
++        &mut self,
++        section_idx: u32,
++        parent_para_idx: u32,
++        path_json: &str,
++        json: &str,
++    ) -> Result<String, JsValue> {
++        self.set_table_properties_by_cell_path_native(section_idx as usize, parent_para_idx as usize, path_json, json)
++            .map_err(|e| e.into())
++    }
+     /// 표의 모든 셀 bbox를 반환한다 (F5 셀 선택 모드용).
+     ///
+     /// 반환: JSON `[{cellIdx, row, col, rowSpan, colSpan, pageIndex, x, y, w, h}, ...]`
+-- 
+2.55.0.windows.5
+

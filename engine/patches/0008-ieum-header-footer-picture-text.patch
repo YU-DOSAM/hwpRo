@@ -1,0 +1,59 @@
+From 9b65c3b5ed0932e16dcab480b040acf5fdce6c5d Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Tue, 27 Oct 2026 02:51:08 +0000
+Subject: [PATCH 8/8] =?UTF-8?q?fix(layout):=20=EB=A8=B8=EB=A6=AC=EB=A7=90?=
+ =?UTF-8?q?=C2=B7=EA=BC=AC=EB=A6=AC=EB=A7=90=EC=9D=98=20=EB=96=A0=20?=
+ =?UTF-8?q?=EC=9E=88=EB=8A=94=20=EA=B7=B8=EB=A6=BC=20=EC=98=86=20=EA=B8=80?=
+ =?UTF-8?q?=EB=8F=84=20=EA=B7=B8=EB=A6=B0=EB=8B=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+그림 문단은 그림만 그리고 글을 건너뛰어 화면·PDF에서 글과 쪽 번호가 사라졌다.
+IeumOffice 패치 0017(Apache-2.0)과 원본 v0.8.7의 쪽 번호 경로를 옮긴 것이다.
+---
+ src/renderer/layout.rs | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 417875867..9ad9f321a 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -3885,6 +3885,7 @@ impl LayoutEngine {
+                 let comp = self.compose_header_footer_paragraph(para, page_number);
+                 if comp.tac_controls.is_empty() {
+                     // 머리말/꼬리말 내 Picture: header/footer area 기준 배치
++                    let text_y = y_offset;
+                     for (ci, ctrl) in para.controls.iter().enumerate() {
+                         if let Control::Picture(pic) = ctrl {
+                             if pic.common.treat_as_char {
+@@ -3931,6 +3932,26 @@ impl LayoutEngine {
+                             y_offset += pic_h;
+                         }
+                     }
++                    // 떠 있는 그림 옆의 글(쪽 번호 자동번호 포함)도 그린다. 종전엔 그림만 그리고
++                    // 문단 글을 건너뛰어 화면·PDF에서 사라졌다 (IeumOffice 0017, 원본 v0.8.7 의
++                    // 쪽 번호 경로를 일반 글까지 넓힌 것 — #7333).
++                    if !para.text.is_empty() {
++                        let text_end = self.layout_paragraph(
++                            tree,
++                            area_node,
++                            para,
++                            Some(&comp),
++                            styles,
++                            area,
++                            text_y,
++                            0,
++                            usize::MAX - i,
++                            None,
++                            None,
++                            None, // 머리말/꼬리말 컨텍스트 — wrap zone 무관
++                        );
++                        y_offset = y_offset.max(text_end);
++                    }
+                 } else {
+                     // TAC Picture: layout_paragraph에서 인라인 배치
+                     y_offset = self.layout_paragraph(
+-- 
+2.43.0
+

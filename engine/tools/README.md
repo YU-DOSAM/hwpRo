@@ -1,0 +1,22 @@
+# 엔진 조사 도구 (네이티브 예제)
+
+엔진을 고칠 때 쪽 수·줄 위치가 한컴과 맞는지 재는 도구다. `D:\work_hwpRo\engine-src` 의 `examples/` 에 복사해 네이티브로 빌드한다(첫 빌드 약 12분, 그 뒤 예제만 2분 안팎).
+
+```bash
+source engine/tools/cargoenv.sh
+cp engine/tools/hwpro_*.rs /d/work_hwpRo/engine-src/examples/
+cd /d/work_hwpRo/engine-src
+cargo +1.93.1 build --release --example hwpro_oracle --example hwpro_seg --example hwpro_pages --example hwpro_drift --locked
+```
+
+| 도구 | 하는 일 |
+|---|---|
+| `hwpro_oracle` | 엔진 저장소의 한글 정답지 쪽 수 표(`tests/fixtures/oracle_page_count_baseline.tsv`)의 문서마다 지금 쪽 수를 찍는다. 인자로 확장자(`hwpx`, `.hwp`)를 주면 거른다. 고치기 전후 결과를 `join` 으로 견준다(패치 0032: HWPX 212건 195→197) |
+| `hwpro_seg` | 문단별 저장 줄 정보(파서 직후 `RAW`와 문서 만든 뒤), 문단 모양 간격, 출처 판별, 합성된 문단 번호 |
+| `hwpro_pages` | 쪽마다 첫 본문 문단 번호 (저장 쪽 나눔과 대조) |
+| `hwpro_ys` | 쪽 하나의 본문 문단 첫 줄 y 와 앞 문단과의 차이 |
+| `hwpro_drift` | 쪽마다 (그린 y − 저장 vpos) 가 같은 쪽 안에서 벌어진 폭을 재 한컴 저장 배치와 얼마나 어긋나는지 센다(`DRIFT_VERBOSE=1` 이면 쪽별). 여러 파일을 한 번에 받는다 |
+| `hwpro_cells` | 쪽 하나에서 본문 문단 하나의 글 줄 y 와 그 문단 표 칸 글자 y 범위 |
+| `hwpro_items` | 쪽 하나의 조판 항목 목록(`dump_page_items`) |
+
+`cargoenv.sh` 는 deepRFP 도구의 Rust 를 쓰는 환경 변수다. 빌드 스크립트(`scripts/build-engine-pc.sh`)가 엔진 소스를 되돌리면 `examples/` 의 이 파일들도 지워지니 다시 복사한다.

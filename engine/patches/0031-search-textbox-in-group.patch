@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Mon, 9 Nov 2026 18:00:00 +0900
+Subject: [PATCH] feat(search): find text in text boxes inside grouped shapes
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+찾기가 묶음 개체 안 글상자도 본다. 결과 경로의 cell_index 는 묶음 안 잎 번호다(패치 0030 규약). 종전에는 한컴 제목 묶음의 글자를 찾지 못했다.
+---
+ src/document_core/queries/search_query.rs | 15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/src/document_core/queries/search_query.rs b/src/document_core/queries/search_query.rs
+index decf2f64a..a1a8a1dd0 100644
+--- a/src/document_core/queries/search_query.rs
++++ b/src/document_core/queries/search_query.rs
+@@ -254,10 +254,21 @@ fn search_nested_controls(
+                 }
+             }
+             Control::Shape(shape) => {
+-                if let Some(tb) = get_textbox_from_shape(shape) {
++                // [hwpRo] 묶음 개체면 잎마다 글상자를 본다(cell_index = 묶음 안 잎 번호, 엔진 패치 0030 규약).
++                // 종전에는 묶음 안 글상자를 건너뛰어 한컴 제목('Ⅱ'·'시스템 현황') 글자를 찾지 못했다
++                let boxes: Vec<(usize, &crate::model::shape::TextBox)> =
++                    if crate::document_core::helpers::shape_is_group(shape) {
++                        (0..)
++                            .map_while(|k| crate::document_core::helpers::group_leaf(shape, k).map(|c| (k, c)))
++                            .filter_map(|(k, c)| get_textbox_from_shape(c).map(|tb| (k, tb)))
++                            .collect()
++                    } else {
++                        get_textbox_from_shape(shape).map(|tb| (0, tb)).into_iter().collect()
++                    };
++                for (tb_cell_idx, tb) in boxes {
+                     for (tb_para_idx, tb_para) in tb.paragraphs.iter().enumerate() {
+                         // 글상자는 cell_index = 0 sentinel — path 코어와 같은 규약.
+-                        prefix.push((ctrl_idx, 0, tb_para_idx));
++                        prefix.push((ctrl_idx, tb_cell_idx, tb_para_idx));
+                         let hit = CellHit {
+                             parent_para,
+                             path: prefix.clone(),
+-- 
+2.55.0.windows.5
+

@@ -1,0 +1,101 @@
+From bdd7eeb062bb6baf13c98a1728b867447df97697 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Mon, 26 Oct 2026 10:34:00 +0000
+Subject: [PATCH] =?UTF-8?q?fix(edit):=20=EB=B3=B8=EB=AC=B8=20=EA=B8=80?=
+ =?UTF-8?q?=EC=9E=90=20=ED=8E=B8=EC=A7=91=EC=9D=80=20=ED=8E=B8=EC=A7=91?=
+ =?UTF-8?q?=ED=95=9C=20=EC=A4=84=20=EC=95=9E=EC=9D=98=20=EC=A0=80=EC=9E=A5?=
+ =?UTF-8?q?=20=EC=A4=84=20=EA=B2=BD=EA=B3=84=EB=A5=BC=20=EA=B7=B8=EB=8C=80?=
+ =?UTF-8?q?=EB=A1=9C=20=EB=91=90=EA=B3=A0=20=EB=8B=A4=EC=8B=9C=20=EB=82=98?=
+ =?UTF-8?q?=EB=88=88=EB=8B=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+본문 글자 넣기·지우기·바꾸기 뒤의 reflow 가 문단 전체를 다시 나눠서, 엔진과 한컴의
+글자 폭 차이로 손대지 않은 앞 줄까지 경계가 바뀌고 줄 수가 늘거나 줄었다.
+셀 편집이 이미 쓰는 접두부 보존 reflow 를 본문 편집의 첫 reflow 에도 쓴다.
+단(column)이 바뀌어 다시 나누는 뒤따르는 reflow 는 폭이 달라지므로 그대로 둔다.
+---
+ src/document_core/commands/text_editing.rs | 45 ++++++++++++++++++++--
+ 1 file changed, 42 insertions(+), 3 deletions(-)
+
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+index 0f61fa93e..c478de8f3 100644
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -1239,7 +1239,7 @@ impl DocumentCore {
+             }
+         }
+ 
+-        self.reflow_paragraph(section_idx, para_idx);
++        self.reflow_paragraph_after_edit(section_idx, para_idx, char_offset);
+         let doc_hwp3_layout = self.document.layout_profile().hwp3_layout();
+         crate::renderer::composer::recalculate_section_vpos(
+             &mut self.document.sections[section_idx].paragraphs,
+@@ -1454,7 +1454,7 @@ impl DocumentCore {
+             let stored_end_for_reset = crate::renderer::composer::paragraph_flow_end(
+                 &self.document.sections[section_idx].paragraphs[para_idx],
+             );
+-            self.reflow_paragraph(section_idx, para_idx);
++            self.reflow_paragraph_after_edit(section_idx, para_idx, char_offset);
+             let doc_hwp3_layout = self.document.layout_profile().hwp3_layout();
+             crate::renderer::composer::recalculate_section_vpos(
+                 &mut self.document.sections[section_idx].paragraphs,
+@@ -1579,7 +1579,7 @@ impl DocumentCore {
+             let stored_end_for_reset = crate::renderer::composer::paragraph_flow_end(
+                 &self.document.sections[section_idx].paragraphs[para_idx],
+             );
+-            self.reflow_paragraph(section_idx, para_idx);
++            self.reflow_paragraph_after_edit(section_idx, para_idx, char_offset);
+             let doc_hwp3_layout = self.document.layout_profile().hwp3_layout();
+             crate::renderer::composer::recalculate_section_vpos(
+                 &mut self.document.sections[section_idx].paragraphs,
+@@ -1651,6 +1651,45 @@ impl DocumentCore {
+         )))
+     }
+ 
++    /// 본문 글자 편집 직후의 reflow. 편집한 줄보다 앞의 저장 줄 경계는 그대로 둔다.
++    ///
++    /// 셀 편집(`reflow_line_segs_after_cell_text_edit`)과 같은 규칙이다 — 한컴은 문단 중간의
++    /// 짧은 편집에서 앞 줄들을 다시 나누지 않는다. 문단 전체를 다시 나누면 엔진과 한컴의
++    /// 글자 폭 차이(대체 글꼴, 장평·자간 측정) 때문에 손대지 않은 앞 줄까지 경계가 바뀌어
++    /// 줄 수가 늘거나 준다 (hwpRo 측정 2026-10-26: 글자를 넣었다 지우기만 해도 여러 줄 문단
++    /// 159개 중 17개). 첫 줄 편집, 인라인 개체, 합성 줄 등 접두부를 믿을 수 없는 경우는
++    /// 공용 구현이 알아서 문단 전체를 다시 나눈다.
++    pub(crate) fn reflow_paragraph_after_edit(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        edit_char_offset: usize,
++    ) {
++        let section = &self.document.sections[section_idx];
++        let page_def = &section.section_def.page_def;
++        let column_def = Self::find_column_def_for_paragraph(&section.paragraphs, para_idx);
++        let layout = PageLayoutInfo::from_page_def(page_def, &column_def, self.dpi);
++        let col_idx = self
++            .para_column_map
++            .get(section_idx)
++            .and_then(|m| m.get(para_idx))
++            .copied()
++            .unwrap_or(0) as usize;
++        let col_area = layout
++            .column_areas
++            .get(col_idx)
++            .unwrap_or(&layout.column_areas[0]);
++        let para = &section.paragraphs[para_idx];
++        let para_style = self.styles.para_styles.get(para.para_shape_id as usize);
++        crate::renderer::composer::reflow_line_segs_after_cell_text_edit(
++            &mut self.document.sections[section_idx].paragraphs[para_idx],
++            ParagraphBox::body_for_style(col_area.width, para_style, self.dpi),
++            &self.styles,
++            self.dpi,
++            edit_char_offset,
++        );
++    }
++
+     /// 지정된 문단의 line_segs를 컬럼 너비 기반으로 재계산한다.
+     pub(crate) fn reflow_paragraph(&mut self, section_idx: usize, para_idx: usize) {
+         let section = &self.document.sections[section_idx];
+-- 
+2.43.0
+

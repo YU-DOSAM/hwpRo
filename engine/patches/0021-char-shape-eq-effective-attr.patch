@@ -1,0 +1,184 @@
+From b4c1251b235598cdd141a8517643fd45d3b93237 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Thu, 5 Nov 2026 10:30:32 +0900
+Subject: [PATCH] =?UTF-8?q?fix(style):=20=EA=B8=80=EC=9E=90=20=EB=AA=A8?=
+ =?UTF-8?q?=EC=96=91=20=EB=8F=99=EC=B9=98=20=EB=B9=84=EA=B5=90=EB=A5=BC=20?=
+ =?UTF-8?q?=EC=A0=80=EC=9E=A5=EB=90=A0=20=EC=86=8D=EC=84=B1=20=EB=B9=84?=
+ =?UTF-8?q?=ED=8A=B8(effective=5Fattr)=EB=A1=9C=20=ED=95=9C=EB=8B=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+apply_to 는 진하게·기울임 등 필드만 바꾸고 attr 의 같은 비트는 옛 값으로 둔다. 동치 비교가 attr 원값을 써서, 메모리에서 만든 모양과 저장했다 다시 읽은 같은 모양이 다르다고 나왔다. 그래서 같은 applyCharFormat 이 한쪽은 기존 모양을 찾고 다른 쪽은 새 모양을 만들어, hwpRo 함께 보기에서 보는 쪽 문서가 어긋났다(글자 모양 번호만 다름). 직렬화의 속성 비트 계산을 CharShape::effective_attr 로 옮기고 비교도 그 값으로 한다.
+---
+ src/model/style.rs           | 68 +++++++++++++++++++++++++++++++++++-
+ src/serializer/char_shape.rs | 49 ++------------------------
+ 2 files changed, 69 insertions(+), 48 deletions(-)
+
+diff --git a/src/model/style.rs b/src/model/style.rs
+index b9e652c..cb73d00 100644
+--- a/src/model/style.rs
++++ b/src/model/style.rs
+@@ -264,7 +264,10 @@ impl PartialEq for CharShape {
+             && self.relative_sizes == other.relative_sizes
+             && self.char_offsets == other.char_offsets
+             && self.base_size == other.base_size
+-            && self.attr == other.attr
++            // [hwpRo] attr 원값이 아니라 저장될 값으로 비교한다. apply_to 는 bold 등 필드만 바꾸고 attr 의
++            // 같은 비트는 옛 값으로 두므로, 원값으로 비교하면 메모리에서 만든 모양과 파일에서 읽은 같은 모양이
++            // 서로 다르다고 나와 find_or_create_char_shape 결과가 갈렸다 (함께 보기 어긋남, 2026-11-05)
++            && self.effective_attr() == other.effective_attr()
+             && self.italic == other.italic
+             && self.bold == other.bold
+             && self.underline_type == other.underline_type
+@@ -293,6 +296,55 @@ impl PartialEq for CharShape {
+ 
+ impl Eq for CharShape {}
+ 
++impl CharShape {
++    /// HWP5 CHAR_SHAPE 레코드에 기록될 속성 비트. `attr` 원값 위에 필드(기울임·진하게·밑줄 등)를 덮어쓴다.
++    /// 직렬화와 동치 비교가 같은 값을 쓰도록 한 곳에 둔다
++    pub fn effective_attr(&self) -> u32 {
++        fn set_flag(attr: &mut u32, bit: u32, enabled: bool) {
++            if enabled {
++                *attr |= 1 << bit;
++            } else {
++                *attr &= !(1 << bit);
++            }
++        }
++        fn write_field(attr: &mut u32, offset: u32, width: u32, value: u32) {
++            let mask = ((1 << width) - 1) << offset;
++            *attr = (*attr & !mask) | ((value << offset) & mask);
++        }
++        let mut attr = self.attr;
++        set_flag(&mut attr, 0, self.italic);
++        set_flag(&mut attr, 1, self.bold);
++        write_field(
++            &mut attr,
++            2,
++            2,
++            match self.underline_type {
++                UnderlineType::Bottom => 1,
++                UnderlineType::Top => 3,
++                UnderlineType::None => 0,
++            },
++        );
++        write_field(&mut attr, 4, 4, self.underline_shape as u32);
++        write_field(&mut attr, 8, 3, self.outline_type as u32);
++        write_field(&mut attr, 11, 2, self.shadow_type as u32);
++        set_flag(&mut attr, 13, self.emboss);
++        set_flag(&mut attr, 14, self.engrave);
++        set_flag(&mut attr, 15, self.superscript);
++        set_flag(&mut attr, 16, self.subscript);
++        if self.strikethrough {
++            let style = ((attr >> 18) & 0x07).max(2);
++            write_field(&mut attr, 18, 3, style);
++        } else {
++            write_field(&mut attr, 18, 3, 0);
++        }
++        write_field(&mut attr, 26, 4, self.strike_shape as u32);
++        write_field(&mut attr, 21, 4, self.emphasis_dot as u32);
++        set_flag(&mut attr, 25, self.use_font_space);
++        set_flag(&mut attr, 30, self.kerning);
++        attr
++    }
++}
++
+ /// 밑줄 종류
+ #[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize)]
+ pub enum UnderlineType {
+@@ -1126,6 +1178,20 @@ impl ParaShapeMods {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn hwpro_char_shape_eq_uses_effective_attr() {
++        // [hwpRo] 진하게를 켰다 끈 모양은, 메모리에서 바로 하든 저장했다 다시 읽은 뒤에 하든 원래 모양과 같아야 한다
++        let base = CharShape::default();
++        let bold_on = CharShapeMods { bold: Some(true), ..Default::default() }.apply_to(&base);
++        assert_ne!(bold_on.attr, bold_on.effective_attr(), "apply_to 는 attr 원값을 고치지 않는다(전제)");
++        // 저장 → 다시 읽기: 레코드에는 effective_attr 가 기록되고, 읽을 때 attr 로 들어온다
++        let reread = CharShape { attr: bold_on.effective_attr(), ..bold_on.clone() };
++        assert_eq!(bold_on, reread);
++        let off = CharShapeMods { bold: Some(false), ..Default::default() };
++        assert_eq!(off.apply_to(&bold_on), base);
++        assert_eq!(off.apply_to(&reread), base, "다시 읽은 모양에서 끄면 원래 모양과 달랐다");
++    }
++
+     #[test]
+     fn border_width_table_is_a_lossless_bijection() {
+         // 모든 enum index 가 mm 문자열로 나갔다가 최근접 매핑으로 같은 index 로 돌아와야 한다.
+diff --git a/src/serializer/char_shape.rs b/src/serializer/char_shape.rs
+index 436bd58..0b28a84 100644
+--- a/src/serializer/char_shape.rs
++++ b/src/serializer/char_shape.rs
+@@ -4,7 +4,7 @@
+ //! HWPX/IR 유래 `CharShape`를 HWP5 bit field로만 재인코딩한다.
+ 
+ use super::byte_writer::ByteWriter;
+-use crate::model::style::{CharShape, UnderlineType};
++use crate::model::style::CharShape;
+ 
+ pub fn serialize_char_shape(cs: &CharShape) -> Vec<u8> {
+     let mut w = ByteWriter::new();
+@@ -26,39 +26,7 @@ pub fn serialize_char_shape(cs: &CharShape) -> Vec<u8> {
+     }
+     w.write_i32(cs.base_size).unwrap();
+ 
+-    let mut attr = cs.attr;
+-    set_flag(&mut attr, 0, cs.italic);
+-    set_flag(&mut attr, 1, cs.bold);
+-
+-    write_field(
+-        &mut attr,
+-        2,
+-        2,
+-        match cs.underline_type {
+-            UnderlineType::Bottom => 1,
+-            UnderlineType::Top => 3,
+-            UnderlineType::None => 0,
+-        },
+-    );
+-    write_field(&mut attr, 4, 4, cs.underline_shape as u32);
+-    write_field(&mut attr, 8, 3, cs.outline_type as u32);
+-    write_field(&mut attr, 11, 2, cs.shadow_type as u32);
+-    set_flag(&mut attr, 13, cs.emboss);
+-    set_flag(&mut attr, 14, cs.engrave);
+-    set_flag(&mut attr, 15, cs.superscript);
+-    set_flag(&mut attr, 16, cs.subscript);
+-
+-    if cs.strikethrough {
+-        let style = ((attr >> 18) & 0x07).max(2);
+-        write_field(&mut attr, 18, 3, style);
+-    } else {
+-        write_field(&mut attr, 18, 3, 0);
+-    }
+-    write_field(&mut attr, 26, 4, cs.strike_shape as u32);
+-    write_field(&mut attr, 21, 4, cs.emphasis_dot as u32);
+-    set_flag(&mut attr, 25, cs.use_font_space);
+-    set_flag(&mut attr, 30, cs.kerning);
+-    w.write_u32(attr).unwrap();
++    w.write_u32(cs.effective_attr()).unwrap();
+ 
+     w.write_i8(cs.shadow_offset_x).unwrap();
+     w.write_i8(cs.shadow_offset_y).unwrap();
+@@ -71,16 +39,3 @@ pub fn serialize_char_shape(cs: &CharShape) -> Vec<u8> {
+ 
+     w.into_bytes()
+ }
+-
+-fn set_flag(attr: &mut u32, bit: u32, enabled: bool) {
+-    if enabled {
+-        *attr |= 1 << bit;
+-    } else {
+-        *attr &= !(1 << bit);
+-    }
+-}
+-
+-fn write_field(attr: &mut u32, offset: u32, width: u32, value: u32) {
+-    let mask = ((1 << width) - 1) << offset;
+-    *attr = (*attr & !mask) | ((value << offset) & mask);
+-}
+-- 
+2.55.0.windows.5
+

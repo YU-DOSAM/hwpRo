@@ -1,0 +1,17 @@
+Copyright (c) 2026 YU-DOSAM. All rights reserved.
+
+hwpRo 자체 코드(server/, web/, install/, scripts/, e2e/, manual/ 등 아래에 적은 것 밖의 모든 파일)는
+저작권자의 서면 허락 없이 복제·수정·배포·판매할 수 없습니다. 이 저장소가 공개되어 있어도
+보기 외의 사용 권리를 주지 않습니다.
+
+아래는 각자의 라이선스를 따릅니다.
+
+- vendor/rhwp/                     rhwp (Edward Kim) — MIT License (vendor/rhwp/LICENSE).
+                                   그 의존성·글꼴은 vendor/rhwp/THIRD_PARTY_LICENSES.md
+- engine/patches/0005~0007         이음오피스(IeumOffice, github.com/pblsketch/openoffice) — Apache License 2.0
+                                   (install/licenses/Apache-2.0.txt)
+- engine/patches/ 의 나머지        rhwp 를 고친 것 — rhwp 와 같은 MIT License
+- install/licenses/                Node.js·Apache-2.0·SIL OFL 1.1·GUST Font License 전문 (설치 파일에 함께 들어간다)
+
+본 제품은 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
+"한글", "한컴", "HWP", "HWPX"는 주식회사 한글과컴퓨터의 등록 상표입니다.

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>hwpRo 회원 관리</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script>try { var t = localStorage.getItem('hwpro.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}</script>
+    <link rel="stylesheet" href="./theme.css" />
+    <style>
+      /* 위 띠: 로고 · 화면 이름 · 문서로 돌아가기 · 나 */
+      .topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; padding: 10px 20px; background: color-mix(in srgb, var(--side) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+      .topbar .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; }
+      .topbar .crumb { color: var(--faint); font-weight: 400; }
+      .topbar .back { margin-left: auto; text-decoration: none; }
+      .topbar .back svg { width: 15px; height: 15px; }
+      .topbar .me { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+      main { max-width: 1120px; margin: 0 auto; padding: 28px 20px 48px; display: grid; gap: 18px; }
+      .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+      .page-head h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+      .page-head p { margin: 6px 0 0; font-size: 13.5px; color: var(--muted); line-height: 1.6; max-width: 640px; }
+      #stats { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); gap: 12px; }
+      #stats .stat { padding: 14px 16px; }
+      #stats .stat b { display: block; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+      #stats .stat span { font-size: 12px; color: var(--muted); }
+      section.card { padding: 20px; display: grid; gap: 14px; }
+      section h2 { font-size: 16px; font-weight: 700; margin: 0; display: flex; align-items: center; gap: 8px; }
+      section h2 svg { width: 18px; height: 18px; color: var(--accent); }
+      section p { margin: 0; font-size: 13px; line-height: 1.65; color: var(--muted); }
+      #form-add { display: grid; grid-template-columns: 1fr 1fr 150px 1.3fr auto; gap: 10px; align-items: end; }
+      #form-add .btn { height: 38px; }
+      label { display: grid; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+      label input, label select { font: inherit; font-size: 14px; height: 38px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+      label input:focus, label select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+      .error { color: var(--bad); background: var(--bad-soft); padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+      .error:empty { display: none; }
+      #issued { border-color: color-mix(in srgb, var(--accent) 50%, var(--card-line)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent), var(--shadow); }
+      #issued pre { margin: 0; padding: 14px 16px; border-radius: 10px; background: var(--chip); font-family: inherit; font-size: 14px; line-height: 1.75; white-space: pre-wrap; word-break: break-all; }
+      #issued .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+      #issued .warn { color: var(--warn); background: var(--warn-soft); padding: 8px 10px; border-radius: 8px; }
+      .table-wrap { overflow-x: auto; margin: 0 -20px -20px; }
+      table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+      th, td { text-align: left; padding: 11px 14px; border-top: 1px solid var(--line); white-space: nowrap; vertical-align: middle; }
+      th { font-size: 11.5px; color: var(--muted); font-weight: 600; background: var(--side); border-top: 1px solid var(--line); }
+      th:first-child, td:first-child { padding-left: 20px; }
+      tbody tr:hover { background: color-mix(in srgb, var(--hover) 60%, transparent); }
+      /* 표 칸을 flex 로 두면 줄 경계선이 끊겨서, 칸 안에 상자를 둔다 */
+      td.person .pw { display: flex; align-items: center; gap: 10px; }
+      td.person .txt { display: flex; flex-direction: column; line-height: 1.3; }
+      td.person .txt b { font-weight: 600; }
+      td.person .txt span { font-size: 12px; color: var(--muted); }
+      td.memo { white-space: normal; min-width: 140px; color: var(--muted); }
+      td.actions { text-align: right; padding-right: 20px; }
+      td.actions .row { display: inline-flex; gap: 6px; }
+      td.actions .note { font-size: 12px; color: var(--faint); }
+      dialog { border: 1px solid var(--card-line); border-radius: 16px; background: var(--panel); color: var(--text); padding: 0; width: min(400px, calc(100% - 32px)); box-shadow: var(--shadow-lg); }
+      dialog::backdrop { background: rgba(15, 22, 41, .45); backdrop-filter: blur(2px); }
+      dialog form { display: grid; gap: 14px; padding: 22px; }
+      dialog .buttons { display: flex; gap: 8px; justify-content: flex-end; }
+      #denied { text-align: center; }
+      @media (max-width: 860px) {
+        #form-add { grid-template-columns: 1fr 1fr; }
+        #stats { grid-template-columns: repeat(2, 1fr); }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="topbar">
+      <div class="brand"><span class="logo" data-icon="logo"></span>hwpRo <span class="crumb">/</span> 회원 관리</div>
+      <a class="btn sm back" href="/"><span data-icon="back"></span>문서로 돌아가기</a>
+      <span class="me" id="who"></span>
+    </div>
+    <main>
+      <section id="denied" class="card" hidden>
+        <p>회원 관리는 마스터만 들어올 수 있습니다. <a href="/">문서로 돌아가기</a></p>
+      </section>
+      <div class="page-head" id="head" hidden>
+        <div>
+          <h1>회원 관리</h1>
+          <p>회원은 문서 폴더 안의 <b>공유</b> 폴더만 봅니다. 편집자는 함께 고치고, 열람자는 보기만 합니다. 회원은 같은 네트워크(사무실)의 PC에서 접속하고, 마스터는 이 PC에서만 로그인합니다.</p>
+        </div>
+      </div>
+      <div id="stats" hidden></div>
+      <section id="add" class="card" hidden>
+        <h2><span data-icon="plus"></span>회원 추가</h2>
+        <form id="form-add">
+          <label>아이디 <input name="id" required pattern="[A-Za-z0-9._\-]{2,32}" title="영문·숫자·. _ - 로 2~32자" autocapitalize="off" spellcheck="false" autocomplete="off" /></label>
+          <label>성명 <input name="name" required maxlength="40" autocomplete="off" /></label>
+          <label>권한
+            <select name="role"><option value="editor">편집자</option><option value="viewer">열람자</option></select>
+          </label>
+          <label>메모 (선택) <input name="memo" maxlength="200" autocomplete="off" /></label>
+          <button type="submit" class="btn primary">추가</button>
+        </form>
+        <p class="error" id="add-error" role="alert"></p>
+      </section>
+      <section id="issued" class="card" hidden aria-live="polite">
+        <h2 id="issued-title">회원에게 알려 줄 내용</h2>
+        <p class="warn">임시 비밀번호는 지금 한 번만 보입니다. 복사해서 회원에게 직접 전하세요.</p>
+        <pre id="issued-text"></pre>
+        <p id="issued-local" hidden>회원 출입구가 꺼져 있어 이 주소는 이 PC에서만 열립니다. 설치 파일을 다시 실행해 '다른 PC에서도 들어오게'를 켜면(run.bat 으로 켜도) 같은 네트워크의 다른 PC에서 접속할 수 있습니다.</p>
+        <p id="issued-others" hidden></p>
+        <div class="buttons"><button type="button" class="btn primary" id="btn-copy">복사</button><button type="button" class="btn" id="btn-issued-close">닫기</button></div>
+      </section>
+      <section id="list" class="card" hidden>
+        <h2><span data-icon="users"></span>회원 목록</h2>
+        <p class="error" id="list-error" role="alert"></p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>회원</th><th>권한</th><th>상태</th><th>마지막 접속</th><th>메모</th><th></th></tr></thead>
+            <tbody id="users"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <dialog id="edit">
+      <form id="form-edit" method="dialog">
+        <h2 id="edit-title">회원 수정</h2>
+        <label>성명 <input name="name" required maxlength="40" /></label>
+        <label>권한
+          <select name="role"><option value="editor">편집자</option><option value="viewer">열람자</option></select>
+        </label>
+        <label>메모 <input name="memo" maxlength="200" /></label>
+        <p class="error" role="alert"></p>
+        <div class="buttons"><button type="button" class="btn cancel">취소</button><button type="submit" class="btn primary">저장</button></div>
+      </form>
+    </dialog>
+    <script type="module" src="./src/admin.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Wed, 11 Nov 2026 14:00:00 +0900
+Subject: [PATCH] fix(typeset): skip page-top snap for an object-first host whose table outgrew its declared height
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+deepRFP aaab3b162 는 HWPX 쪽 첫 항목인 표 문단도 저장 vpos 로 스냅한다. 한컴이 '개체 먼저'로 저장했고 칸 내용이 늘어 표가
+선언 높이보다 크게 그려진 host(저장 vpos 가 선언 표 덩어리 끝보다 아래)는 이 스냅이 표 높이를 두 번 세어 표가 다음 쪽으로
+넘어갔다(dangjik_dutylog p0: vpos 50005, 선언 덩어리 12551, 한/글 2쪽 → 3쪽). 그런 host 만 종전처럼 스냅하지 않는다.
+한글 정답지 HWPX 212건 맞음 204→205, HWP 341건·쪽 안 어긋남(HWPX 446건) 변화 없음.
+---
+ src/renderer/typeset.rs | 36 +++++++++++++++++++++++++++++++++++-
+ 1 file changed, 35 insertions(+), 1 deletion(-)
+
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+index e6ad6bf5b..5ee04ad44 100644
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -3471,6 +3471,34 @@ fn is_synthetic_line_seg(ls: &LineSeg) -> bool {
+ /// 줄 간격을 두지 않았는가 — 다음 문단 vpos = 이 문단 vpos + 오프셋 + 바깥 위 여백 + 표 높이 + 바깥 아래
+ /// 여백(우편정보시스템 25쪽 CNR-006 → CNR-007: 35233 = 0 + 205 + 35028). 그러면 #1133 의 표-표 줄 간격
+ /// (호스트 줄 간격 11.2px)을 두지 않는다 — 두면 표마다 8~11px 씩 밀려 쪽 끝에서 한 행이 모자랐다.
++/// [hwpRo] 쪽 첫 문단인 문단 기준 위아래 표 host 의 저장 첫 줄 vpos 가 선언 표 덩어리(위 간격 + 오프셋 + 바깥
++/// 위 여백 + 선언 높이 + 바깥 아래 여백) 끝보다도 아래인가 — 한컴이 '개체 먼저'로 저장했고 칸 내용이 늘어 표가
++/// 선언 높이보다 크게 그려진 경우다(dangjik_dutylog p0: vpos 50005, 선언 덩어리 12551). 이 vpos 로 쪽 첫 항목을
++/// 스냅하면 표 높이가 두 번 세어져 표가 다음 쪽으로 넘어갔다(한/글 2쪽 → 3쪽). vpos 가 선언 덩어리와 같으면
++/// (결재문서 36388853 p0: 17645) 종전처럼 스냅한다 — 스냅을 빼면 빈 쪽이 하나 더 생겼다.
++pub(crate) fn page_top_host_vpos_below_table(para: &Paragraph, styles: &ResolvedStyleSet, dpi: f64) -> bool {
++    let Some(seg) = para.line_segs.first().filter(|s| !is_synthetic_line_seg(s)) else {
++        return false;
++    };
++    let Some(table) = para.controls.iter().find_map(|c| match c {
++        Control::Table(t) if is_para_topbottom_float(&t.common) => Some(t),
++        _ => None,
++    }) else {
++        return false;
++    };
++    let sb_hu = styles
++        .para_styles
++        .get(para.para_shape_id as usize)
++        .map(|s| (s.spacing_before.max(0.0) * 7200.0 / dpi).round() as i32)
++        .unwrap_or(0);
++    let declared_bottom = sb_hu
++        + signed_hwpunit(table.common.vertical_offset).max(0)
++        + table.outer_margin_top as i32
++        + table.common.height as i32
++        + table.outer_margin_bottom as i32;
++    seg.vertical_pos > declared_bottom + 60
++}
++
+ pub(crate) fn stored_float_stack_without_line_gap(para: &Paragraph, next: Option<&Paragraph>) -> bool {
+     let seg = para.line_segs.first().filter(|s| !is_synthetic_line_seg(s));
+     let next_seg = next
+@@ -8600,7 +8628,13 @@ impl TypesetEngine {
+                 // 문단의 스냅이 되찾는다. 표 문단에는 그 스냅이 없어 글 다음 표를 줄 간격 · 아래 · 위
+                 // 간격만큼 위에 있다고 보고 쪽을 채웠다(전자바우처 32쪽 20px → 한/글보다 한 행 더 담음).
+                 // layout 은 모든 항목에 같은 보정(HeightCursor)을 한다.
+-                if profile.hwpx_stored_layout() && st.col_count == 1 {
++                // [hwpRo] 쪽 첫 항목도 스냅하되, 한컴이 '개체 먼저'로 저장했고 표가 선언 높이보다 크게 그려진 host
++                // (`page_top_host_vpos_below_table`)는 종전(deepRFP aaab3b162 이전)처럼 스냅하지 않는다
++                if profile.hwpx_stored_layout()
++                    && st.col_count == 1
++                    && (!st.current_items.is_empty()
++                        || !page_top_host_vpos_below_table(para, styles, self.dpi))
++                {
+                     let sb = styles
+                         .para_styles
+                         .get(para.para_shape_id as usize)
+-- 
+2.55.0.windows.5
+

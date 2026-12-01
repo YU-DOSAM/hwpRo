@@ -1,0 +1,33 @@
+{
+  "name": "hwpro",
+  "version": "1.0.3",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "dev": "vite web",
+    "start": "npm run build && npm run server",
+    "studio:install": "npm ci --prefix vendor/rhwp/rhwp-studio --no-audit --no-fund",
+    "build:studio": "node scripts/build-studio.mjs",
+    "build:web": "vite build web && node scripts/build-manual.mjs",
+    "build": "npm run build:web && npm run build:studio",
+    "server": "node server/src/main.ts",
+    "reset-master": "node server/src/reset-master.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "package": "npm run build && node install/build-package.mjs",
+    "setup": "npm run build && node install/build-setup.mjs",
+    "postinstall": "npm run studio:install"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "24.19.2",
+    "resedit": "3.1.1",
+    "typescript": "7.0.2",
+    "vite": "8.3.4",
+    "vitest": "5.0.3"
+  }
+}

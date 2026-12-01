@@ -1,0 +1,68 @@
+From e0b8cf6410ad2b5946bdddefe0e2833d558a4fb7 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Thu, 29 Oct 2026 07:45:13 +0000
+Subject: [PATCH 1/4] =?UTF-8?q?fix(render):=20=EB=AC=B6=EC=9D=8C=20?=
+ =?UTF-8?q?=EB=B9=88=EC=B9=B8(U+00A0)=EC=9D=84=20=ED=99=94=EB=A9=B4?=
+ =?UTF-8?q?=EC=97=90=20=EB=B3=B4=ED=86=B5=20=EB=B9=88=EC=B9=B8=EC=9C=BC?=
+ =?UTF-8?q?=EB=A1=9C=20=EA=B7=B8=EB=A6=B0=EB=8B=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+한컴 글꼴(HY견고딕 등)이 있는 PC에서 브라우저가 이 글자를 네모로 그려 법제처 HML 꼬리말이 "-□3□/□16□-"로 보였다. 모델 글자는 그대로 두고 표시 문자열만 바꾼다.
+---
+ src/renderer/composer.rs | 17 +++++++++++++++--
+ 1 file changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+index a7fc77111..0cf2b4eb0 100644
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -565,6 +565,11 @@ pub fn caption_height_px(caption: &Option<Caption>, dpi: f64) -> f64 {
+ /// 투영했지만, 한컴 화면은 아래아로 보여 준다 (hwpRo 사용자 결정 2026-10-27).
+ ///
+ /// 매핑 표: KTUG HanyangPuaTableProject (Public Domain).
++/// [hwpRo] 묶음 빈칸(U+00A0)은 화면에 보통 빈칸으로 그린다. 한컴 글꼴(HY견고딕 등)이 설치된 PC 에서
++/// 브라우저가 이 글자를 네모(□)로 그렸다 — 법제처 HML 꼬리말 "-□3□/□16□-" (사용자 화면 2026-10-29).
++/// 모델 글자는 그대로 두고 표시 문자열만 바꾼다(한컴도 빈칸으로 보인다).
++const NO_BREAK_SPACE: char = '\u{a0}';
++
+ fn convert_pua_display_text(composed: &mut ComposedParagraph) {
+     use super::pua_oldhangul::map_pua_old_hangul;
+ 
+@@ -572,7 +577,8 @@ fn convert_pua_display_text(composed: &mut ComposedParagraph) {
+         for run in line.runs.iter_mut() {
+             let chars: Vec<char> = run.text.chars().collect();
+             let has_pua_display = chars.iter().any(|ch| {
+-                pua_plain_text_display(*ch).is_some()
++                *ch == NO_BREAK_SPACE
++                    || pua_plain_text_display(*ch).is_some()
+                     || map_pua_old_hangul(*ch).is_some()
+                     || map_pua_bullet_char(*ch) != *ch
+             });
+@@ -582,7 +588,10 @@ fn convert_pua_display_text(composed: &mut ComposedParagraph) {
+             let mut display = String::with_capacity(run.text.len() * 3);
+             let mut changed = false;
+             for ch in chars.iter().copied() {
+-                if let Some(replacement) = pua_plain_text_display(ch) {
++                if ch == NO_BREAK_SPACE {
++                    display.push(' ');
++                    changed = true;
++                } else if let Some(replacement) = pua_plain_text_display(ch) {
+                     display.push_str(replacement);
+                     changed = true;
+                 } else if let Some(jamos) = map_pua_old_hangul(ch) {
+@@ -3231,6 +3240,10 @@ pub fn expand_pua_display_text(text: &str) -> String {
+ 
+     let mut out = String::with_capacity(text.len());
+     for ch in text.chars() {
++        if ch == NO_BREAK_SPACE {
++            out.push(' ');
++            continue;
++        }
+         // [#5800] HWP5 원시 기호값을 먼저 평면-15 키로 정규화한다.
+         let ch = hancom_symbol_display_key(ch);
+         if ch == '\u{F081C}' {
+-- 
+2.43.0
+

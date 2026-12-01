@@ -1,0 +1,1110 @@
+From c350655711ca510a52169a1f932dac82cb4c3dea Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Wed, 28 Oct 2026 12:33:44 +0000
+Subject: [PATCH 2/2] =?UTF-8?q?feat(hml):=20=EB=A8=B8=EB=A6=AC=EB=A7=90?=
+ =?UTF-8?q?=C2=B7=EA=BC=AC=EB=A6=AC=EB=A7=90=C2=B7=EA=B7=B8=EB=A6=BC=C2=B7?=
+ =?UTF-8?q?=EC=AA=BD=20=EB=B2=88=ED=98=B8=C2=B7=EB=AC=B8=EB=8B=A8=20?=
+ =?UTF-8?q?=EC=A4=91=EA=B0=84=20=EA=B5=AC=EC=97=AD=20=EC=A0=95=EC=9D=98?=
+ =?UTF-8?q?=EB=A5=BC=20=EC=9D=BD=EB=8A=94=EB=8B=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+법제처 배포 HML(이름은 .hwp)에서 머리말·꼬리말 문단이 본문에 끼어들고, 그림과
+쪽 번호가 빠지고, 목차 뒤 본문이 새 쪽에서 시작하지 않았다.
+- HEADER/FOOTER 안 문단을 머리말·꼬리말로 모은다
+- AUTONUM 은 자리 표시 공백 한 글자 + 8유닛 (HWP/HWPX 와 같음)
+- PICTURE 와 TAIL/BINDATASTORAGE 그림 데이터를 읽고, 확장자는 실제 바이트로 판별
+- 표 칸 안 그림의 크기·위치·안쪽 여백이 바깥 표 값을 덮어쓰지 않게 한다
+- 문단 중간 SECDEF 에서 새 구역을 시작한다 (앞 구역은 기본 쪽 설정)
+- HML 저장 검사는 머리말·그림을 여전히 막는다
+---
+ src/parser/hml/adapter.rs     | 119 ++++++++-
+ src/parser/hml/hwpro_tests.rs | 263 +++++++++++++++++++
+ src/parser/hml/mod.rs         |   2 +
+ src/parser/hml/reader.rs      | 467 +++++++++++++++++++++++++++++++++-
+ src/parser/hwpx/section.rs    |   4 +-
+ 5 files changed, 849 insertions(+), 6 deletions(-)
+ create mode 100644 src/parser/hml/hwpro_tests.rs
+
+diff --git a/src/parser/hml/adapter.rs b/src/parser/hml/adapter.rs
+index d6418118a..9b1cb8ed7 100644
+--- a/src/parser/hml/adapter.rs
++++ b/src/parser/hml/adapter.rs
+@@ -1,12 +1,18 @@
++use crate::model::bin_data::{BinData, BinDataContent, BinDataStatus, BinDataType};
+ use crate::model::control::{Control, Equation};
+ use crate::model::document::{Document, FileHeader, HwpVersion, Section, SectionDef};
++use crate::model::header_footer::{Footer, Header};
++use crate::model::image::Picture;
+ use crate::model::paragraph::{CharShapeRef, Paragraph};
+ use crate::model::shape::{CommonObjAttr, DrawingObjAttr, RectangleShape, ShapeObject, TextBox};
+ use crate::model::style::{BorderFill, CharShape, Font, LineSpacingType, ParaShape, Style, TabDef};
+ use crate::model::table::{Cell, Table, TablePageBreak, VerticalAlign};
+ 
+ use super::error::HmlError;
+-use super::reader::{HmlControl, HmlEquation, HmlParagraph, HmlRectangle, HmlSource, HmlTable};
++use super::reader::{
++    HmlControl, HmlEquation, HmlHeaderFooter, HmlParagraph, HmlPicture, HmlRectangle, HmlSource,
++    HmlTable,
++};
+ 
+ pub(crate) fn into_document(mut source: HmlSource) -> Result<Document, HmlError> {
+     let mut document = Document {
+@@ -28,6 +34,7 @@ pub(crate) fn into_document(mut source: HmlSource) -> Result<Document, HmlError>
+     };
+     document.doc_info.hwpml_version = Some(source.version.clone());
+     move_resources(&mut source, &mut document);
++    move_bin_data(&mut source, &mut document);
+     for source_section in source.sections {
+         let section_def = SectionDef {
+             page_def: source_section
+@@ -73,6 +80,54 @@ fn move_resources(source: &mut HmlSource, document: &mut Document) {
+     }
+ }
+ 
++/// [hwpRo] `BINDATALIST/BINITEM` 순서가 곧 그림의 `bin_data_id`(1-기반 위치)다. 렌더러가 위치로
++/// 찾으므로, 데이터가 없는 항목도 빈 내용으로 자리를 지킨다. 확장자는 선언(`Format`)보다 실제 바이트를
++/// 믿는다 — 법제처 배포본은 PNG 를 `Format="bmp"` 로 적는다.
++fn move_bin_data(source: &mut HmlSource, document: &mut Document) {
++    let storage = std::mem::take(&mut source.bin_storage);
++    for (index, item) in source.bin_items.iter().enumerate() {
++        let id = (index + 1) as u16;
++        let bytes = storage
++            .iter()
++            .find(|(storage_id, _)| *storage_id == item.bin_data)
++            .map(|(_, bytes)| bytes.clone())
++            .unwrap_or_default();
++        let extension = sniff_image_extension(&bytes)
++            .map(str::to_string)
++            .unwrap_or_else(|| item.format.to_ascii_lowercase());
++        // HWP5 BIN_DATA attr: 형식 1(포함) + 상태 1(접근 성공) = 0x0101. HWP로 저장할 때 이 값이
++        // 그대로 기록되므로, 비워 두면(0=외부 연결) 다시 열 때 그림이 사라진다. HML 출처는
++        // HWPX→HWP 저장 보정(normalize_bin_data_for_hwp)을 거치지 않으므로 읽을 때 채운다.
++        document.doc_info.bin_data_list.push(BinData {
++            attr: 0x0101,
++            status: BinDataStatus::Success,
++            data_type: BinDataType::Embedding,
++            storage_id: id,
++            extension: Some(extension.clone()),
++            ..Default::default()
++        });
++        document.bin_data_content.push(BinDataContent {
++            id,
++            data: bytes.into(),
++            extension,
++        });
++    }
++}
++
++fn sniff_image_extension(bytes: &[u8]) -> Option<&'static str> {
++    if bytes.starts_with(b"\x89PNG") {
++        Some("png")
++    } else if bytes.starts_with(b"BM") {
++        Some("bmp")
++    } else if bytes.starts_with(&[0xFF, 0xD8]) {
++        Some("jpg")
++    } else if bytes.starts_with(b"GIF8") {
++        Some("gif")
++    } else {
++        None
++    }
++}
++
+ fn add_default_resources(document: &mut Document) {
+     let font = Font {
+         name: "함초롬바탕".to_string(),
+@@ -132,9 +187,71 @@ fn into_control(source: HmlControl) -> Result<Control, HmlError> {
+         HmlControl::Rectangle(rectangle) => into_rectangle(rectangle),
+         HmlControl::Table(table) => into_table(table),
+         HmlControl::ColumnDef(column_def) => Ok(Control::ColumnDef(column_def)),
++        HmlControl::HeaderFooter(header_footer) => into_header_footer(header_footer),
++        HmlControl::Picture(picture) => Ok(into_picture(picture)),
++        HmlControl::AutoNumber(auto_number) => Ok(Control::AutoNumber(auto_number)),
+     }
+ }
+ 
++fn into_header_footer(source: HmlHeaderFooter) -> Result<Control, HmlError> {
++    let paragraphs = source
++        .paragraphs
++        .into_iter()
++        .map(into_paragraph)
++        .collect::<Result<Vec<_>, _>>()?;
++    Ok(if source.is_footer {
++        Control::Footer(Box::new(Footer {
++            apply_to: source.apply_to,
++            paragraphs,
++            list_attr: source.list_attr,
++            text_width: source.text_width,
++            text_height: source.text_height,
++            ..Default::default()
++        }))
++    } else {
++        Control::Header(Box::new(Header {
++            apply_to: source.apply_to,
++            paragraphs,
++            list_attr: source.list_attr,
++            text_width: source.text_width,
++            text_height: source.text_height,
++            ..Default::default()
++        }))
++    })
++}
++
++/// [hwpRo] HWPX 그림과 같은 HWP 저장용 기본값을 채워, HWP로 저장했을 때 한컴이 읽을 수 있게 한다.
++fn into_picture(source: HmlPicture) -> Control {
++    let mut common = source.common;
++    common.hwp5_gen_shape_attr_bit26 = true;
++    let mut shape_attr = source.shape_attr;
++    // HML 배포본 중에는 SHAPECOMPONENT 의 Cur 크기가 개체 크기(SIZE)와 다른 것이 있다(법제처 QR:
++    // SIZE 5556, CurWidth 10681). 한컴은 SIZE 로 그리므로 현재 크기를 개체 크기에 맞춘다.
++    if common.width > 0 && common.height > 0 {
++        shape_attr.current_width = common.width;
++        shape_attr.current_height = common.height;
++    }
++    crate::parser::hwpx::section::materialize_shape_hwp_storage_defaults(
++        &mut common,
++        &mut shape_attr,
++        crate::parser::hwpx::section::ShapeStorageKind::Picture,
++    );
++    Control::Picture(Box::new(Picture {
++        instance_id: common.instance_id,
++        common,
++        shape_attr,
++        border_color: source.border_line.color,
++        border_width: source.border_line.width,
++        border_attr: source.border_line,
++        border_x: source.border_x,
++        border_y: source.border_y,
++        crop: source.crop,
++        padding: source.padding,
++        image_attr: source.image_attr,
++        ..Default::default()
++    }))
++}
++
+ fn into_equation(source: HmlEquation) -> Control {
+     let (width, height) =
+         crate::renderer::equation::intrinsic_size_hwp(&source.script, source.font_size);
+diff --git a/src/parser/hml/hwpro_tests.rs b/src/parser/hml/hwpro_tests.rs
+new file mode 100644
+index 000000000..374915e8e
+--- /dev/null
++++ b/src/parser/hml/hwpro_tests.rs
+@@ -0,0 +1,263 @@
++//! [hwpRo] 법제처 배포 HML(이름은 .hwp)의 머리말·꼬리말·그림·쪽 번호·구역 나눔.
++//!
++//! 사용자 보고(2026-10-28): 「행정기관 및 공공기관 정보시스템 구축·운영 지침」(행정안전부고시
++//! 제2025-1호)을 열면 목차 쪽에 본문 첫 쪽이 붙고, 머리말·꼬리말 글자가 본문에 끼어들고, QR 그림과
++//! 쪽 번호가 나오지 않았다. 실제 기관 문서는 넣지 않고, 그 문서와 같은 구조를 기존 샘플 위에 만든다.
++//! - 목차 문단들 다음 문단에 SECDEF(쪽 여백 15mm) + 글 뒤 QR 그림(테두리 있음)
++//! - 그다음 문단에 HEADER(표 안 제목), FOOTER(표 안 로고 그림 + "- 쪽 / 전체 -")
++//! - 그림 데이터는 TAIL/BINDATASTORAGE 에 Base64, BINITEM 은 PNG 인데 Format="bmp"
++
++use crate::document_core::DocumentCore;
++use crate::model::control::{AutoNumberType, Control};
++use crate::model::document::Document;
++use crate::model::paragraph::Paragraph;
++use crate::model::shape::TextWrap;
++use crate::parser::hml::parse_hml;
++
++const FIXTURE: &str = include_str!("../../../samples/hml/formatting_table.hml");
++const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
++
++fn picture(attrs: &str, size: (u32, u32), cur: (u32, u32), extra: &str) -> String {
++    format!(
++        r#"<PICTURE><SHAPEOBJECT InstId="7" ZOrder="1" NumberingType="Figure" {attrs} Lock="false"><SIZE Width="{w}" Height="{h}" WidthRelTo="Absolute" HeightRelTo="Absolute" Protect="false"/>{position}<OUTSIDEMARGIN Left="0" Right="0" Top="0" Bottom="0"/></SHAPEOBJECT><SHAPECOMPONENT XPos="0" YPos="0" GroupLevel="0" OriWidth="2760" OriHeight="2760" CurWidth="{cw}" CurHeight="{ch}" HorzFlip="false" VertFlip="false"><ROTATIONINFO Angle="0" CenterX="0" CenterY="0"/><RENDERINGINFO></RENDERINGINFO></SHAPECOMPONENT>{extra}<IMAGERECT X0="0" Y0="0" X1="2760" Y1="0" X2="2760" Y2="2760" X3="0" Y3="2760"/><IMAGECLIP Left="0" Top="0" Right="2700" Bottom="2700"/><INSIDEMARGIN Left="0" Right="0" Top="0" Bottom="0"/><IMAGE Bright="0" Contrast="0" Effect="RealPic" BinItem="1"/></PICTURE>"#,
++        w = size.0,
++        h = size.1,
++        cw = cur.0,
++        ch = cur.1,
++        position = if attrs.contains("BehindText") {
++            r#"<POSITION TreatAsChar="false" VertRelTo="Para" HorzRelTo="Column" VertAlign="Top" HorzAlign="Left" VertOffset="-901" HorzOffset="45187" FlowWithText="false" AllowOverlap="true"/>"#
++        } else {
++            r#"<POSITION TreatAsChar="true" AffectLSpacing="false" VertAlign="Top" HorzAlign="Left" VertOffset="0" HorzOffset="0" FlowWithText="true"/>"#
++        },
++    )
++}
++
++fn table(cols: u16, width: u32, cells: &[String]) -> String {
++    let mut row = String::new();
++    for (col, content) in cells.iter().enumerate() {
++        row.push_str(&format!(
++            r#"<CELL ColAddr="{col}" RowAddr="0" ColSpan="1" RowSpan="1" Width="{cw}" Height="1982" Header="false" HasMargin="false" Protect="false" Editable="false" Dirty="false" BorderFill="1"><PARALIST TextDirection="0" LineWrap="Break" VertAlign="Center"><P ParaShape="0"><TEXT CharShape="0">{content}</TEXT></P></PARALIST></CELL>"#,
++            cw = width / u32::from(cols),
++        ));
++    }
++    format!(
++        r#"<TABLE PageBreak="Cell" RepeatHeader="true" RowCount="1" ColCount="{cols}" CellSpacing="0" BorderFill="1"><SHAPEOBJECT InstId="3" ZOrder="0" NumberingType="Table" Lock="false"><SIZE Width="{width}" Height="1982" WidthRelTo="Absolute" HeightRelTo="Absolute" Protect="false"/><POSITION TreatAsChar="true" AffectLSpacing="false" VertAlign="Top" HorzAlign="Left" VertOffset="0" HorzOffset="0" FlowWithText="true" HoldAnchorAndSO="false"/><OUTSIDEMARGIN Left="0" Right="0" Top="0" Bottom="0"/></SHAPEOBJECT><INSIDEMARGIN Left="510" Right="510" Top="141" Bottom="141"/><ROW>{row}</ROW></TABLE>"#
++    )
++}
++
++fn law_center_like_hml() -> Vec<u8> {
++    let secdef_start = FIXTURE.find("<SECDEF").expect("fixture SECDEF");
++    let secdef_end = FIXTURE.find("</SECDEF>").expect("fixture SECDEF end") + "</SECDEF>".len();
++    let secdef = FIXTURE[secdef_start..secdef_end].replace(r#"Left="8503""#, r#"Left="4252""#);
++    let qr = picture(
++        r#"TextWrap="BehindText""#,
++        (5556, 5556),
++        (10681, 12870),
++        r#"<LINESHAPE Color="11866128" Width="85" Style="Solid" EndCap="Round" OutlineStyle="Outer"/>"#,
++    );
++    let header = format!(
++        r#"<HEADER ApplyPageType="Both" TextWidth="48190" TextHeight="2835" HasTextRef="false" HasNumRef="false"><PARALIST TextDirection="0" LineWrap="Break" VertAlign="Top"><P ParaShape="0"><TEXT CharShape="0">{}<CHAR></CHAR></TEXT></P></PARALIST></HEADER>"#,
++        table(1, 50929, &["<CHAR>머리말 제목</CHAR>".to_string()]),
++    );
++    let page_number = r#"<CHAR>-&nbsp;</CHAR><AUTONUM Number="1" NumberType="Page"><AUTONUMFORMAT Type="Digit" Superscript="false"/></AUTONUM><CHAR>&nbsp;/&nbsp;</CHAR><AUTONUM Number="1" NumberType="TotalPage"><AUTONUMFORMAT Type="Digit" Superscript="false"/></AUTONUM><CHAR>&nbsp;-</CHAR>"#;
++    let footer = format!(
++        r#"<FOOTER ApplyPageType="Both" TextWidth="48190" TextHeight="2835" HasTextRef="false" HasNumRef="false"><PARALIST TextDirection="0" LineWrap="Break" VertAlign="Bottom"><P ParaShape="0"><TEXT CharShape="0">{}<CHAR></CHAR></TEXT></P></PARALIST></FOOTER>"#,
++        table(
++            2,
++            51024,
++            &[
++                format!("{}<CHAR>&nbsp;꼬리말 기관</CHAR>", picture("", (1828, 1131), (22847, 14137), "")),
++                page_number.to_string(),
++            ],
++        ),
++    );
++    let body = format!(
++        r#"<BODY><SECTION Id="0"><P ColumnBreak="false" PageBreak="true" ParaShape="0"><TEXT CharShape="0"><CHAR>목차 첫 줄</CHAR></TEXT></P><P ParaShape="0"><TEXT CharShape="0"><CHAR>목차 둘째 줄</CHAR></TEXT></P>
++<P ParaShape="0"><TEXT CharShape="0">{secdef}<COLDEF Type="Newspaper" Count="1" Layout="Left" SameSize="true"/>{qr}<CHAR></CHAR></TEXT></P>
++<P ParaShape="0"><TEXT CharShape="0">{header}{footer}</TEXT><TEXT CharShape="0"><CHAR>본문 첫 줄</CHAR></TEXT></P>
++{{전문}}
++<P ParaShape="0"><TEXT CharShape="0"><CHAR>본문 둘째 줄</CHAR></TEXT></P></SECTION></BODY>"#
++    );
++    let doctype = "<!DOCTYPE HWPML [\n\t<!ENTITY nbsp\t\"&#160;\">\n]>\n";
++    let mut xml = FIXTURE.to_string();
++    let root = xml.find("<HWPML").expect("root");
++    xml.insert_str(root, doctype);
++    let body_start = xml.find("<BODY>").expect("BODY");
++    let body_end = xml.find("</BODY>").expect("/BODY") + "</BODY>".len();
++    xml.replace_range(body_start..body_end, &body);
++    let tail_start = xml.find("<TAIL>").expect("TAIL");
++    let tail_end = xml.find("</TAIL>").expect("/TAIL") + "</TAIL>".len();
++    xml.replace_range(
++        tail_start..tail_end,
++        &format!(r#"<TAIL><BINDATASTORAGE><BINDATA Size="99999" Encoding="Base64" Id="1">{}
++{}</BINDATA></BINDATASTORAGE></TAIL>"#, &PNG_1X1[..40], &PNG_1X1[40..]),
++    );
++    let mapping = xml.find("<MAPPINGTABLE>").expect("MAPPINGTABLE") + "<MAPPINGTABLE>".len();
++    xml.insert_str(
++        mapping,
++        "<BINDATALIST Count=\"1\"><BINITEM Type=\"Embedding\" BinData=\"1\" Format=\"bmp\"/>\n{이미지파일목록}\n</BINDATALIST>",
++    );
++    xml.into_bytes()
++}
++
++fn texts(paragraphs: &[Paragraph]) -> Vec<String> {
++    paragraphs.iter().map(|p| p.text.clone()).collect()
++}
++
++fn all_controls(document: &Document) -> Vec<&Control> {
++    document
++        .sections
++        .iter()
++        .flat_map(|section| &section.paragraphs)
++        .flat_map(|paragraph| &paragraph.controls)
++        .collect()
++}
++
++fn table_in(paragraphs: &[Paragraph]) -> &crate::model::table::Table {
++    paragraphs
++        .iter()
++        .flat_map(|p| &p.controls)
++        .find_map(|c| match c {
++            Control::Table(table) => Some(table.as_ref()),
++            _ => None,
++        })
++        .expect("table")
++}
++
++#[test]
++fn secdef_after_toc_starts_new_section_with_its_own_page_def() {
++    let document = parse_hml(&law_center_like_hml()).expect("parse").document;
++    assert_eq!(document.sections.len(), 2, "SECDEF 문단에서 새 구역");
++    assert_eq!(texts(&document.sections[0].paragraphs), ["목차 첫 줄", "목차 둘째 줄"]);
++    assert_eq!(
++        document.sections[0].section_def.page_def.margin_left, 8504,
++        "목차는 기본 쪽 설정(30mm)"
++    );
++    assert_eq!(
++        document.sections[1].section_def.page_def.margin_left, 4252,
++        "본문은 SECDEF 여백(15mm)"
++    );
++}
++
++#[test]
++fn header_and_footer_paragraphs_do_not_leak_into_body() {
++    let document = parse_hml(&law_center_like_hml()).expect("parse").document;
++    let body = texts(&document.sections[1].paragraphs).join("|");
++    assert!(body.contains("본문 첫 줄") && body.contains("본문 둘째 줄"), "{body}");
++    assert!(!body.contains("머리말 제목") && !body.contains("꼬리말 기관"), "{body}");
++    assert!(!body.contains("전문"), "P 밖 글자는 버린다: {body}");
++
++    let header = all_controls(&document)
++        .into_iter()
++        .find_map(|c| match c {
++            Control::Header(header) => Some(header.as_ref()),
++            _ => None,
++        })
++        .expect("Header");
++    let header_table = table_in(&header.paragraphs);
++    assert_eq!(texts(&header_table.cells[0].paragraphs), ["머리말 제목"]);
++
++    let footer = all_controls(&document)
++        .into_iter()
++        .find_map(|c| match c {
++            Control::Footer(footer) => Some(footer.as_ref()),
++            _ => None,
++        })
++        .expect("Footer");
++    assert_eq!((footer.list_attr >> 21) & 0x03, 2, "꼬리말은 아래 정렬");
++    let footer_table = table_in(&footer.paragraphs);
++    assert_eq!(footer_table.common.width, 51024, "표 칸 안 그림 SIZE 가 표 크기를 덮어쓰면 안 된다");
++    assert_eq!(footer_table.padding.left, 510, "그림 INSIDEMARGIN 이 표 안쪽 여백을 덮어쓰면 안 된다");
++
++    let logo = footer_table.cells[0].paragraphs[0]
++        .controls
++        .iter()
++        .find_map(|c| match c {
++            Control::Picture(picture) => Some(picture.as_ref()),
++            _ => None,
++        })
++        .expect("logo picture");
++    assert_eq!((logo.common.width, logo.common.height), (1828, 1131));
++    assert!(logo.common.treat_as_char);
++    assert_eq!(logo.image_attr.bin_data_id, 1);
++
++    let numbers: Vec<AutoNumberType> = footer_table.cells[1].paragraphs[0]
++        .controls
++        .iter()
++        .filter_map(|c| match c {
++            Control::AutoNumber(number) => Some(number.number_type),
++            _ => None,
++        })
++        .collect();
++    assert_eq!(numbers, [AutoNumberType::Page, AutoNumberType::TotalPage]);
++    // 번호 자리마다 자리 표시 공백 한 글자 (렌더러가 쪽 번호로 바꾼다)
++    assert_eq!(footer_table.cells[1].paragraphs[0].text, "-\u{a0} \u{a0}/\u{a0} \u{a0}-");
++}
++
++#[test]
++fn floating_qr_picture_and_embedded_png_are_read() {
++    let document = parse_hml(&law_center_like_hml()).expect("parse").document;
++    let qr = document.sections[1].paragraphs[0]
++        .controls
++        .iter()
++        .find_map(|c| match c {
++            Control::Picture(picture) => Some(picture.as_ref()),
++            _ => None,
++        })
++        .expect("QR picture");
++    assert_eq!(qr.common.text_wrap, TextWrap::BehindText);
++    assert!(!qr.common.treat_as_char);
++    assert_eq!(qr.common.horizontal_offset, 45187);
++    assert_eq!(qr.border_attr.attr & 0x3F, 1, "실선 테두리");
++    assert_eq!(qr.border_color, 11866128);
++    assert_eq!(qr.border_width, 85);
++    assert_eq!(
++        (qr.shape_attr.current_width, qr.shape_attr.current_height),
++        (5556, 5556),
++        "Cur 크기가 SIZE 와 달라도 한컴처럼 SIZE 로 그린다"
++    );
++
++    assert_eq!(document.doc_info.bin_data_list.len(), 1);
++    assert_eq!(document.bin_data_content.len(), 1);
++    assert_eq!(document.bin_data_content[0].extension, "png", "선언은 bmp 지만 실제 PNG");
++    assert!(document.bin_data_content[0].data.load_shared().starts_with(b"\x89PNG"));
++}
++
++#[test]
++fn hml_save_stays_blocked_but_hwp_export_keeps_header_footer_picture() {
++    let core = DocumentCore::from_bytes(&law_center_like_hml()).expect("open");
++    assert!(
++        core.hml_export_preflight().is_err(),
++        "HML 저장은 머리말·그림을 쓰지 못하므로 막혀 있어야 한다 (조용한 내용 손실 금지)"
++    );
++    let pages = core.page_count();
++    let hwp = core.export_hwp_with_adapter_snapshot().expect("export hwp");
++    let reloaded = DocumentCore::from_bytes(&hwp).expect("reload hwp");
++    let document = reloaded.document();
++    let controls = all_controls(document);
++    assert!(controls.iter().any(|c| matches!(c, Control::Header(_))));
++    assert!(controls.iter().any(|c| matches!(c, Control::Footer(_))));
++    assert!(controls.iter().any(|c| matches!(c, Control::Picture(_))));
++    assert_eq!(document.sections.len(), 2);
++    assert_eq!(reloaded.page_count(), pages);
++    assert!(document
++        .bin_data_content
++        .iter()
++        .any(|content| content.data.load_shared().starts_with(b"\x89PNG")));
++}
++
++#[test]
++fn rendered_pages_put_header_footer_on_body_pages_only() {
++    let core = DocumentCore::from_bytes(&law_center_like_hml()).expect("open");
++    assert!(core.page_count() >= 2, "목차 쪽과 본문 쪽이 나뉜다");
++    let toc = core.render_page_svg_native(0).expect("page 1");
++    let body = core.render_page_svg_native(1).expect("page 2");
++    assert!(!toc.contains("머리말") && !toc.contains("꼬리말"), "목차 쪽에는 머리말·꼬리말이 없다");
++    assert!(body.contains("머리말") || body.contains("머"), "본문 쪽에 머리말");
++    assert!(body.contains("<image"), "본문 쪽에 그림");
++    // 꼬리말 "- 쪽 / 전체 -": 한 문단에 있는 현재 쪽(2)과 총 쪽수(2)가 둘 다 그려진다.
++    // 종전엔 총 쪽수 치환이 현재 쪽 치환을 지워 "-  / 2 -" 가 됐다.
++    let pages = core.page_count();
++    assert_eq!(pages, 2);
++    assert!(body.matches(">2<").count() >= 2, "현재 쪽과 총 쪽수 숫자가 모두 있어야 한다");
++}
+diff --git a/src/parser/hml/mod.rs b/src/parser/hml/mod.rs
+index c72a544ee..d154cf33c 100644
+--- a/src/parser/hml/mod.rs
++++ b/src/parser/hml/mod.rs
+@@ -4,6 +4,8 @@ mod envelope;
+ pub mod error;
+ mod reader;
+ mod warnings;
++#[cfg(test)]
++mod hwpro_tests;
+ 
+ use crate::model::document::Document;
+ 
+diff --git a/src/parser/hml/reader.rs b/src/parser/hml/reader.rs
+index f0b55d7a3..102208f5f 100644
+--- a/src/parser/hml/reader.rs
++++ b/src/parser/hml/reader.rs
+@@ -1,6 +1,9 @@
+ use quick_xml::events::{BytesStart, Event};
+ use quick_xml::Reader;
+ 
++use crate::model::control::{AutoNumber, AutoNumberType};
++use crate::model::header_footer::HeaderFooterApply;
++use crate::model::image::{CropInfo, ImageAttr, ImageEffect};
+ use crate::model::page::{ColumnDef, ColumnDirection, ColumnType, PageDef};
+ use crate::model::paragraph::{CharShapeRef, ColumnBreakType};
+ use crate::model::shape::{
+@@ -86,6 +89,17 @@ pub(crate) struct HmlSource {
+     pub tab_defs: Vec<TabDef>,
+     pub styles: Vec<Style>,
+     pub sections: Vec<HmlSection>,
++    /// [hwpRo] `BINDATALIST/BINITEM` 을 나온 순서대로 담는다. `IMAGE@BinItem` 은 이 목록의
++    /// 1-기반 위치이고, 각 항목의 `BinData` 가 `TAIL/BINDATASTORAGE/BINDATA@Id` 를 가리킨다.
++    pub bin_items: Vec<HmlBinItem>,
++    /// [hwpRo] `TAIL/BINDATASTORAGE/BINDATA` 를 풀어 낸 (Id, 바이트).
++    pub bin_storage: Vec<(u16, Vec<u8>)>,
++}
++
++#[derive(Debug, Default)]
++pub(crate) struct HmlBinItem {
++    pub bin_data: u16,
++    pub format: String,
+ }
+ 
+ #[derive(Debug, Default)]
+@@ -113,6 +127,37 @@ pub(crate) enum HmlControl {
+     Rectangle(HmlRectangle),
+     Table(HmlTable),
+     ColumnDef(ColumnDef),
++    /// [hwpRo] `TEXT/HEADER`·`TEXT/FOOTER` (머리말·꼬리말)
++    HeaderFooter(HmlHeaderFooter),
++    /// [hwpRo] `TEXT/PICTURE` (그림)
++    Picture(HmlPicture),
++    /// [hwpRo] `TEXT/AUTONUM` (쪽 번호·전체 쪽수 등 자동 번호)
++    AutoNumber(AutoNumber),
++}
++
++/// [hwpRo] 머리말·꼬리말. 안쪽 `PARALIST/P` 는 본문이 아니라 여기에 모은다.
++#[derive(Debug, Default)]
++pub(crate) struct HmlHeaderFooter {
++    pub is_footer: bool,
++    pub apply_to: HeaderFooterApply,
++    pub text_width: u32,
++    pub text_height: u32,
++    /// LIST_HEADER list_attr. bit 21~22 = 세로 정렬 (0 위, 1 가운데, 2 아래)
++    pub list_attr: u32,
++    pub paragraphs: Vec<HmlParagraph>,
++}
++
++/// [hwpRo] 그림 개체. 이미지는 `BinItem`(BINDATALIST 위치)으로 가리킨다.
++#[derive(Debug, Default)]
++pub(crate) struct HmlPicture {
++    pub common: CommonObjAttr,
++    pub shape_attr: ShapeComponentAttr,
++    pub border_line: ShapeBorderLine,
++    pub border_x: [i32; 4],
++    pub border_y: [i32; 4],
++    pub crop: CropInfo,
++    pub padding: Padding,
++    pub image_attr: ImageAttr,
+ }
+ 
+ #[derive(Debug, Default)]
+@@ -201,6 +246,9 @@ struct ReadState<'a> {
+     rectangles: Vec<HmlRectangle>,
+     tables: Vec<HmlTable>,
+     cells: Vec<HmlCell>,
++    header_footers: Vec<HmlHeaderFooter>,
++    pictures: Vec<HmlPicture>,
++    auto_numbers: Vec<AutoNumber>,
+     font_language: Option<usize>,
+     current_border_fill: Option<usize>,
+     /// 자식 요소(FONTID/RATIO/...)를 귀속할 CHARSHAPE 의 `Id` 위치.
+@@ -234,6 +282,9 @@ impl<'a> ReadState<'a> {
+             rectangles: Vec::new(),
+             tables: Vec::new(),
+             cells: Vec::new(),
++            header_footers: Vec::new(),
++            pictures: Vec::new(),
++            auto_numbers: Vec::new(),
+             font_language: None,
+             current_border_fill: None,
+             current_char_shape: None,
+@@ -460,6 +511,15 @@ impl<'a> ReadState<'a> {
+             "POSITION" => self.capture_object_position(element),
+             "INSIDEMARGIN" => self.capture_table_padding(element),
+             "CELLMARGIN" => self.capture_cell_padding(element),
++            "HEADER" | "FOOTER" => self.start_header_footer(name, element),
++            "PICTURE" => self.start_picture(),
++            "IMAGERECT" => self.capture_image_rect(element),
++            "IMAGECLIP" => self.capture_image_clip(element),
++            "IMAGE" => self.capture_image(element),
++            "AUTONUM" => self.start_auto_number(element),
++            "AUTONUMFORMAT" if self.parent_is("AUTONUM") => self.capture_auto_number_format(element),
++            "BINITEM" => self.capture_bin_item(element),
++            "SECDEF" => self.start_section_at_secdef(),
+             "BINDATA" => {
+                 self.source.resource_count += 1;
+                 Ok(())
+@@ -482,6 +542,9 @@ impl<'a> ReadState<'a> {
+             "RECTANGLE" => self.finish_rectangle()?,
+             "CELL" => self.finish_cell()?,
+             "TABLE" => self.finish_table()?,
++            "HEADER" | "FOOTER" => self.finish_header_footer()?,
++            "PICTURE" => self.finish_picture()?,
++            "AUTONUM" => self.finish_auto_number()?,
+             _ => {}
+         }
+         Ok(())
+@@ -962,6 +1025,17 @@ impl<'a> ReadState<'a> {
+     /// PARALIST 가 바깥 셀 값을 덮어쓰지 않도록 문단 귀속과 같은
+     /// `nearest_paragraph_owner_is_cell` 판정을 재사용한다(#2723 과 동일한 규칙).
+     fn capture_paralist(&mut self, element: &BytesStart<'_>) -> Result<(), HmlError> {
++        if self.parent_is("HEADER") || self.parent_is("FOOTER") {
++            let bits = match attribute(element, b"VertAlign")?.as_deref() {
++                Some("Center") => 1u32,
++                Some("Bottom") => 2,
++                _ => 0,
++            };
++            if let Some(header_footer) = self.header_footers.last_mut() {
++                header_footer.list_attr = (header_footer.list_attr & !(0x03 << 21)) | (bits << 21);
++            }
++            return Ok(());
++        }
+         if !self.nearest_paragraph_owner_is_cell() {
+             return Ok(());
+         }
+@@ -974,6 +1048,13 @@ impl<'a> ReadState<'a> {
+     }
+ 
+     fn capture_object_size(&mut self, element: &BytesStart<'_>) -> Result<(), HmlError> {
++        if self.nearest_object_is_picture() {
++            if let Some(picture) = self.pictures.last_mut() {
++                picture.common.width = parse_attribute(element, b"Width")?.unwrap_or(0);
++                picture.common.height = parse_attribute(element, b"Height")?.unwrap_or(0);
++            }
++            return Ok(());
++        }
+         if self.nearest_object_is_table() {
+             if let Some(table) = self.tables.last_mut() {
+                 table.common.width = parse_attribute(element, b"Width")?.unwrap_or(0);
+@@ -987,6 +1068,23 @@ impl<'a> ReadState<'a> {
+     }
+ 
+     fn capture_object_position(&mut self, element: &BytesStart<'_>) -> Result<(), HmlError> {
++        if self.nearest_object_is_picture() {
++            if let Some(picture) = self.pictures.last_mut() {
++                let common = &mut picture.common;
++                common.horizontal_offset =
++                    parse_attribute::<i32>(element, b"HorzOffset")?.unwrap_or(0) as u32;
++                common.vertical_offset =
++                    parse_attribute::<i32>(element, b"VertOffset")?.unwrap_or(0) as u32;
++                common.treat_as_char = parse_bool_attribute(element, b"TreatAsChar")?;
++                common.flow_with_text = parse_bool_attribute(element, b"FlowWithText")?;
++                common.allow_overlap = parse_bool_attribute(element, b"AllowOverlap")?;
++                common.horz_rel_to = parse_horz_rel_to(attribute(element, b"HorzRelTo")?.as_deref());
++                common.vert_rel_to = parse_vert_rel_to(attribute(element, b"VertRelTo")?.as_deref());
++                common.horz_align = parse_horz_align(attribute(element, b"HorzAlign")?.as_deref());
++                common.vert_align = parse_vert_align(attribute(element, b"VertAlign")?.as_deref());
++            }
++            return Ok(());
++        }
+         if self.nearest_object_is_table() {
+             if let Some(table) = self.tables.last_mut() {
+                 table.common.horizontal_offset =
+@@ -1033,11 +1131,56 @@ impl<'a> ReadState<'a> {
+     fn nearest_paragraph_owner_is_cell(&self) -> bool {
+         let draw_text = self.stack.iter().rposition(|name| name == "DRAWTEXT");
+         let cell = self.stack.iter().rposition(|name| name == "CELL");
+-        cell.is_some_and(|cell_index| draw_text.is_none_or(|text_index| cell_index > text_index))
++        let header_footer = self.header_footer_depth();
++        cell.is_some_and(|cell_index| {
++            draw_text.is_none_or(|text_index| cell_index > text_index)
++                && header_footer.is_none_or(|hf_index| cell_index > hf_index)
++        })
++    }
++
++    /// [hwpRo] 스택에서 가장 안쪽 HEADER/FOOTER 위치.
++    fn header_footer_depth(&self) -> Option<usize> {
++        self.stack
++            .iter()
++            .rposition(|name| name == "HEADER" || name == "FOOTER")
++    }
++
++    /// [hwpRo] 닫히는 P 의 가장 가까운 주인이 머리말·꼬리말인가 (셀·글상자보다 안쪽).
++    fn nearest_paragraph_owner_is_header_footer(&self) -> bool {
++        let Some(hf_index) = self.header_footer_depth() else {
++            return false;
++        };
++        let draw_text = self.stack.iter().rposition(|name| name == "DRAWTEXT");
++        let cell = self.stack.iter().rposition(|name| name == "CELL");
++        draw_text.is_none_or(|index| hf_index > index) && cell.is_none_or(|index| hf_index > index)
++    }
++
++    /// [hwpRo] 크기·위치·선 같은 개체 공통 자식이 그림에 속하는가.
++    /// 종전엔 표/사각형만 가려서, 표 칸 안 그림의 SIZE·POSITION·INSIDEMARGIN 이
++    /// 바깥 표의 값을 덮어썼다. 그림이 스택상 표·사각형보다 안쪽일 때만 그림으로 보낸다.
++    fn nearest_object_is_picture(&self) -> bool {
++        let Some(picture) = self.stack.iter().rposition(|name| name == "PICTURE") else {
++            return false;
++        };
++        let rectangle = self.stack.iter().rposition(|name| name == "RECTANGLE");
++        let table = self.stack.iter().rposition(|name| name == "TABLE");
++        rectangle.is_none_or(|index| picture > index) && table.is_none_or(|index| picture > index)
++    }
++
++    fn parent_is(&self, name: &str) -> bool {
++        self.stack.iter().rev().nth(1).map(String::as_str) == Some(name)
+     }
+ 
+     fn capture_shape_object(&mut self, element: &BytesStart<'_>) -> Result<(), HmlError> {
+         let text_wrap = parse_text_wrap(attribute(element, b"TextWrap")?.as_deref());
++        if self.nearest_object_is_picture() {
++            if let Some(picture) = self.pictures.last_mut() {
++                picture.common.text_wrap = text_wrap;
++                picture.common.instance_id = parse_attribute(element, b"InstId")?.unwrap_or(0);
++                picture.common.z_order = parse_attribute(element, b"ZOrder")?.unwrap_or(0);
++            }
++            return Ok(());
++        }
+         // SHAPEOBJECT 는 표에도 방출되므로(write_shape_object) rectangle 뿐 아니라
+         // 표의 common.text_wrap 도 되읽어야 한다. 종전엔 rectangle 만 처리해 표의
+         // TextWrap(예: TopAndBottom)이 HML 재로드 시 기본값 Square 로 유실됐다.
+@@ -1053,6 +1196,21 @@ impl<'a> ReadState<'a> {
+     }
+ 
+     fn capture_shape_component(&mut self, element: &BytesStart<'_>) -> Result<(), HmlError> {
++        if self.nearest_object_is_picture() {
++            if let Some(picture) = self.pictures.last_mut() {
++                let attr = &mut picture.shape_attr;
++                attr.offset_x = parse_attribute(element, b"XPos")?.unwrap_or(0);
++                attr.offset_y = parse_attribute(element, b"YPos")?.unwrap_or(0);
++                attr.group_level = parse_attribute(element, b"GroupLevel")?.unwrap_or(0);
++                attr.original_width = parse_attribute(element, b"OriWidth")?.unwrap_or(0);
++                attr.original_height = parse_attribute(element, b"OriHeight")?.unwrap_or(0);
++                attr.current_width = parse_attribute(element, b"CurWidth")?.unwrap_or(0);
++                attr.current_height = parse_attribute(element, b"CurHeight")?.unwrap_or(0);
++                attr.horz_flip = parse_bool_attribute(element, b"HorzFlip")?;
++                attr.vert_flip = parse_bool_attribute(element, b"VertFlip")?;
++            }
++            return Ok(());
++        }
+         if let Some(rectangle) = self.rectangles.last_mut() {
+             rectangle.shape_attr.offset_x = parse_attribute(element, b"XPos")?.unwrap_or(0);
+             rectangle.shape_attr.offset_y = parse_attribute(element, b"YPos")?.unwrap_or(0);
+@@ -1077,6 +1235,9 @@ impl<'a> ReadState<'a> {
+     }
+ 
+     fn capture_line_shape(&mut self, element: &BytesStart<'_>) -> Result<(), HmlError> {
++        if self.nearest_object_is_picture() {
++            return self.capture_picture_line_shape(element);
++        }
+         let width = parse_attribute(element, b"Width")?.unwrap_or(0);
+         let style = attribute(element, b"Style")?.unwrap_or_else(|| "Solid".to_string());
+         let end_cap = attribute(element, b"EndCap")?.unwrap_or_else(|| "Flat".to_string());
+@@ -1150,6 +1311,12 @@ impl<'a> ReadState<'a> {
+     }
+ 
+     fn capture_table_padding(&mut self, element: &BytesStart<'_>) -> Result<(), HmlError> {
++        if self.nearest_object_is_picture() {
++            if let Some(picture) = self.pictures.last_mut() {
++                picture.padding = parse_padding(element)?;
++            }
++            return Ok(());
++        }
+         if let Some(table) = self.tables.last_mut() {
+             table.padding = parse_padding(element)?;
+         }
+@@ -1168,6 +1335,269 @@ impl<'a> ReadState<'a> {
+         Ok(())
+     }
+ 
++    /// [hwpRo] HEADER/FOOTER 시작. 바깥(본문) 문단에 컨트롤 자리를 잡고, 안쪽 문단을 모을 그릇을 연다.
++    fn start_header_footer(&mut self, name: &str, element: &BytesStart<'_>) -> Result<(), HmlError> {
++        self.reserve_control_slot()?;
++        self.header_footers.push(HmlHeaderFooter {
++            is_footer: name == "FOOTER",
++            apply_to: match attribute(element, b"ApplyPageType")?.as_deref() {
++                Some("Even") => HeaderFooterApply::Even,
++                Some("Odd") => HeaderFooterApply::Odd,
++                _ => HeaderFooterApply::Both,
++            },
++            text_width: parse_attribute(element, b"TextWidth")?.unwrap_or(0),
++            text_height: parse_attribute(element, b"TextHeight")?.unwrap_or(0),
++            ..Default::default()
++        });
++        Ok(())
++    }
++
++    fn finish_header_footer(&mut self) -> Result<(), HmlError> {
++        let header_footer = self
++            .header_footers
++            .pop()
++            .ok_or_else(|| HmlError::InvalidXml("unexpected HEADER/FOOTER end".to_string()))?;
++        self.current_paragraph()?
++            .controls
++            .push(HmlControl::HeaderFooter(header_footer));
++        Ok(())
++    }
++
++    /// [hwpRo] PICTURE 시작. 크기·위치·선 같은 자식은 `nearest_object_is_picture` 로 여기에 모인다.
++    fn start_picture(&mut self) -> Result<(), HmlError> {
++        self.reserve_control_slot()?;
++        self.pictures.push(HmlPicture::default());
++        Ok(())
++    }
++
++    fn finish_picture(&mut self) -> Result<(), HmlError> {
++        let picture = self
++            .pictures
++            .pop()
++            .ok_or_else(|| HmlError::InvalidXml("unexpected PICTURE end".to_string()))?;
++        self.current_paragraph()?
++            .controls
++            .push(HmlControl::Picture(picture));
++        Ok(())
++    }
++
++    fn capture_image_rect(&mut self, element: &BytesStart<'_>) -> Result<(), HmlError> {
++        if !self.parent_is("PICTURE") {
++            return Ok(());
++        }
++        if let Some(picture) = self.pictures.last_mut() {
++            for (index, key) in [b"X0", b"X1", b"X2", b"X3"].iter().enumerate() {
++                picture.border_x[index] = parse_attribute(element, *key)?.unwrap_or(0);
++            }
++            for (index, key) in [b"Y0", b"Y1", b"Y2", b"Y3"].iter().enumerate() {
++                picture.border_y[index] = parse_attribute(element, *key)?.unwrap_or(0);
++            }
++        }
++        Ok(())
++    }
++
++    fn capture_image_clip(&mut self, element: &BytesStart<'_>) -> Result<(), HmlError> {
++        if !self.parent_is("PICTURE") {
++            return Ok(());
++        }
++        if let Some(picture) = self.pictures.last_mut() {
++            picture.crop = CropInfo {
++                left: parse_attribute(element, b"Left")?.unwrap_or(0),
++                top: parse_attribute(element, b"Top")?.unwrap_or(0),
++                right: parse_attribute(element, b"Right")?.unwrap_or(0),
++                bottom: parse_attribute(element, b"Bottom")?.unwrap_or(0),
++            };
++        }
++        Ok(())
++    }
++
++    fn capture_image(&mut self, element: &BytesStart<'_>) -> Result<(), HmlError> {
++        if !self.parent_is("PICTURE") {
++            return Ok(());
++        }
++        if let Some(picture) = self.pictures.last_mut() {
++            picture.image_attr = ImageAttr {
++                brightness: parse_attribute(element, b"Bright")?.unwrap_or(0),
++                contrast: parse_attribute(element, b"Contrast")?.unwrap_or(0),
++                effect: match attribute(element, b"Effect")?.as_deref() {
++                    Some("GrayScale") => ImageEffect::GrayScale,
++                    Some("BlackWhite") => ImageEffect::BlackWhite,
++                    _ => ImageEffect::RealPic,
++                },
++                bin_data_id: parse_attribute(element, b"BinItem")?.unwrap_or(0),
++                ..Default::default()
++            };
++        }
++        Ok(())
++    }
++
++    /// [hwpRo] 그림 테두리 (`PICTURE/LINESHAPE`). 선 종류는 렌더러 규약(bit 0~5)으로 옮긴다.
++    fn capture_picture_line_shape(&mut self, element: &BytesStart<'_>) -> Result<(), HmlError> {
++        let line_type = match attribute(element, b"Style")?.as_deref() {
++            Some("None") => 0,
++            Some("Dot") => 2,
++            Some("Dash") | Some("LongDash") => 3,
++            Some("DashDot") => 4,
++            Some("DashDotDot") => 5,
++            _ => 1,
++        };
++        let outline_style = match attribute(element, b"OutlineStyle")?.as_deref() {
++            Some("Outer") => 1,
++            Some("Inner") => 2,
++            _ => 0,
++        };
++        if let Some(picture) = self.pictures.last_mut() {
++            picture.border_line = ShapeBorderLine {
++                color: parse_attribute(element, b"Color")?.unwrap_or(0),
++                width: parse_attribute(element, b"Width")?.unwrap_or(0),
++                attr: line_type,
++                outline_style,
++            };
++        }
++        Ok(())
++    }
++
++    /// [hwpRo] AUTONUM (쪽 번호·전체 쪽수 등). HWP PARA_TEXT·HWPX 와 같이 자리 표시 공백 한 글자를
++    /// 남기고 8유닛을 차지한다 — 렌더러가 이 공백을 번호로 바꾼다(없으면 쪽 번호가 비어 보였다).
++    fn start_auto_number(&mut self, element: &BytesStart<'_>) -> Result<(), HmlError> {
++        let paragraph = self.current_paragraph()?;
++        paragraph.char_offsets.push(paragraph.raw_pos);
++        paragraph.text.push(' ');
++        paragraph.raw_pos += 8;
++        let number_type = match attribute(element, b"NumberType")?.as_deref() {
++            Some("Footnote") => AutoNumberType::Footnote,
++            Some("Endnote") => AutoNumberType::Endnote,
++            Some("Figure") | Some("Picture") => AutoNumberType::Picture,
++            Some("Table") => AutoNumberType::Table,
++            Some("Equation") => AutoNumberType::Equation,
++            Some("TotalPage") => AutoNumberType::TotalPage,
++            _ => AutoNumberType::Page,
++        };
++        let number = parse_attribute(element, b"Number")?.unwrap_or(0);
++        self.auto_numbers.push(AutoNumber {
++            number_type,
++            number,
++            assigned_number: number,
++            ..Default::default()
++        });
++        Ok(())
++    }
++
++    fn capture_auto_number_format(&mut self, element: &BytesStart<'_>) -> Result<(), HmlError> {
++        let first_char = |value: Option<String>| value.and_then(|v| v.chars().next()).unwrap_or('\0');
++        let format = match attribute(element, b"Type")?.as_deref() {
++            Some("CircledDigit") => 1,
++            Some("RomanCapital") => 2,
++            Some("RomanSmall") => 3,
++            Some("LatinCapital") => 4,
++            Some("LatinSmall") => 5,
++            _ => 0,
++        };
++        let superscript = parse_bool_attribute(element, b"Superscript")?;
++        let user_symbol = first_char(attribute(element, b"UserChar")?);
++        let prefix_char = first_char(attribute(element, b"PrefixChar")?);
++        let suffix_char = first_char(attribute(element, b"SuffixChar")?);
++        if let Some(auto_number) = self.auto_numbers.last_mut() {
++            auto_number.format = format;
++            auto_number.superscript = superscript;
++            auto_number.user_symbol = user_symbol;
++            auto_number.prefix_char = prefix_char;
++            auto_number.suffix_char = suffix_char;
++        }
++        Ok(())
++    }
++
++    fn finish_auto_number(&mut self) -> Result<(), HmlError> {
++        let auto_number = self
++            .auto_numbers
++            .pop()
++            .ok_or_else(|| HmlError::InvalidXml("unexpected AUTONUM end".to_string()))?;
++        self.current_paragraph()?
++            .controls
++            .push(HmlControl::AutoNumber(auto_number));
++        Ok(())
++    }
++
++    fn capture_bin_item(&mut self, element: &BytesStart<'_>) -> Result<(), HmlError> {
++        self.source.bin_items.push(HmlBinItem {
++            bin_data: parse_attribute(element, b"BinData")?.unwrap_or(0),
++            format: attribute(element, b"Format")?.unwrap_or_default(),
++        });
++        Ok(())
++    }
++
++    /// [hwpRo] 문단 중간에 나온 SECDEF 는 그 문단부터 새 구역(새 쪽)을 시작한다.
++    /// 법제처 배포본은 목차 문단들 뒤 문단에 SECDEF 를 싣는데, 한컴은 그 문단부터 새 쪽에서
++    /// 이 구역 설정을 쓰고 앞의 목차 쪽은 기본 쪽 설정으로 그린다(한컴 화면 비교 2026-10-28:
++    /// 목차 쪽 왼쪽 여백이 30mm, 본문 쪽이 SECDEF 의 15mm). 구역의 첫 문단이면 지금처럼 그 구역 설정이다.
++    fn start_section_at_secdef(&mut self) -> Result<(), HmlError> {
++        let top_level = self.paragraphs.len() == 1
++            && self.cells.is_empty()
++            && self.rectangles.is_empty()
++            && self.header_footers.is_empty();
++        let section_has_paragraphs = self
++            .source
++            .sections
++            .last()
++            .is_some_and(|section| !section.paragraphs.is_empty());
++        if top_level && section_has_paragraphs {
++            self.source.sections.push(HmlSection::default());
++        }
++        Ok(())
++    }
++
++    /// [hwpRo] `TAIL/BINDATASTORAGE` 는 원문 보존 캡슐로 잡혀 해석되지 않으므로, 캡슐 원문에서
++    /// `BINDATA` 를 따로 꺼내 푼다 (Base64, `Compress="true"` 면 deflate).
++    fn decode_bin_storage(&mut self) {
++        use base64::Engine;
++        let fragments: Vec<String> = self
++            .source
++            .preserved_fragments
++            .iter()
++            .filter(|fragment| fragment.xml_path.ends_with("/TAIL/BINDATASTORAGE"))
++            .map(|fragment| fragment.raw_xml.clone())
++            .collect();
++        for raw in fragments {
++            let mut reader = Reader::from_str(&raw);
++            let mut current: Option<(u16, bool, String)> = None;
++            loop {
++                match reader.read_event() {
++                    Ok(Event::Start(element)) if element.name().as_ref() == "BINDATA" => {
++                        let id = parse_attribute(&element, b"Id").ok().flatten().unwrap_or(0);
++                        let compressed = attribute(&element, b"Compress")
++                            .ok()
++                            .flatten()
++                            .is_some_and(|value| value == "true");
++                        current = Some((id, compressed, String::new()));
++                    }
++                    Ok(Event::Text(text)) => {
++                        if let Some((_, _, data)) = current.as_mut() {
++                            data.push_str(text.as_ref());
++                        }
++                    }
++                    Ok(Event::End(element)) if element.name().as_ref() == "BINDATA" => {
++                        let Some((id, compressed, data)) = current.take() else {
++                            continue;
++                        };
++                        let cleaned: String = data.chars().filter(|c| !c.is_whitespace()).collect();
++                        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(cleaned)
++                        else {
++                            self.source.warnings.push(HmlWarning::invalid_reference(
++                                "/HWPML/TAIL/BINDATASTORAGE/BINDATA".to_string(),
++                                format!("BINDATA Id={id} (Base64 해석 실패, 건너뜀)"),
++                            ));
++                            continue;
++                        };
++                        let bytes = if compressed { inflate(&bytes).unwrap_or(bytes) } else { bytes };
++                        self.source.bin_storage.push((id, bytes));
++                    }
++                    Ok(Event::Eof) | Err(_) => break,
++                    _ => {}
++                }
++            }
++        }
++    }
++
+     fn finish_paragraph(&mut self) -> Result<(), HmlError> {
+         let paragraph = self
+             .paragraphs
+@@ -1177,6 +1607,16 @@ impl<'a> ReadState<'a> {
+         // 문단이 셀로 흘러들어 글상자는 비고(adapter 가 None 으로 접음) 셀에는 이물
+         // 문단이 남았다. 글상자가 스택상 더 안쪽일 때만 글상자를 고르고, 나머지는
+         // 종전 순서(셀 → 구역)를 그대로 유지한다.
++        // [hwpRo] 머리말·꼬리말이 셀·글상자보다 안쪽이면 그 문단은 머리말·꼬리말 것이다.
++        // 종전엔 본문 구역으로 흘러가 머리말·꼬리말 글자가 본문에 끼어들었다.
++        if self.nearest_paragraph_owner_is_header_footer() {
++            self.header_footers
++                .last_mut()
++                .expect("header/footer owner checked above")
++                .paragraphs
++                .push(paragraph);
++            return Ok(());
++        }
+         let owner_is_cell = self.nearest_paragraph_owner_is_cell();
+         if let Some(rectangle) = self.rectangles.last_mut().filter(|_| !owner_is_cell) {
+             rectangle.text_box.push(paragraph);
+@@ -1322,7 +1762,7 @@ impl<'a> ReadState<'a> {
+         let unsupported_control = self.is_unsupported_inline(name);
+         let unsupported_equation_child = self.stack.iter().any(|item| item == "EQUATION")
+             && !(parent == Some("EQUATION") && name == "SCRIPT");
+-        let explicitly_unsupported = matches!(name, "PICTURE" | "BINDATA");
++        let explicitly_unsupported = matches!(name, "BINDATA");
+         if unknown_document_child
+             || name == "SCRIPTCODE"
+             || unsupported_control
+@@ -1373,7 +1813,16 @@ impl<'a> ReadState<'a> {
+         self.stack.last().map(String::as_str) == Some("TEXT")
+             && !matches!(
+                 name,
+-                "CHAR" | "SECDEF" | "COLDEF" | "EQUATION" | "RECTANGLE" | "TABLE"
++                "CHAR"
++                    | "SECDEF"
++                    | "COLDEF"
++                    | "EQUATION"
++                    | "RECTANGLE"
++                    | "TABLE"
++                    | "HEADER"
++                    | "FOOTER"
++                    | "PICTURE"
++                    | "AUTONUM"
+             )
+     }
+ 
+@@ -1389,6 +1838,7 @@ impl<'a> ReadState<'a> {
+         if !self.saw_body {
+             return Err(HmlError::MissingBody);
+         }
++        self.decode_bin_storage();
+         self.warn_invalid_references();
+         Ok(self.source)
+     }
+@@ -1670,6 +2120,17 @@ fn validate_attributes(element: &BytesStart<'_>, max: usize) -> Result<(), HmlEr
+     Ok(())
+ }
+ 
++/// [hwpRo] HML `Compress="true"` 그림 데이터. 한컴 저장본은 raw deflate 이고, zlib 머리가 붙은 것도 받는다.
++fn inflate(bytes: &[u8]) -> Option<Vec<u8>> {
++    use std::io::Read;
++    let mut out = Vec::new();
++    if flate2::read::DeflateDecoder::new(bytes).read_to_end(&mut out).is_ok() && !out.is_empty() {
++        return Some(out);
++    }
++    out.clear();
++    flate2::read::ZlibDecoder::new(bytes).read_to_end(&mut out).ok().map(|_| out)
++}
++
+ fn attribute(element: &BytesStart<'_>, key: &[u8]) -> Result<Option<String>, HmlError> {
+     for item in element.attributes() {
+         let attr = item.map_err(|error| HmlError::InvalidXml(error.to_string()))?;
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+index 0b7f15694..9a1fbc579 100644
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -3341,7 +3341,7 @@ fn parse_effect_rgb(e: &quick_xml::events::BytesStart<'_>) -> EffectRgb {
+ // ─── 그리기 객체 공통 속성 파싱 ───
+ 
+ #[derive(Clone, Copy)]
+-enum ShapeStorageKind {
++pub(crate) enum ShapeStorageKind {
+     Picture,
+     Group,
+     Drawing,
+@@ -3385,7 +3385,7 @@ fn materialize_shape_current_size_from_original(
+ /// HWPX에는 같은 정보가 `flip`, `rotationInfo`, `imgRect` 같은 XML 자식 요소로
+ /// 분산되어 있다. 이 값을 SHAPE_COMPONENT 레코드 필드에 싣지 않으면 한컴은 그림/그룹
+ /// 개체 이후의 레코드 스트림을 정상적으로 이어 읽지 못하는 케이스가 있다.
+-fn materialize_shape_hwp_storage_defaults(
++pub(crate) fn materialize_shape_hwp_storage_defaults(
+     common: &mut CommonObjAttr,
+     shape_attr: &mut ShapeComponentAttr,
+     kind: ShapeStorageKind,
+-- 
+2.43.0
+

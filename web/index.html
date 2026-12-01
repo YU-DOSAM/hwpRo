@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>hwpRo</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- 고른 색(밝게·어둡게)을 그리기 전에 적용한다(깜빡임 없게). 자동이면 Windows 설정 -->
+    <script>try { var t = localStorage.getItem('hwpro.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}</script>
+    <link rel="stylesheet" href="./theme.css" />
+    <style>
+      body { height: 100vh; display: grid; grid-template-rows: 100vh; grid-template-columns: var(--side-w, 280px) 6px 1fr; overflow: hidden; }
+
+      /* ── 왼쪽 패널: 로고 + 문서 카드 + (새 문서·가져오기·찾기·경로·목록) + 계정 카드. 편집 화면(main)은 세로 전체를 쓴다 ── */
+      #side { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--side); color: var(--text); }
+      header { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 8px; }
+      header .brand { display: flex; align-items: center; gap: 10px; padding: 2px 2px 2px; }
+      header .brand-text { flex: 1; min-width: 0; line-height: 1.15; }
+      header h1 { font-size: 15px; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
+      header .tagline { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+
+      /* 문서 카드. 높이를 고정한다(이름·저장 상태·접속자 3줄·안내 2줄·단추 1줄). 넘치면 이 칸 안에서 스크롤하고,
+         단추 줄은 칸 아래쪽에 늘 보인다. 내용에 따라 높이가 바뀌면 아래 문서 목록이 출렁였다 (사용자 결정 2026-11-04) */
+      #doc-info { display: flex; flex-direction: column; gap: 10px; height: 214px; overflow-y: auto; padding: 12px; scrollbar-width: thin; }
+      #doc-info .actions { position: sticky; bottom: -12px; margin: 0 -12px -12px; padding: 8px 12px 12px; background: var(--panel); display: flex; flex-wrap: wrap; gap: 6px; }
+      #doc-info .actions:not(:has(button:not([hidden]))) { display: none; }
+      /* 열린 문서가 없을 때: 작은 빈 카드(아이콘 + 두 줄). 214px 빈칸이 목록 자리를 먹었다 (사용자 요청 2026-11-26) */
+      #doc-info:has(#doc-name:empty) { height: 76px; flex-direction: row; justify-content: flex-start; align-items: center; gap: 12px; text-align: left; color: var(--muted); }
+      #doc-info:has(#doc-name:empty)::before { content: ""; flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--chip) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='1.6' stroke-linejoin='round'%3E%3Cpath d='M6 3h8l4 4v14H6z'/%3E%3Cpath d='M14 3v4h4'/%3E%3C/svg%3E") center / 22px no-repeat; }
+      #doc-info:has(#doc-name:empty)::after { content: "열린 문서가 없습니다\A목록에서 문서를 고르세요"; white-space: pre-line; font-size: 12px; line-height: 1.6; }
+      /* 문서가 없는데 안내(가져오는 중·휴지통으로 옮겼습니다 등)가 있으면 빈 카드 그림·글 대신 안내만 카드 폭 그대로.
+         작은 빈 카드의 가로 줄에 끼워져 안내가 좁은 세로 칸으로 깨졌다 (사용자 보고 2026-11-27) */
+      #doc-info:has(#doc-name:empty):has(#message:not(:empty)) { height: auto; min-height: 76px; max-height: 214px; flex-direction: column; align-items: stretch; justify-content: center; }
+      #doc-info:has(#doc-name:empty):has(#message:not(:empty))::before, #doc-info:has(#doc-name:empty):has(#message:not(:empty))::after { display: none; }
+      header .doc { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      header .doc:has(#doc-name:empty):has(#status[hidden]) { display: none; }
+      /* 형식 아이콘 (HWP 파랑 · HWPX 청록 · HML 보라) */
+      #doc-type { width: 34px; height: 40px; border-radius: 7px; display: grid; place-items: end center; padding-bottom: 5px; font-size: 9px; font-weight: 700; color: #fff;
+        background: linear-gradient(160deg, #3b82f6, #1d4ed8); position: relative; flex: none; letter-spacing: .02em; }
+      #doc-type::before { content: ""; position: absolute; top: 0; right: 0; width: 10px; height: 10px; background: rgba(255, 255, 255, .35); border-bottom-left-radius: 4px; }
+      #doc-type[data-kind="hwpx"] { background: linear-gradient(160deg, #14b8a6, #0f766e); }
+      #doc-type[data-kind="hml"] { background: linear-gradient(160deg, #a78bfa, #6d28d9); }
+      header .doc-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+      /* 문서 이름은 늘 한 줄(넘치면 …) (사용자 요청 2026-11-04). 닫기 단추는 이름 줄 오른쪽 끝 (2026-11-10) */
+      #doc-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+      #doc-where { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #doc-where:empty { display: none; }
+      /* 저장 상태 알약 (점 + 글) */
+      #status { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 500; background: var(--chip); color: var(--muted); white-space: nowrap; }
+      #status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 22%, transparent); flex: none; }
+      #status[data-state="saved"] { background: var(--ok-soft); color: var(--ok); }
+      #status[data-state="dirty"], #status[data-state="saving"], #status[data-state="shared"] { background: var(--accent-soft); color: var(--accent-text); }
+      #status[data-state="saving"]::before { animation: pulse 1s ease-in-out infinite; }
+      #status[data-state="confirm"], #status[data-state="conflict"], #status[data-state="readonly"] { background: var(--warn-soft); color: var(--warn); }
+      #status[data-state="failed"] { background: var(--bad-soft); color: var(--bad); }
+      #status[data-state="opening"]::before { animation: pulse 1s ease-in-out infinite; }
+      @keyframes pulse { 50% { opacity: .35; } }
+      #message { font-size: 12px; color: var(--muted); line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; padding: 8px 10px; border-radius: 8px; background: var(--chip); }
+      #message:empty { display: none; }
+
+      /* 함께 보는 사람. 들어온 순서대로 한 사람 한 줄: 얼굴 · 이름 · 권한 · 상태(편집 위치) (사용자 요청 2026-11-04) */
+      /* 사람이 많으면 이 목록만 스크롤한다(제목 줄은 위에 붙어 있다). 카드 전체가 스크롤되면 문서 이름·저장 상태가 밀려 올라갔다 (사용자 요청 2026-11-26) */
+      #presence { display: flex; flex-direction: column; gap: 6px; flex: 0 1 auto; min-height: 80px; overflow-y: auto; scrollbar-width: thin; }
+      #presence::before { content: "함께 보는 사람 · " attr(data-count) "명"; font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: .02em;
+        position: sticky; top: 0; z-index: 1; background: var(--panel); padding-bottom: 2px; }
+      #presence .row { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }
+      #presence .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #presence .row.me .name::after { content: " (나)"; color: var(--muted); font-size: 12px; }
+      #presence .role { font-size: 11px; color: var(--faint); white-space: nowrap; }
+      #presence .tag { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 6px; background: var(--chip); color: var(--muted); white-space: nowrap; border: 0; font-family: inherit; }
+      #presence .row.editing .tag { background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); }
+      #presence button.tag { cursor: pointer; }
+      #presence button.tag:hover { filter: brightness(.92); }
+      #presence .where:empty { display: none; }
+      /* 문서를 여는 동안: 앞 문서의 접속자·버튼·안내는 자리만 남긴다 */
+      header.opening #presence, header.opening .actions, header.opening #message { visibility: hidden; }
+
+      /* ── 목록 칸 ── */
+      aside { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+      /* 새 문서·가져오기: 넓으면 한 줄, 좁으면 줄을 바꿔 각각 꽉 차게 (사용자 요청 2026-11-10) */
+      #import-bar { padding: 4px 12px 8px; display: flex; flex-wrap: wrap; gap: 8px; }
+      #import-bar .btn { flex: 1 1 auto; }
+      .search { margin: 0 12px 6px; position: relative; display: flex; align-items: center; }
+      .search > span[data-icon] { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); display: flex; color: var(--faint); pointer-events: none; }
+      .search > span[data-icon] svg { width: 15px; height: 15px; }
+      .search input { font: inherit; font-size: 13px; width: 100%; height: 34px; padding: 0 52px 0 32px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+      .search input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+      .search kbd { position: absolute; right: 8px; font: 600 10px Pretendard, sans-serif; padding: 2px 6px; border-radius: 5px; border: 1px solid var(--line); color: var(--faint); background: var(--side); pointer-events: none; }
+      .search input:not(:placeholder-shown) + kbd { display: none; }
+      /* 폴더 위치 줄 + 오른쪽 끝 정렬 단추(이름순 ↔ 고친 때순, 사용자 요청 2026-11-26) */
+      .list-head { display: flex; align-items: flex-start; gap: 4px; padding-right: 10px; }
+      .list-head #crumbs { flex: 1; min-width: 0; }
+      #btn-sort { all: unset; flex: none; display: inline-flex; align-items: center; gap: 3px; margin-top: 3px; padding: 1px 6px; border-radius: 5px; font-size: 11px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+      #btn-sort:hover { background: var(--hover); color: var(--text); }
+      #btn-sort:focus-visible { outline: 2px solid var(--accent); }
+      #btn-sort svg { width: 12px; height: 12px; }
+      #crumbs { padding: 4px 16px 6px; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+      #crumbs button { all: unset; cursor: pointer; padding: 1px 4px; border-radius: 5px; }
+      #crumbs button:hover { background: var(--hover); color: var(--text); }
+      #crumbs button:last-child { color: var(--text); font-weight: 600; }
+      #crumbs svg { width: 12px; height: 12px; color: var(--faint); }
+      #files { list-style: none; margin: 0; padding: 0 8px 8px; flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
+      #files li { display: flex; align-items: center; gap: 6px; border-radius: 8px; padding-right: 4px; }
+      #files li:hover { background: var(--hover); }
+      #files button.open { all: unset; box-sizing: border-box; flex: 1; min-width: 0; height: 36px; padding: 0 8px; border-radius: 8px; cursor: pointer; font-size: 13.5px;
+        display: flex; align-items: center; gap: 10px; }
+      #files button.open .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #files button.open .t .x { color: var(--faint); font-weight: 400; }
+      #files .when { flex: none; font-size: 11px; color: var(--faint); font-weight: 400; }
+      #files li:hover .when { color: var(--muted); }
+      #files button.open svg { width: 18px; height: 18px; color: var(--muted); }
+      #files li.dir button.open svg { color: #f59e0b; }
+      #files button.open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+      #files .ext { font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; color: var(--hwp); background: color-mix(in srgb, var(--hwp) 12%, transparent); flex: none; }
+      #files .ext.hwpx { color: var(--hwpx); background: color-mix(in srgb, var(--hwpx) 12%, transparent); }
+      #files li:has(button.open[aria-current="true"]) { background: var(--accent-soft); }
+      #files button.open[aria-current="true"] { color: var(--accent-text); font-weight: 600; }
+      #files button.open[aria-current="true"] svg { color: var(--accent-text); }
+      /* 편집 중인 사람 얼굴 (겹쳐 쌓기) */
+      #files .editors { display: flex; flex: none; padding-right: 4px; }
+      #files .editors .av { width: 20px; height: 20px; font-size: 9px; border: 2px solid var(--side); margin-left: -6px; }
+      #files li:hover .editors .av { border-color: var(--hover); }
+      #files .editors .more { font-size: 10px; color: var(--muted); padding-left: 4px; align-self: center; }
+      #files button.del { all: unset; flex: none; width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; color: var(--muted); cursor: pointer; opacity: 0; }
+      #files button.del svg { width: 15px; height: 15px; }
+      #files li:hover button.del, #files button.del:focus-visible { opacity: 1; }
+      #files button.del:hover { color: var(--bad); background: var(--bad-soft); }
+      @media (hover: none) { #files button.del { opacity: 1; } }
+      #files .empty { padding: 16px 10px; color: var(--muted); font-size: 12.5px; line-height: 1.7; word-break: break-all; }
+      #files .nomatch { padding: 14px 10px; color: var(--muted); font-size: 12.5px; }
+
+      /* ── 계정 카드 (얼굴 · 이름 · 권한 · 회원 관리 · ⋯ 메뉴) ── */
+      #account { position: relative; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--line); }
+      #account #who { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+      #account #who .n { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #account #who .sep { display: none; }
+      #account #who .r { font-size: 11px; color: var(--muted); }
+      #account-menu { bottom: calc(100% - 4px); right: 10px; }
+      #account-menu .mi.lnk { text-decoration: none; }
+
+      /* 왼쪽·오른쪽 경계: 끌어서 너비를 바꾼다 */
+      #splitter { cursor: col-resize; background: var(--side); border-left: 1px solid var(--line); touch-action: none; }
+      #splitter:hover, #splitter:focus-visible, body.resizing #splitter { background: color-mix(in srgb, var(--accent) 35%, var(--side)); outline: none; }
+      body.resizing { cursor: col-resize; user-select: none; }
+      body.resizing main { pointer-events: none; }
+      /* 왼쪽 패널을 숨기면 좁은 띠(로고 + 펼치기 + 저장 상태 점)만 남는다 */
+      #rail { display: none; flex-direction: column; align-items: center; gap: 12px; padding: 12px 0; background: var(--side); border-right: 1px solid var(--line); }
+      #rail .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+      #rail .dot[data-state="saved"] { background: var(--ok); }
+      #rail .dot[data-state="dirty"], #rail .dot[data-state="saving"], #rail .dot[data-state="shared"] { background: var(--accent); }
+      #rail .dot[data-state="confirm"], #rail .dot[data-state="conflict"], #rail .dot[data-state="readonly"] { background: var(--warn); }
+      #rail .dot[data-state="failed"] { background: var(--bad); }
+      #rail .dot:not([data-state]), #rail .dot[data-state="idle"] { visibility: hidden; }
+      body.side-hidden { grid-template-columns: 44px 1fr; }
+      body.side-hidden #side, body.side-hidden #splitter { display: none; }
+      body.side-hidden #rail { display: flex; }
+
+      /* ── 편집 화면 ── */
+      main { position: relative; min-width: 0; background: var(--bg); }
+      #editor { position: absolute; inset: 0; }
+      /* 편집기 iframe을 글자처럼 두면 아래에 글자 기준선 여백(약 4px)이 생겨 화면 전체에 스크롤바가 생겼다 (사용자 보고 2026-11-04) */
+      #editor iframe { display: block; }
+      /* 문서를 열기 전 빈 화면 */
+      #placeholder { position: absolute; inset: 0; background: var(--bg); display: grid; place-items: center; padding: 24px; text-align: center; }
+      #placeholder .empty { display: grid; justify-items: center; gap: 14px; max-width: 420px; }
+      #placeholder .art { width: 72px; height: 72px; border-radius: 20px; display: grid; place-items: center; background: var(--panel); border: 1px solid var(--card-line); box-shadow: var(--shadow); color: var(--accent); }
+      #placeholder .art svg { width: 34px; height: 34px; }
+      #placeholder h2 { margin: 4px 0 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+      #placeholder-text { margin: 0; font-size: 13.5px; line-height: 1.7; color: var(--muted); word-break: keep-all; }
+      #placeholder .quick { display: flex; gap: 8px; margin-top: 4px; }
+      /* 최근 문서 */
+      #recent { width: min(520px, 90vw); margin-top: 18px; text-align: left; }
+      #recent h3 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .02em; }
+      #recent-list { display: grid; grid-template-columns: 1fr; gap: 6px; } /* 한 줄에 하나 (사용자 요청 2026-11-26) */
+      .recent-item { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--panel);
+        border: 1px solid var(--card-line); box-shadow: var(--shadow-sm); cursor: pointer; min-width: 0; transition: border-color .12s, box-shadow .12s, transform .12s; }
+      /* 줄 오른쪽 끝 ✕: 최근 목록에서만 뺀다(파일은 그대로, 사용자 요청 2026-11-26). 마우스를 올리거나 키보드로 오면 보인다 */
+      .recent-row { position: relative; }
+      .recent-row .recent-item { width: 100%; padding-right: 40px; }
+      .recent-x { all: unset; position: absolute; right: 10px; top: 50%; translate: 0 -50%; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; color: var(--faint); cursor: pointer; opacity: 0; }
+      .recent-row:hover .recent-x, .recent-x:focus-visible { opacity: 1; }
+      .recent-x:hover { background: var(--hover); color: var(--text); }
+      .recent-x:focus-visible { outline: 2px solid var(--accent); }
+      .recent-x svg { width: 14px; height: 14px; }
+      .recent-item:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--card-line)); box-shadow: var(--shadow); transform: translateY(-1px); }
+      .recent-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      .recent-item svg { width: 20px; height: 20px; color: var(--accent); }
+      .recent-item .txt { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+      .recent-item .t { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .recent-item .where { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+      /* ── 로그인·처음 설정·비밀번호 바꾸기 ── */
+      #auth { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background:
+        radial-gradient(1200px 600px at 10% -10%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 60%),
+        radial-gradient(900px 500px at 110% 110%, color-mix(in srgb, #8b5cf6 14%, transparent), transparent 60%), var(--bg); overflow: auto; }
+      #auth .shell { width: min(880px, 100%); display: grid; grid-template-columns: 1fr 1fr; border-radius: 20px; overflow: hidden; background: var(--panel); border: 1px solid var(--card-line); box-shadow: var(--shadow-lg); }
+      #auth .hero { position: relative; padding: 36px; color: #fff; background: linear-gradient(150deg, #1e3a8a, #4338ca 55%, #6d28d9); display: flex; flex-direction: column; gap: 18px; overflow: hidden; }
+      #auth .hero::after { content: ""; position: absolute; width: 360px; height: 360px; right: -120px; bottom: -140px; border-radius: 50%; background: radial-gradient(circle, rgba(255,255,255,.18), transparent 70%); }
+      #auth .hero .logo { width: 40px; height: 40px; border-radius: 12px; background: rgba(255, 255, 255, .16); box-shadow: none; backdrop-filter: blur(4px); }
+      #auth .hero .logo svg { width: 22px; height: 22px; }
+      #auth .hero h1 { margin: 6px 0 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
+      #auth .hero p { margin: 0; font-size: 14px; line-height: 1.7; color: rgba(255, 255, 255, .82); }
+      #auth .hero ul { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 12px; font-size: 13.5px; color: rgba(255, 255, 255, .92); }
+      #auth .hero li { display: flex; gap: 10px; align-items: flex-start; }
+      #auth .hero li svg { width: 18px; height: 18px; flex: none; margin-top: 1px; opacity: .9; }
+      #auth form { padding: 40px 36px; display: grid; gap: 14px; align-content: center; }
+      #auth form h2 { font-size: 20px; margin: 0; font-weight: 700; letter-spacing: -0.01em; }
+      #auth form p { margin: 0; font-size: 13px; line-height: 1.65; color: var(--muted); }
+      #auth label { display: grid; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+      #auth input { font: inherit; font-size: 14px; height: 42px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+      #auth input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+      #auth .error { color: var(--bad); background: var(--bad-soft); padding: 8px 10px; border-radius: 8px; }
+      #auth .notice { color: var(--warn); background: var(--warn-soft); padding: 8px 10px; border-radius: 8px; }
+      #auth .error:empty, #auth .notice:empty { display: none; }
+      #auth .buttons { display: flex; gap: 8px; margin-top: 4px; }
+      #auth button { flex: 1; font: inherit; font-size: 14px; font-weight: 600; height: 42px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+      #auth button[type=submit] { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 1px 2px rgba(37, 99, 235, .3), inset 0 1px 0 rgba(255, 255, 255, .15); }
+      #auth button:disabled { opacity: 0.6; cursor: wait; }
+      #auth .hint { font-size: 12px; color: var(--faint); text-align: center; }
+
+      /* 화면 알림(토스트): 편집 화면 위 가운데, 편집기 도구 막대·눈금자 바로 아래. 오른쪽 아래는 눈에 잘 안 띄었다 (사용자 결정 2026-11-26).
+         문서를 안 열었으면(도구 막대 없음) 맨 위 가까이 */
+      #toasts { position: absolute; top: 150px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
+      main:has(#placeholder:not([hidden])) #toasts { top: 24px; }
+      .toast { pointer-events: auto; display: flex; align-items: flex-start; gap: 10px; width: min(380px, calc(100vw - 32px)); padding: 12px 12px 12px 14px; border-radius: 12px;
+        background: var(--panel); color: var(--text); border: 1px solid var(--card-line); box-shadow: var(--shadow-lg); font-size: 13px; line-height: 1.55;
+        animation: toast-in .2s ease-out; border-left: 4px solid var(--accent); }
+      .toast.ok { border-left-color: var(--ok); } .toast.warn { border-left-color: var(--warn); } .toast.error { border-left-color: var(--bad); }
+      .toast .ico { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--accent); }
+      .toast.ok .ico { color: var(--ok); } .toast.warn .ico { color: var(--warn); } .toast.error .ico { color: var(--bad); }
+      .toast .ico svg { width: 18px; height: 18px; }
+      .toast .msg { flex: 1; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
+      .toast .x { all: unset; flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: var(--faint); cursor: pointer; }
+      .toast .x:hover { background: var(--hover); color: var(--text); }
+      .toast .x svg { width: 14px; height: 14px; }
+      .toast.out { animation: toast-out .18s ease-in forwards; }
+      /* 문서를 끌어다 놓을 때 화면 전체를 덮는 안내 (마스터만, 사용자 요청 2026-11-26). 안쪽은 끌기 신호를 받지 않아 창을 벗어날 때만 닫힌다 */
+      #drop-hint { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 12%, transparent); backdrop-filter: blur(2px); }
+      #drop-hint[hidden] { display: none; }
+      #drop-hint * { pointer-events: none; }
+      #drop-hint .box { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 30px 44px; border-radius: 18px; border: 2px dashed var(--accent);
+        background: var(--panel); box-shadow: var(--shadow-lg); color: var(--text); font-size: 15px; font-weight: 600; }
+      #drop-hint .box svg { width: 30px; height: 30px; color: var(--accent); }
+      #drop-hint .box small { font-size: 12px; font-weight: 400; color: var(--muted); }
+      @keyframes toast-in { from { opacity: 0; transform: translateY(-8px) scale(.98); } }
+      @keyframes toast-out { to { opacity: 0; transform: translateY(-8px); } }
+
+      @media (max-width: 720px) {
+        body, body.side-hidden { grid-template-columns: 1fr; grid-template-rows: auto 1fr; overflow: auto; }
+        /* 좁은 창: 왼쪽 패널 전체가 한 덩어리로 스크롤한다(목록 칸만 줄이면 계정 줄이 목록 위에 겹쳤다) */
+        #side { max-height: 45vh; border-bottom: 1px solid var(--line); overflow-y: auto; }
+        aside { flex: none; }
+        #files { overflow: visible; }
+        #splitter { display: none; }
+        body.side-hidden #rail { flex-direction: row; padding: 6px 10px; border-right: 0; border-bottom: 1px solid var(--line); }
+        #auth .shell { grid-template-columns: 1fr; }
+        #auth .hero { display: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="side">
+    <header>
+      <div class="brand">
+        <span class="logo" data-icon="logo"></span>
+        <div class="brand-text"><h1>hwpRo</h1><span class="tagline">한글 문서를 함께 고치는 곳</span></div>
+        <button id="btn-hide-side" class="icon-btn" type="button" title="왼쪽 패널 숨기기" aria-label="왼쪽 패널 숨기기" data-icon="panel"></button>
+      </div>
+      <div id="doc-info" class="card">
+      <div class="doc">
+        <span id="doc-type" hidden></span>
+        <div class="doc-title"><span id="doc-name"></span><span id="doc-where"></span></div>
+        <button id="btn-close-doc" class="icon-btn" type="button" title="문서 닫기" aria-label="문서 닫기" data-icon="close" hidden></button>
+      </div>
+      <span id="status" data-state="idle" hidden></span>
+      <div id="presence" hidden></div>
+      <span id="message" role="status"></span>
+      <div class="actions">
+        <button id="btn-confirm" class="btn sm primary" hidden>확인했습니다, 저장 허용</button>
+        <button id="btn-reload" class="btn sm" hidden>다시 불러오기</button>
+        <button id="btn-overwrite" class="btn sm danger" hidden>내 내용으로 덮어쓰기</button>
+      </div>
+      </div>
+    </header>
+    <aside>
+      <div id="import-bar">
+        <button id="btn-new" class="btn primary" type="button"><span data-icon="plus"></span>새 문서</button>
+        <button id="btn-import" class="btn" type="button" title="내 PC의 문서 가져오기"><span data-icon="upload"></span>가져오기</button>
+        <input id="import-file" type="file" accept=".hwp,.hwpx" hidden />
+      </div>
+      <label class="search"><span data-icon="search"></span><input id="file-search" type="search" placeholder="문서 찾기" aria-label="문서 찾기" autocomplete="off" /><kbd>Ctrl K</kbd></label>
+      <div class="list-head"><nav id="crumbs" aria-label="폴더 위치"></nav><button id="btn-sort" type="button"></button></div>
+      <ul id="files" aria-label="문서 목록"></ul>
+    </aside>
+    <footer id="account">
+      <span id="who-av"></span>
+      <span id="who"></span>
+      <a id="admin-link" class="icon-btn" href="/admin.html" title="회원 관리" aria-label="회원 관리" data-icon="users" hidden></a>
+      <button id="btn-menu" class="icon-btn" type="button" title="계정·화면 설정" aria-label="계정·화면 설정" aria-haspopup="menu" aria-expanded="false" data-icon="more"></button>
+      <div id="account-menu" class="menu" role="menu" hidden>
+        <div class="label">화면 색</div>
+        <div class="seg" id="theme-seg" role="group" aria-label="화면 색">
+          <button type="button" data-theme-choice="auto" title="Windows 설정을 따름">자동</button>
+          <button type="button" data-theme-choice="light">밝게</button>
+          <button type="button" data-theme-choice="dark">어둡게</button>
+        </div>
+        <div class="sep"></div>
+        <button id="btn-password" class="mi" type="button" role="menuitem" hidden><span data-icon="key"></span>비밀번호 변경</button>
+        <a id="manual-link" class="mi lnk" href="/manual.html" target="_blank" rel="noopener" role="menuitem"><span data-icon="help"></span>사용 설명서</a>
+        <div class="sep"></div>
+        <button id="btn-logout" class="mi danger" type="button" role="menuitem" hidden><span data-icon="logout"></span>로그아웃</button>
+      </div>
+    </footer>
+    </div>
+    <div id="splitter" role="separator" aria-orientation="vertical" aria-label="왼쪽 패널 너비 (←/→로 조절, 두 번 누르면 기본 너비)" tabindex="0"></div>
+    <div id="rail">
+      <span class="logo" data-icon="logo"></span>
+      <button id="btn-show-side" class="icon-btn" type="button" title="왼쪽 패널 펼치기" aria-label="왼쪽 패널 펼치기" data-icon="panel"></button>
+      <span class="dot" title="저장 상태"></span>
+    </div>
+    <div id="drop-hint" hidden><div class="box"><span data-icon="upload"></span>여기에 놓으면 문서 폴더로 가져옵니다<small>.hwp · .hwpx 문서 하나</small></div></div>
+    <main>
+      <div id="editor"></div>
+      <div id="placeholder">
+        <div class="empty">
+          <div class="art" data-icon="doc"></div>
+          <h2>문서를 열어 함께 고치세요</h2>
+          <p id="placeholder-text">편집기를 준비하는 중…</p>
+          <div class="quick" id="placeholder-quick" hidden>
+            <button id="ph-new" class="btn primary" type="button"><span data-icon="plus"></span>새 문서</button>
+            <button id="ph-import" class="btn" type="button"><span data-icon="upload"></span>내 PC에서 가져오기</button>
+          </div>
+          <div id="recent" hidden>
+            <h3>최근 문서</h3>
+            <div id="recent-list"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+    <section id="auth" hidden>
+      <div class="shell">
+        <div class="hero">
+          <span class="logo" data-icon="logo"></span>
+          <h1>hwpRo</h1>
+          <p>한글(HWP) 문서를 브라우저에서 바로 열고,<br />사무실 사람들과 동시에 고칩니다.</p>
+          <ul>
+            <li><span data-icon="users"></span><span>여러 사람이 한 문서를 문단·표 칸 단위로 함께 편집</span></li>
+            <li><span data-icon="live"></span><span>고친 내용이 바로 보이고 자동으로 저장</span></li>
+            <li><span data-icon="shield"></span><span>문서는 사무실 PC 안에만 — 밖으로 나가지 않습니다</span></li>
+          </ul>
+        </div>
+        <div class="forms">
+      <form id="form-setup" hidden>
+        <h2>마스터 비밀번호 정하기</h2>
+        <p>처음 실행했습니다. 마스터(아이디 <b>Master</b>)가 쓸 비밀번호를 8자 이상으로 정하세요. 회원 추가와 관리는 마스터만 할 수 있습니다.</p>
+        <input name="username" value="Master" autocomplete="username" hidden />
+        <label>비밀번호 <input name="password" type="password" autocomplete="new-password" required minlength="8" /></label>
+        <label>비밀번호 확인 <input name="confirm" type="password" autocomplete="new-password" required /></label>
+        <p class="error" role="alert"></p>
+        <div class="buttons"><button type="submit">시작하기</button></div>
+      </form>
+      <form id="form-login" hidden>
+        <h2>로그인</h2>
+        <p class="notice" role="status"></p>
+        <label>아이디 <input name="id" autocomplete="username" required autocapitalize="off" spellcheck="false" /></label>
+        <label>비밀번호 <input name="password" type="password" autocomplete="current-password" required /></label>
+        <p class="error" role="alert"></p>
+        <div class="buttons"><button type="submit">로그인</button></div>
+        <p class="hint">아이디나 비밀번호를 모르면 마스터에게 문의하세요. · <a id="login-manual" href="/manual.html" target="_blank" rel="noopener">사용 설명서</a></p>
+      </form>
+      <form id="form-change" hidden>
+        <h2>비밀번호 바꾸기</h2>
+        <p class="notice"></p>
+        <label class="current">지금 비밀번호 <input name="current" type="password" autocomplete="current-password" /></label>
+        <label>새 비밀번호 (8자 이상) <input name="next" type="password" autocomplete="new-password" required minlength="8" /></label>
+        <label>새 비밀번호 확인 <input name="confirm" type="password" autocomplete="new-password" required /></label>
+        <p class="error" role="alert"></p>
+        <div class="buttons"><button type="button" class="cancel">취소</button><button type="submit">바꾸기</button></div>
+      </form>
+        </div>
+      </div>
+    </section>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

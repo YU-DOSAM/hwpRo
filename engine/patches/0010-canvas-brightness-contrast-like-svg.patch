@@ -1,0 +1,156 @@
+From 62c0dc2edbfd903f257a706f3e0b23fc8bec699d Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Tue, 27 Oct 2026 04:13:22 +0000
+Subject: [PATCH 10/10] =?UTF-8?q?fix(canvas):=20=EA=B7=B8=EB=A6=BC=20?=
+ =?UTF-8?q?=EB=B0=9D=EA=B8=B0=C2=B7=EB=8C=80=EB=B9=84=EB=A5=BC=20SVG?=
+ =?UTF-8?q?=EC=99=80=20=EA=B0=99=EC=9D=80=20=EC=84=A0=ED=98=95=20=EB=B3=80?=
+ =?UTF-8?q?=ED=99=98=EC=9C=BC=EB=A1=9C=20=EA=B7=B8=EB=A6=B0=EB=8B=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+편집기(Canvas2D)는 CSS brightness()로 색을 곱해 밝기 50이 흰색 쪽으로 옅어지지 않고 진하게
+포화됐다. SVG 경로의 x → slope·x + intercept 를 brightness·contrast·invert 조합으로 정확히
+만든다. 밝기·대비 1,681가지 조합에서 같음을 단위 시험으로 확인했다.
+---
+ src/renderer/image_filter_css.rs | 86 ++++++++++++++++++++++++++++++++
+ src/renderer/mod.rs              |  1 +
+ src/renderer/web_canvas.rs       | 10 +---
+ 3 files changed, 89 insertions(+), 8 deletions(-)
+ create mode 100644 src/renderer/image_filter_css.rs
+
+diff --git a/src/renderer/image_filter_css.rs b/src/renderer/image_filter_css.rs
+new file mode 100644
+index 000000000..dd10d7519
+--- /dev/null
++++ b/src/renderer/image_filter_css.rs
+@@ -0,0 +1,86 @@
++// 그림 밝기·대비를 편집기(Canvas2D)용 CSS filter 함수로 만든다. SVG 경로와 같은 선형 변환이어야 한다
++
++/// 밝기·대비를 SVG 경로(`svg.rs`)와 같은 선형 변환 `x → slope·x + intercept` 로 만드는
++/// CSS filter 함수들 (slope=(100+대비)/100, intercept=0.5−0.5·slope+밝기/100).
++///
++/// 종전엔 `brightness((100+밝기)/100) contrast(...)` 를 썼다. CSS `brightness()` 는 색을 곱하므로
++/// 밝기 50 이 흰색 쪽으로 옅어지지 않고 진하게 포화돼, 편집기(Canvas2D) 그림이 SVG·한컴보다
++/// 훨씬 진했다 (HWP5-nopassword-123456 배경 그림, 사용자 비교 2026-10-27). CSS 에는 기울기와
++/// 절편을 직접 주는 함수가 없어 다음처럼 정확히 합성한다. 중간 단계가 [0,1] 을 벗어나 잘려도
++/// 최종 결과가 같도록 순서를 골랐다(단위 시험으로 확인).
++/// - 밝기 ≤ 0: `brightness(m) contrast(k)`, k = slope − 2·밝기/100, m = slope / k
++/// - 밝기 > 0: `invert(1) brightness(m) contrast(k) invert(1)` — 밝기를 뒤집어 위 식을 쓴다
++#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
++pub(crate) fn brightness_contrast_css_filters(brightness: i8, contrast: i8) -> Vec<String> {
++    let brightness = brightness.clamp(-100, 100);
++    let contrast = contrast.clamp(-100, 100);
++    if brightness == 0 && contrast == 0 {
++        return Vec::new();
++    }
++    let slope = (100.0 + contrast as f64) / 100.0;
++    let darken = -(brightness.abs() as f64) / 100.0;
++    let k = slope - 2.0 * darken;
++    let m = if k > 0.0 { slope / k } else { 1.0 };
++    let core = [format!("brightness({m:.6})"), format!("contrast({k:.6})")];
++    if brightness > 0 {
++        let mut parts = vec!["invert(1)".to_string()];
++        parts.extend(core);
++        parts.push("invert(1)".to_string());
++        parts
++    } else {
++        core.to_vec()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// CSS filter 함수 목록을 한 채널 값 x 에 적용한다. `clamp_each` 면 단계마다 [0,1] 로 자른다
++    /// (브라우저 구현이 어느 쪽이든 결과가 같아야 한다).
++    fn apply_css(filters: &[String], x: f64, clamp_each: bool) -> f64 {
++        let mut v = x;
++        for f in filters {
++            let (name, arg) = f.trim_end_matches(')').split_once('(').unwrap();
++            let a: f64 = arg.parse().unwrap();
++            v = match name {
++                "brightness" => v * a,
++                "contrast" => (v - 0.5) * a + 0.5,
++                "invert" => v * (1.0 - a) + (1.0 - v) * a,
++                other => panic!("모르는 함수 {other}"),
++            };
++            if clamp_each {
++                v = v.clamp(0.0, 1.0);
++            }
++        }
++        v.clamp(0.0, 1.0)
++    }
++
++    #[test]
++    fn brightness_contrast_css_matches_svg_linear_transfer() {
++        assert!(brightness_contrast_css_filters(0, 0).is_empty());
++        for b in (-100..=100).step_by(5) {
++            for c in (-100..=100).step_by(5) {
++                let filters = brightness_contrast_css_filters(b as i8, c as i8);
++                let slope = (100.0 + c as f64) / 100.0;
++                let intercept = 0.5 - 0.5 * slope + b as f64 / 100.0;
++                for i in 0..=20 {
++                    let x = i as f64 / 20.0;
++                    let want = (slope * x + intercept).clamp(0.0, 1.0);
++                    for clamp_each in [false, true] {
++                        let got = apply_css(&filters, x, clamp_each);
++                        assert!((got - want).abs() < 1e-5, "b={b} c={c} x={x} clamp_each={clamp_each}: {got} != {want} ({filters:?})");
++                    }
++                }
++            }
++        }
++    }
++
++    /// 사용자 보고 문서의 값(밝기 50, 대비 -15)은 흰색 쪽으로 옅어진다 (검은색 → 0.575).
++    #[test]
++    fn brightness_50_contrast_minus_15_fades_toward_white() {
++        let filters = brightness_contrast_css_filters(50, -15);
++        assert!((apply_css(&filters, 0.0, true) - 0.575).abs() < 1e-5);
++        assert_eq!(apply_css(&filters, 1.0, true), 1.0);
++    }
++}
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index 559efc76e..9d52238ef 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -68,6 +68,7 @@ pub mod svg_fragment;
+ pub mod svg_layer;
+ pub(crate) mod text_decoration;
+ pub mod typeset;
++pub(crate) mod image_filter_css;
+ #[cfg(target_arch = "wasm32")]
+ pub mod web_canvas;
+ 
+diff --git a/src/renderer/web_canvas.rs b/src/renderer/web_canvas.rs
+index 30e05e6ee..b963f100e 100644
+--- a/src/renderer/web_canvas.rs
++++ b/src/renderer/web_canvas.rs
+@@ -228,14 +228,7 @@ fn compose_image_filter(
+         }
+         ImageEffect::RealPic => {}
+     }
+-    if brightness != 0 {
+-        let css_b = (100.0 + brightness as f64) / 100.0;
+-        parts.push(format!("brightness({:.4})", css_b));
+-    }
+-    if contrast != 0 {
+-        let css_c = (100.0 + contrast as f64) / 100.0;
+-        parts.push(format!("contrast({:.4})", css_c));
+-    }
++    parts.extend(super::image_filter_css::brightness_contrast_css_filters(brightness, contrast));
+     if parts.is_empty() {
+         None
+     } else {
+@@ -3842,6 +3835,7 @@ fn color_to_css(color: u32) -> String {
+ mod tests {
+     use super::*;
+ 
++
+     #[test]
+     fn test_color_to_css() {
+         // HWP COLORREF: 0x00BBGGRR (BGR)
+-- 
+2.43.0
+

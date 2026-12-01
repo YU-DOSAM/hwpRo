@@ -1,0 +1,199 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Tue, 10 Nov 2026 12:00:00 +0900
+Subject: [PATCH] fix(html-paste): keep paste start and table paragraph like Hancom
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+한컴에서 복사한 블록을 붙일 때 세 가지를 한컴처럼 한다(사용자 확인 2026-11-10).
+- 글자 없이 구역·단 정의만 있는 문단(빈 문서 첫 문단)에 붙이면 첫 문단을 그 문단에 합친다. 종전에는 맨 위에 빈 줄이 생겼다.
+- <p> 안의 <table> 은 그 <p> 의 문단 모양(정렬·여백)을 표 문단에 준다. 종전에는 버려 표 시작 자리가 달랐다.
+- 글자처럼 취급한 표만 든 문단(단 폭만 한 표)은 표 오른쪽 아래에 문단 부호를 그리고 그 자리를 표 뒤 글자 위치로 둔다.
+---
+ src/document_core/commands/html_import.rs |  32 +++++++--
+ src/renderer/layout.rs                    | 104 ++++++++++++++++++++++++++++++
+ 2 files changed, 132 insertions(+), 4 deletions(-)
+
+diff --git a/src/document_core/commands/html_import.rs b/src/document_core/commands/html_import.rs
+index 05918ee43..4aacb6e14 100644
+--- a/src/document_core/commands/html_import.rs
++++ b/src/document_core/commands/html_import.rs
+@@ -103,8 +103,22 @@ impl DocumentCore {
+                 let left = &self.document.sections[section_idx].paragraphs[para_idx];
+                 left.text.is_empty() && left.controls.is_empty()
+             };
+-
+-            let insert_idx = if left_empty {
++            // [hwpRo] 글자 없이 그런 개체만 남은 문단(빈 문서의 첫 문단 등)은 첫 파싱 문단을 그 문단에 합친다. 개체는 그대로
++            // 두고 문단 모양은 붙인 문단 것을 쓴다(한컴과 같음). 종전에는 그 뒤에 끼워 맨 위에 빈 줄이 생겼다(사용자 확인 2026-11-10)
++            let left_textless = !left_empty
++                && self.document.sections[section_idx].paragraphs[para_idx].text.is_empty();
++
++            let insert_idx = if left_textless {
++                let host = &mut self.document.sections[section_idx].paragraphs[para_idx];
++                host.merge_from(&parsed_paras[0]);
++                host.para_shape_id = parsed_paras[0].para_shape_id;
++                for i in 1..clip_count {
++                    self.document.sections[section_idx]
++                        .paragraphs
++                        .insert(para_idx + i, parsed_paras[i].clone());
++                }
++                para_idx + clip_count
++            } else if left_empty {
+                 // 빈 왼쪽 문단을 첫 번째 파싱 문단으로 대체
+                 self.document.sections[section_idx].paragraphs[para_idx] = parsed_paras[0].clone();
+                 let idx = para_idx + 1;
+@@ -148,7 +162,7 @@ impl DocumentCore {
+             // [Task #2299] 삽입 문단들의 vpos 를 흐름에 연결한다 — 클론/placeholder
+             // 좌표를 방치하면 이후 편집의 vpos 재계산이 저장 단/쪽 리셋으로 오인해
+             // 고착시킨다. left_empty 면 host 자체가 클론이라 신규 구간에 포함한다.
+-            let fresh_start = if left_empty { para_idx } else { para_idx + 1 };
++            let fresh_start = if left_empty || left_textless { para_idx } else { para_idx + 1 };
+             let doc_hwp3_layout = self.document.layout_profile().hwp3_layout();
+             crate::renderer::composer::recalculate_section_vpos(
+                 &mut self.document.sections[section_idx].paragraphs,
+@@ -553,7 +567,17 @@ impl DocumentCore {
+ 
+                     // <p> 내부에 <table>이 있으면 재귀적으로 처리
+                     if p_inner.to_lowercase().contains("<table") {
+-                        let sub_paras = self.parse_html_to_paragraphs_at_depth(p_inner, depth + 1);
++                        let mut sub_paras = self.parse_html_to_paragraphs_at_depth(p_inner, depth + 1);
++                        // [hwpRo] 표를 품은 문단에 <p> 의 문단 모양(정렬·여백·간격)을 준다. 종전에는 버려서 한컴에서
++                        // 가운데 정렬·내어쓰기 문단에 든 표가 기본 문단 모양으로 들어가 표 시작 자리가 달랐다(사용자 확인 2026-11-10)
++                        let host_shape = self.css_to_para_shape_id(&parse_inline_style(&tag_str));
++                        for sub in sub_paras.iter_mut() {
++                            if sub.text.is_empty()
++                                && sub.controls.iter().any(|c| matches!(c, Control::Table(_)))
++                            {
++                                sub.para_shape_id = host_shape;
++                            }
++                        }
+                         paragraphs.extend(sub_paras);
+                         pos = p_end;
+                         continue;
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index f0f780367..3f5a030ce 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -2276,6 +2276,81 @@ fn push_empty_para_end_mark(
+     col_node.children.push(line_node);
+ }
+ 
++/// [hwpRo] 글자처럼 취급한 개체인가 (문단 부호를 그 뒤에 둘지 정할 때 쓴다)
++fn is_treat_as_char_object_control_for_mark(c: &crate::model::control::Control) -> bool {
++    use crate::model::control::Control;
++    match c {
++        Control::Table(t) => t.common.treat_as_char,
++        Control::Picture(p) => p.common.treat_as_char,
++        Control::Shape(s) => s.common().treat_as_char,
++        Control::Equation(_) => true,
++        _ => false,
++    }
++}
++
++/// [hwpRo] 글자처럼 취급한 표만 든 문단의 문단 부호: 표 오른쪽 끝(x), 표 아래 끝(bottom_y)에 맞춰 한 글자 높이로
++/// 그린다. 글자 위치(char_start)는 표 뒤라서 누르면 표 뒤에 커서가 놓인다
++fn push_tac_table_para_end_mark(
++    tree: &mut PageLayoutContext,
++    col_node: &mut RenderNode,
++    para: &Paragraph,
++    styles: &ResolvedStyleSet,
++    section_index: usize,
++    para_index: usize,
++    char_start: usize,
++    x: f64,
++    bottom_y: f64,
++) {
++    let char_shape_id = para
++        .char_shape_id_at(0)
++        .or_else(|| para.char_shapes.first().map(|cs| cs.char_shape_id));
++    let mut style = char_shape_id
++        .map(|id| resolved_to_text_style(styles, id, 0))
++        .unwrap_or_default();
++    if style.font_size <= 0.0 {
++        style.font_size = 13.3;
++    }
++    if style.font_family.is_empty() {
++        style.font_family = "바탕".to_string();
++    }
++    let font_size = style.font_size.max(1.0);
++    let line_height = font_size * 1.2;
++    let y = bottom_y - line_height;
++    let baseline = ensure_min_baseline(font_size * 0.8, font_size);
++    let line_id = tree.next_id();
++    let mut line_node = RenderNode::new(
++        line_id,
++        RenderNodeType::TextLine(TextLineNode::new(line_height, font_size)),
++        BoundingBox::new(x, y, font_size, line_height),
++    );
++    let run_id = tree.next_id();
++    line_node.children.push(RenderNode::new(
++        run_id,
++        RenderNodeType::TextRun(TextRunNode {
++            text: String::new(),
++            style,
++            char_shape_id,
++            para_shape_id: Some(para.para_shape_id),
++            section_index: Some(section_index),
++            para_index: Some(para_index),
++            char_start: Some(char_start),
++            cell_context: None,
++            is_para_end: true,
++            is_line_break_end: false,
++            rotation: 0.0,
++            is_vertical: false,
++            char_overlap: None,
++            border_fill_id: 0,
++            baseline,
++            field_marker: FieldMarkerType::None,
++            layout_positions: None,
++            display_text: None,
++        }),
++        BoundingBox::new(x, y, 0.0, line_height),
++    ));
++    col_node.children.push(line_node);
++}
++
+ /// [Task #1027 Stage A] VPOS_CORR 의 보정 목표 y(end_y) 계산 + 클램프(순수).
+ /// 렌더러(layout)와 페이지네이터(typeset)가 동일 측정을 쓰도록 추출한 공용 함수.
+ ///
+@@ -10115,6 +10190,35 @@ impl LayoutEngine {
+                         marker_x,
+                         table_y_start,
+                     );
++                    // [hwpRo] 글자 없이 글자처럼 취급한 표만 든 문단: 표 오른쪽 아래에 문단 부호를 그리고 그 자리를
++                    // '표 뒤' 글자 위치로 둔다(한컴과 같음). 종전에는 줄 안에 그리는 표만 부호가 있어, 단 폭만 한 표는
++                    // 부호도 없고 표 뒤로 커서를 옮겨 다음 줄을 만들 수 없었다(사용자 확인 2026-11-10)
++                    let host_has_text = para
++                        .text
++                        .chars()
++                        .any(|c| c > '\u{001F}' && c != '\u{FFFC}');
++                    let last_tac = para
++                        .controls
++                        .iter()
++                        .rposition(is_treat_as_char_object_control_for_mark);
++                    if !tac_already_rendered_inline && !host_has_text && last_tac == Some(control_index) {
++                        let after = para
++                            .logical_control_positions()
++                            .get(control_index)
++                            .map(|p| p + 1)
++                            .unwrap_or(1);
++                        push_tac_table_para_end_mark(
++                            tree,
++                            col_node,
++                            para,
++                            styles,
++                            page_content.section_index,
++                            para_index,
++                            after,
++                            marker_x + hwpunit_to_px(t.common.width as i32, self.dpi),
++                            table_visual_end,
++                        );
++                    }
+                 }
+                 if let Some(marker_line) = tac_post_f081c_line {
+                     push_tac_post_f081c_line(
+-- 
+2.55.0.windows.5
+

@@ -1,0 +1,380 @@
+From d95cf15b150a8c754f55663425a93893458efe8d Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Tue, 27 Oct 2026 05:35:47 +0000
+Subject: [PATCH] =?UTF-8?q?feat(render):=20=EC=98=9B=ED=95=9C=EA=B8=80=20?=
+ =?UTF-8?q?=EC=A0=9C=ED=92=88=EB=AA=85(=E1=84=92=E1=86=9E=E1=86=AB?=
+ =?UTF-8?q?=EA=B8=80=20=EB=93=B1)=EC=9D=84=20=ED=95=9C=EC=BB=B4=20?=
+ =?UTF-8?q?=ED=99=94=EB=A9=B4=EC=B2=98=EB=9F=BC=20=EC=9B=90=EB=AC=B8=20?=
+ =?UTF-8?q?=EC=9E=90=EB=AA=A8=EB=A1=9C=20=EB=B3=B4=EC=97=AC=20=EC=A4=80?=
+ =?UTF-8?q?=EB=8B=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+원본 rhwp(#3486)는 한컴 PDF 인쇄본에 맞춰 'ᄒᆞᆫ글'을 '한글'로 바꿔 보였다. 한컴 화면은
+아래아로 보여 주므로 hwpRo 사용자 결정(2026-10-27)에 따라 투영을 없앤다. 원문 IR은 원래
+바꾸지 않았으므로 저장 결과는 같다.
+---
+ src/renderer/composer.rs       |  76 ++------------------
+ src/renderer/composer/tests.rs |  55 ++-------------
+ src/renderer/layout.rs         |   4 --
+ src/renderer/render_tree.rs    | 122 +--------------------------------
+ 4 files changed, 12 insertions(+), 245 deletions(-)
+
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+index c455a556c..a7fc77111 100644
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -560,48 +560,29 @@ pub fn caption_height_px(caption: &Option<Caption>, dpi: f64) -> f64 {
+ /// `line.char_start`, `line_chars` 등 인덱싱 불변성을 유지하기 위함이다
+ /// (PUA 1 char = display N chars).
+ ///
+-/// 1990년대 한컴 제품 설명서는 `ᄒᆞᆫ글`·`ᄒᆞᆫ메일`처럼 제품명을 옛한글 자모로
+-/// 저장했지만, 한컴 PDF는 이를 각각 `한글`·`한메일`로 인쇄한다. 이것은 일반
+-/// 옛한글 정규화가 아니다. 아래의 닫힌 제품명 어휘만 display projection으로
+-/// 바꾸며, 원문 IR·검색·캐럿 offset은 그대로 보존한다.
++/// 1990년대 한컴 제품 설명서의 `ᄒᆞᆫ글`·`ᄒᆞᆫ메일` 같은 옛한글 제품명은 바꾸지 않고
++/// 원문 자모 그대로 보여 준다. 원본 rhwp는 한컴 PDF 인쇄본에 맞춰 `한글`로
++/// 투영했지만, 한컴 화면은 아래아로 보여 준다 (hwpRo 사용자 결정 2026-10-27).
+ ///
+ /// 매핑 표: KTUG HanyangPuaTableProject (Public Domain).
+ fn convert_pua_display_text(composed: &mut ComposedParagraph) {
+     use super::pua_oldhangul::map_pua_old_hangul;
+ 
+-    let product_prefix_starts = legacy_hancom_product_prefix_starts(composed);
+-    let mut run_char_start = 0usize;
+     for line in composed.lines.iter_mut() {
+         for run in line.runs.iter_mut() {
+             let chars: Vec<char> = run.text.chars().collect();
+-            let run_char_end = run_char_start + chars.len();
+-            let has_product_projection = product_prefix_starts
+-                .iter()
+-                .any(|start| *start < run_char_end && start.saturating_add(3) > run_char_start);
+             let has_pua_display = chars.iter().any(|ch| {
+                 pua_plain_text_display(*ch).is_some()
+                     || map_pua_old_hangul(*ch).is_some()
+                     || map_pua_bullet_char(*ch) != *ch
+             });
+-            if !has_product_projection && !has_pua_display {
+-                run_char_start = run_char_end;
++            if !has_pua_display {
+                 continue;
+             }
+             let mut display = String::with_capacity(run.text.len() * 3);
+             let mut changed = false;
+-            for (index, ch) in chars.iter().copied().enumerate() {
+-                let char_position = run_char_start + index;
+-                if product_prefix_starts.contains(&char_position) {
+-                    display.push('한');
+-                    changed = true;
+-                } else if product_prefix_starts
+-                    .iter()
+-                    .any(|start| (start + 1..start + 3).contains(&char_position))
+-                {
+-                    // `ᄒᆞᆫ` 세 자모가 style/line 경계를 넘더라도 첫 위치에만
+-                    // `한`을 투영한다. 뒤 두 model char는 offset 공간에만 남긴다.
+-                    changed = true;
+-                } else if let Some(replacement) = pua_plain_text_display(ch) {
++            for ch in chars.iter().copied() {
++                if let Some(replacement) = pua_plain_text_display(ch) {
+                     display.push_str(replacement);
+                     changed = true;
+                 } else if let Some(jamos) = map_pua_old_hangul(ch) {
+@@ -619,7 +600,6 @@ fn convert_pua_display_text(composed: &mut ComposedParagraph) {
+                     }
+                 }
+             }
+-            run_char_start = run_char_end;
+             if changed {
+                 run.display_text = Some(display);
+             }
+@@ -627,50 +607,6 @@ fn convert_pua_display_text(composed: &mut ComposedParagraph) {
+     }
+ }
+ 
+-const LEGACY_HANCOM_PRODUCT_WORDS: [(&str, &str); 4] = [
+-    ("ᄒᆞᆫ글", "한글"),
+-    ("ᄒᆞᆫ메일", "한메일"),
+-    ("ᄒᆞᆫ팩스", "한팩스"),
+-    ("ᄒᆞᆫ소프트", "한소프트"),
+-];
+-
+-/// 한컴 PDF가 현대 글리프로 인쇄하는 레거시 제품명만 화면 문자열로 투영한다.
+-///
+-/// 이 함수는 모델 문자열을 정규화하지 않는다. 표 셀처럼 composer를 우회해
+-/// `TextRunNode`를 직접 만드는 레이아웃 경로에도 같은 제한된 표시 계약을
+-/// 적용하기 위해 render-tree 최종화 단계에서 재사용한다.
+-pub(crate) fn legacy_hancom_product_display_text(text: &str) -> Option<String> {
+-    let mut display = text.to_owned();
+-    for (legacy, modern) in LEGACY_HANCOM_PRODUCT_WORDS {
+-        display = display.replace(legacy, modern);
+-    }
+-    (display != text).then_some(display)
+-}
+-
+-/// `ᄒᆞᆫ`이 legacy 한컴 제품명으로 쓰인 model-character 시작 위치를 찾는다.
+-///
+-/// `ComposedParagraph`의 run은 줄·글자모양 경계에서 나뉠 수 있으므로, 먼저 모든
+-/// run을 이어 검사한 뒤 model char 좌표를 돌려준다. 그 뒤 display projection은
+-/// run별로 적용해도 줄 경계를 넘어선 제품명을 놓치지 않는다.
+-fn legacy_hancom_product_prefix_starts(composed: &ComposedParagraph) -> Vec<usize> {
+-    let logical_text: String = composed
+-        .lines
+-        .iter()
+-        .flat_map(|line| line.runs.iter())
+-        .map(|run| run.text.as_str())
+-        .collect();
+-    let mut starts = Vec::new();
+-    for (char_index, (byte_index, _)) in logical_text.char_indices().enumerate() {
+-        if LEGACY_HANCOM_PRODUCT_WORDS
+-            .iter()
+-            .any(|(legacy, _)| logical_text[byte_index..].starts_with(legacy))
+-        {
+-            starts.push(char_index);
+-        }
+-    }
+-    starts
+-}
+-
+ /// 각주 마커를 해당 텍스트 위치의 런에 인라인 삽입
+ /// 각주 위치에서 기존 런을 분할하고 마커 런("1)" 등)을 사이에 삽입
+ fn inject_footnote_markers(lines: &mut [ComposedLine], positions: &[(usize, u16)]) {
+diff --git a/src/renderer/composer/tests.rs b/src/renderer/composer/tests.rs
+index c49245d58..ddb96cb95 100644
+--- a/src/renderer/composer/tests.rs
++++ b/src/renderer/composer/tests.rs
+@@ -1952,10 +1952,10 @@ fn test_expand_hancom_relationship_line_pua_to_box_drawing() {
+     );
+ }
+ 
+-/// #3486 — legacy 한컴 제품명은 raw HWP의 옛자모를 보존하면서 PDF와 같은
+-/// 현대 product spelling으로만 표시한다. 보통 옛한글 낱말은 건드리지 않는다.
++/// 옛한글 제품명(`ᄒᆞᆫ글` 등)은 한컴 화면처럼 원문 자모 그대로 보여 준다 (hwpRo 사용자 결정
++/// 2026-10-27). 원본 rhwp #3486 은 한컴 PDF 인쇄본에 맞춰 `한글`로 바꿔 보였다.
+ #[test]
+-fn legacy_hancom_product_names_use_display_projection_only() {
++fn legacy_hancom_product_names_keep_old_hangul_jamo() {
+     let text = "ᄒᆞᆫ글, ᄒᆞᆫ메일, ᄒᆞᆫ팩스, ᄒᆞᆫ소프트, ᄒᆞᆫ겨울";
+     let char_count = text.chars().count();
+     let para = Paragraph {
+@@ -1977,53 +1977,8 @@ fn legacy_hancom_product_names_use_display_projection_only() {
+ 
+     let composed = compose_paragraph(&para);
+     let run = &composed.lines[0].runs[0];
+-    assert_eq!(run.text, text, "원문 IR은 바꾸지 않는다");
+-    assert_eq!(
+-        run.display_text.as_deref(),
+-        Some("한글, 한메일, 한팩스, 한소프트, ᄒᆞᆫ겨울"),
+-        "닫힌 legacy 제품명 어휘만 한컴 PDF 표기처럼 투영한다"
+-    );
+-}
+-
+-/// #3486 — 제품명은 HWP line-seg나 글자모양 경계에서 나뉠 수 있다. `ᄒᆞᆫ`과
+-/// 뒤의 `글`이 다른 run이어도 첫 run에만 `한`을 투영해 model offset은 유지한다.
+-#[test]
+-fn legacy_hancom_product_projection_survives_line_boundary() {
+-    let text = "ᄒᆞᆫ글";
+-    let para = Paragraph {
+-        text: text.to_string(),
+-        char_offsets: vec![0, 1, 2, 3],
+-        char_count: 5,
+-        char_shapes: vec![CharShapeRef {
+-            start_pos: 0,
+-            char_shape_id: 0,
+-        }],
+-        line_segs: vec![
+-            LineSeg {
+-                text_start: 0,
+-                line_height: 400,
+-                baseline_distance: 320,
+-                ..Default::default()
+-            },
+-            LineSeg {
+-                text_start: 3,
+-                line_height: 400,
+-                baseline_distance: 320,
+-                ..Default::default()
+-            },
+-        ],
+-        ..Default::default()
+-    };
+-
+-    let composed = compose_paragraph(&para);
+-    assert_eq!(composed.lines.len(), 2);
+-    assert_eq!(composed.lines[0].runs[0].text, "ᄒᆞᆫ");
+-    assert_eq!(
+-        composed.lines[0].runs[0].display_text.as_deref(),
+-        Some("한")
+-    );
+-    assert_eq!(composed.lines[1].runs[0].text, "글");
+-    assert_eq!(composed.lines[1].runs[0].display_text, None);
++    assert_eq!(run.text, text);
++    assert_eq!(run.display_text, None, "옛한글 제품명을 현대 표기로 바꾸지 않는다");
+ }
+ 
+ /// [#2244] KBU=1(글자 단위) 줄바꿈에서 행두 금칙 문자 retraction —
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 9ad9f321a..f31eb1c4a 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -3707,10 +3707,6 @@ impl LayoutEngine {
+         tree.root.children.push(footer_node);
+         Self::lower_footnote_area_below_body(&mut tree.root, layout);
+ 
+-        // composer를 거치지 않고 직접 만들어진 표 셀/머리말 TextRun까지 같은
+-        // 한컴 PDF 표시 계약을 적용한다. 원문 IR과 char offset은 변경하지 않는다.
+-        tree.apply_legacy_hancom_product_display_projection();
+-
+         // [#6121] 셀 안 anchored 개체 ↔ 셀 본문 텍스트 페인트 순서 정합.
+         Self::lift_cell_anchored_objects_above_text(&mut tree.root);
+ 
+diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
+index bb6ff0aac..4a37305f2 100644
+--- a/src/renderer/render_tree.rs
++++ b/src/renderer/render_tree.rs
+@@ -6,7 +6,7 @@
+ use serde::Serialize;
+ use std::ops::{Deref, DerefMut};
+ 
+-use super::composer::{legacy_hancom_product_display_text, CharOverlapInfo};
++use super::composer::CharOverlapInfo;
+ use super::layout::CellContext;
+ use super::shaping_publication::{
+     HorizontalShapingPageSidecars, HorizontalShapingRunDecision, HorizontalShapingRunRange,
+@@ -1923,37 +1923,6 @@ impl PageRenderTree {
+         self.frame.next_id()
+     }
+ 
+-    /// 한컴 PDF가 현대 글리프로 인쇄하는 닫힌 레거시 제품명 어휘를 최종 화면
+-    /// 문자열에만 투영한다.
+-    ///
+-    /// 본문은 composer에서 이미 처리하지만, 표 셀·머리말처럼 `TextRunNode`를
+-    /// 직접 만드는 경로는 composer를 거치지 않는다. 렌더 트리 완성 뒤 한 번
+-    /// 순회하면 두 경로가 같은 표시 계약을 지키면서도 `text`/offset은 원문대로
+-    /// 보존한다. 일반 옛한글이나 CharOverlap 런은 건드리지 않는다.
+-    pub(crate) fn apply_legacy_hancom_product_display_projection(&mut self) {
+-        fn visit(node: &mut RenderNode) {
+-            if let RenderNodeType::TextRun(run) = &mut node.node_type {
+-                if run.char_overlap.is_none() {
+-                    // PUA `U+F53A`처럼 실제 옛한글을 display_text에서 `ᄒᆞᆫ`으로
+-                    // 확장한 경우는 product convention이 아니다. raw model text에
+-                    // 닫힌 제품명이 있을 때만 기존 화면 문자열(있다면 PUA 확장본)을
+-                    // 다시 투영한다.
+-                    if legacy_hancom_product_display_text(&run.text).is_some() {
+-                        let source = run.display_or_text();
+-                        if let Some(display) = legacy_hancom_product_display_text(source) {
+-                            run.display_text = Some(display);
+-                        }
+-                    }
+-                }
+-            }
+-            for child in &mut node.children {
+-                visit(child);
+-            }
+-        }
+-
+-        visit(&mut self.root);
+-    }
+-
+     /// 동일 `bin_data_id` 를 가진 ImageNode 가 세로로 인접 겹칠 때,
+     /// 트리 순서상 먼저 그려지는 (z 가 작은) 쪽의 bbox/crop 을 위에 덮는
+     /// (z 가 큰) 쪽의 top 까지 축소한다.
+@@ -2135,95 +2104,6 @@ mod tests {
+         assert_eq!(tree.next_id(), 2);
+     }
+ 
+-    #[test]
+-    fn legacy_hancom_product_projection_covers_direct_text_runs_only() {
+-        fn text_run(id: NodeId, text: &str) -> RenderNode {
+-            RenderNode::new(
+-                id,
+-                RenderNodeType::TextRun(TextRunNode {
+-                    text: text.to_owned(),
+-                    style: TextStyle::default(),
+-                    char_shape_id: None,
+-                    para_shape_id: None,
+-                    section_index: None,
+-                    para_index: None,
+-                    char_start: None,
+-                    cell_context: None,
+-                    is_para_end: false,
+-                    is_line_break_end: false,
+-                    rotation: 0.0,
+-                    is_vertical: false,
+-                    char_overlap: None,
+-                    border_fill_id: 0,
+-                    baseline: 0.0,
+-                    field_marker: FieldMarkerType::None,
+-                    layout_positions: None,
+-                    display_text: None,
+-                }),
+-                BoundingBox::new(0.0, 0.0, 1.0, 1.0),
+-            )
+-        }
+-
+-        let mut tree = PageRenderTree::new(0, 100.0, 100.0);
+-        let product_id = tree.next_id();
+-        tree.root.children.push(text_run(product_id, "ᄒᆞᆫ글 97"));
+-        let general_old_hangul_id = tree.next_id();
+-        tree.root
+-            .children
+-            .push(text_run(general_old_hangul_id, "ᄒᆞᆫ겨울은 일반 옛한글이다"));
+-
+-        tree.apply_legacy_hancom_product_display_projection();
+-
+-        let RenderNodeType::TextRun(product) = &tree.root.children[0].node_type else {
+-            panic!("expected product text run");
+-        };
+-        assert_eq!(product.text, "ᄒᆞᆫ글 97", "원문/offset 공간은 보존한다");
+-        assert_eq!(product.display_text.as_deref(), Some("한글 97"));
+-
+-        let RenderNodeType::TextRun(general_old_hangul) = &tree.root.children[1].node_type else {
+-            panic!("expected general old-Hangul text run");
+-        };
+-        assert_eq!(general_old_hangul.display_text, None);
+-    }
+-
+-    #[test]
+-    fn legacy_hancom_product_projection_does_not_rewrite_pua_old_hangul() {
+-        let mut tree = PageRenderTree::new(0, 100.0, 100.0);
+-        let id = tree.next_id();
+-        tree.root.children.push(RenderNode::new(
+-            id,
+-            RenderNodeType::TextRun(TextRunNode {
+-                text: "\u{f53a}글".to_owned(),
+-                style: TextStyle::default(),
+-                char_shape_id: None,
+-                para_shape_id: None,
+-                section_index: None,
+-                para_index: None,
+-                char_start: None,
+-                cell_context: None,
+-                is_para_end: false,
+-                is_line_break_end: false,
+-                rotation: 0.0,
+-                is_vertical: false,
+-                char_overlap: None,
+-                border_fill_id: 0,
+-                baseline: 0.0,
+-                field_marker: FieldMarkerType::None,
+-                layout_positions: None,
+-                display_text: Some("ᄒᆞᆫ글".to_owned()),
+-            }),
+-            BoundingBox::new(0.0, 0.0, 1.0, 1.0),
+-        ));
+-
+-        tree.apply_legacy_hancom_product_display_projection();
+-
+-        let RenderNodeType::TextRun(pua_old_hangul) = &tree.root.children[0].node_type else {
+-            panic!("expected PUA old-Hangul text run");
+-        };
+-        assert_eq!(pua_old_hangul.text, "\u{f53a}글");
+-        assert_eq!(pua_old_hangul.display_text.as_deref(), Some("ᄒᆞᆫ글"));
+-    }
+-
+     #[test]
+     fn test_bounding_box_from_hwpunit() {
+         use crate::model::Rect;
+-- 
+2.43.0
+

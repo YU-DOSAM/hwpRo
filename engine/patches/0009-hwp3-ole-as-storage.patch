@@ -1,0 +1,88 @@
+From f11aa9b70fe3f316f27455237dfc7c418a3916a5 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Tue, 27 Oct 2026 04:13:22 +0000
+Subject: [PATCH 09/10] =?UTF-8?q?fix(hwp3):=20OLE=20=EA=B0=9C=EC=B2=B4?=
+ =?UTF-8?q?=EB=A5=BC=20=ED=95=9C=EC=BB=B4=20HWP5=EC=B2=98=EB=9F=BC=20Stora?=
+ =?UTF-8?q?ge=EB=A1=9C=20=EB=93=B1=EB=A1=9D=ED=95=B4=20=EC=A0=80=EC=9E=A5?=
+ =?UTF-8?q?=20=EC=8B=9C=20=ED=81=AC=EA=B8=B0=20=EB=A8=B8=EB=A6=AC=EB=A5=BC?=
+ =?UTF-8?q?=20=EB=B6=99=EC=9D=B8=EB=8B=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+HWP3의 OLE를 Embedding으로 등록해 HWP5 저장이 BinData 앞 4바이트 크기를 붙이지 않았고,
+한컴이 개체를 읽지 못해 SO-SUEOP.hwp 첫 쪽 세로 제목이 사라졌다. 한컴 원본 HWP5의 OLE는
+type=Storage, 스트림은 [크기 4바이트][CFB]다.
+---
+ src/parser/hwp3/mod.rs | 44 ++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 42 insertions(+), 2 deletions(-)
+
+diff --git a/src/parser/hwp3/mod.rs b/src/parser/hwp3/mod.rs
+index 12700d076..e883da48c 100644
+--- a/src/parser/hwp3/mod.rs
++++ b/src/parser/hwp3/mod.rs
+@@ -4092,12 +4092,17 @@ fn parse_hwp3_inner(
+                     extension: ext.clone(),
+                     data: cfb_bytes.into(),
+                 };
++                // OLE 는 한컴 HWP5 와 같이 Storage 형식으로 등록한다. Embedding 으로 두면 HWP5 저장이
++                // BinData 앞의 4바이트 크기를 붙이지 않아(cfb_writer 는 Storage 만 복원) 한컴이 개체를
++                // 읽지 못하고 그리지 않는다 — SO-SUEOP.hwp 첫 쪽 세로 제목 '수업용소설해설'이 한컴에서
++                // 사라졌다. 한컴 원본 HWP5 의 OLE 는 type=Storage(2), 스트림은 [크기 4바이트][CFB] 다
++                // (samples/한셀OLE.hwp, samples/bitmap.hwp 실측).
+                 let bin_data = crate::model::bin_data::BinData {
+                     storage_id: id,
+                     extension: Some(ext),
+-                    data_type: crate::model::bin_data::BinDataType::Embedding,
++                    data_type: crate::model::bin_data::BinDataType::Storage,
+                     compression: crate::model::bin_data::BinDataCompression::Default,
+-                    attr: 1, // type=Embedding(bits 0-3=1), compression=Default(bits 4-5=0)
++                    attr: 2, // type=Storage(bits 0-3=2), compression=Default(bits 4-5=0)
+                     ..Default::default()
+                 };
+                 temp_bin_data_content.push(content);
+@@ -5818,6 +5823,41 @@ mod tests {
+         ));
+     }
+ 
++    /// HWP3 의 OLE 개체를 HWP5 로 저장하면 한컴 원본과 같은 형태여야 한다 —
++    /// BinData type=Storage, 스트림은 [크기 4바이트 LE][CFB]. 종전엔 Embedding 으로 등록돼
++    /// 크기 머리가 빠졌고, 한컴이 SO-SUEOP 첫 쪽 세로 제목(OLE)을 그리지 못했다.
++    #[test]
++    fn hwp3_ole_saves_as_hwp5_storage_with_size_prefix() {
++        use crate::document_core::DocumentCore;
++        use crate::model::bin_data::BinDataType;
++
++        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/samples/SO-SUEOP.hwp");
++        let core = DocumentCore::from_bytes(&std::fs::read(path).expect("read")).expect("parse");
++        let saved = core.export_hwp_with_adapter_snapshot().expect("save");
++
++        let again = DocumentCore::from_bytes(&saved).expect("reparse");
++        let ole = again
++            .document()
++            .doc_info
++            .bin_data_list
++            .iter()
++            .find(|bd| bd.extension.as_deref().is_some_and(|e| e.eq_ignore_ascii_case("ole")))
++            .expect("OLE BinData");
++        assert_eq!(ole.data_type, BinDataType::Storage);
++
++        let mut cfb = crate::parser::cfb_reader::CfbReader::open(&saved).expect("cfb");
++        let name = cfb
++            .list_bin_data()
++            .into_iter()
++            .find(|n| n.to_ascii_lowercase().ends_with(".ole"))
++            .expect("OLE 스트림");
++        let raw = cfb.read_bin_data(&name).expect("read bin");
++        let data = crate::parser::cfb_reader::decompress_stream(&raw).unwrap_or(raw);
++        let size = u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
++        assert_eq!(size + 4, data.len(), "선두 4바이트가 OLE 본문 크기여야 함");
++        assert_eq!(&data[4..8], &[0xD0, 0xCF, 0x11, 0xE0]);
++    }
++
+     #[test]
+     fn test_hwp3_page_border_fill_is_always_page_basis() {
+         use crate::model::page::{PageBorderBasis, PageBorderUiBasis};
+-- 
+2.43.0
+

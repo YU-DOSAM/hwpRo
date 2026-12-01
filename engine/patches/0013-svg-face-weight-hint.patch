@@ -1,0 +1,108 @@
+From a212f2d7e5824aae2c16b3dc3077c1796f0ea001 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Tue, 27 Oct 2026 08:08:54 +0000
+Subject: [PATCH] =?UTF-8?q?feat(svg):=20=EB=AC=B4=EA=B1=B0=EC=9A=B4=20?=
+ =?UTF-8?q?=EA=B8=80=EA=BC=B4=EC=9D=B4=EB=9D=BC=20=EA=B5=B5=EA=B2=8C=20?=
+ =?UTF-8?q?=EB=82=B8=20=EA=B8=80=EC=9E=90=EC=97=90=20=EA=B5=B5=EA=B8=B0=20?=
+ =?UTF-8?q?=ED=9E=8C=ED=8A=B8=20=ED=91=9C=EC=8B=9C=EB=A5=BC=20=EB=8B=A8?=
+ =?UTF-8?q?=EB=8B=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+'진하게'가 없는데 HY견고딕 같은 무거운 글꼴이라 font-weight=bold를 낸 글자에
+data-weight-hint="face"를 붙인다. 편집기와 같은 대체 웹 글꼴로 그리는 쪽(hwpRo 인쇄 미리보기)이
+편집기처럼 '진하게'일 때만 굵게 그릴 수 있게 한다.
+---
+ src/renderer/svg.rs       | 17 +++++++++++++++++
+ src/renderer/svg/tests.rs | 21 +++++++++++++++++++++
+ 2 files changed, 38 insertions(+)
+
+diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
+index 601fd7367..e9aa888e8 100644
+--- a/src/renderer/svg.rs
++++ b/src/renderer/svg.rs
+@@ -27,6 +27,19 @@ use super::{
+ 
+ /// Hanyang-PUA 옛한글 코드포인트를 KS X 1026-1:2007 자모 시퀀스로 확장.
+ /// PUA 가 없으면 원본 문자열 그대로 반환 (allocation 없음).
++/// 글자모양에 '진하게'가 없는데 무거운 글꼴(HY견고딕·HY헤드라인M 등, `is_visually_bold`)이라
++/// `font-weight="bold"`를 낸 경우의 표시. 원래 글꼴이 없는 곳에서 굵기를 흉내 내려는 힌트다.
++/// 편집기와 같은 대체 웹 글꼴로 그리는 쪽(hwpRo 인쇄 미리보기)은 편집기처럼 '진하게'일 때만
++/// 굵게 그려야 하므로, 이 표시가 있으면 굵기를 뺀다 (사용자 보고 2026-10-27: hwp-img-001
++/// "(국무회의 개회 시)"가 인쇄 미리보기에서만 진했다).
++fn face_weight_hint_attr(style: &TextStyle) -> &'static str {
++    if style.bold {
++        ""
++    } else {
++        " data-weight-hint=\"face\""
++    }
++}
++
+ const OLD_HANGUL_FONT_FACE_ID: &str = "rhwp-old-hangul-font-face";
+ const OLD_HANGUL_FONT_FACE_STYLE: &str = "<style>@font-face{font-family:'Source Han Serif K Old Hangul';src:url('fonts/SourceHanSerifK-OldHangul-subset.woff2') format('woff2');}</style>\n";
+ 
+@@ -422,6 +435,7 @@ impl SvgRenderer {
+                         escape_xml(&font_family), font_size, color);
+                     if run.style.is_visually_bold() {
+                         attrs.push_str(" font-weight=\"bold\"");
++                        attrs.push_str(face_weight_hint_attr(&run.style));
+                     } else if run.style.is_medium_weight() {
+                         attrs.push_str(" font-weight=\"500\"");
+                     }
+@@ -2219,6 +2233,7 @@ impl SvgRenderer {
+         );
+         if style.is_visually_bold() {
+             font_attrs.push_str(" font-weight=\"bold\"");
++            font_attrs.push_str(face_weight_hint_attr(style));
+         } else if style.is_medium_weight() {
+             font_attrs.push_str(" font-weight=\"500\"");
+         }
+@@ -2345,6 +2360,7 @@ impl SvgRenderer {
+         );
+         if style.is_visually_bold() {
+             font_attrs.push_str(" font-weight=\"bold\"");
++            font_attrs.push_str(face_weight_hint_attr(style));
+         } else if style.is_medium_weight() {
+             font_attrs.push_str(" font-weight=\"500\"");
+         }
+@@ -2993,6 +3009,7 @@ impl Renderer for SvgRenderer {
+         let mut base_attrs = format!("font-size=\"{}\"", font_size);
+         if style.is_visually_bold() {
+             base_attrs.push_str(" font-weight=\"bold\"");
++            base_attrs.push_str(face_weight_hint_attr(style));
+         } else if style.is_medium_weight() {
+             base_attrs.push_str(" font-weight=\"500\"");
+         }
+diff --git a/src/renderer/svg/tests.rs b/src/renderer/svg/tests.rs
+index c269158ab..73b88f2ea 100644
+--- a/src/renderer/svg/tests.rs
++++ b/src/renderer/svg/tests.rs
+@@ -1358,3 +1358,24 @@ fn old_hangul_page_embeds_font_face_once() {
+     plain.end_page();
+     assert!(!plain.output().contains("@font-face"));
+ }
++
++/// 무거운 글꼴(HY견고딕)이라 굵게 낸 글자는 '진하게'가 아님을 표시하고, 실제 '진하게'는 표시하지 않는다.
++#[test]
++fn heavy_face_bold_is_marked_as_weight_hint() {
++    let mut renderer = SvgRenderer::new();
++    renderer.begin_page(800.0, 600.0);
++    let heavy = TextStyle { font_family: "HY견고딕".to_string(), font_size: 16.0, ..Default::default() };
++    renderer.draw_text("국무회의", 10.0, 100.0, &heavy);
++    renderer.end_page();
++    let out = renderer.output();
++    assert!(out.contains("font-weight=\"bold\" data-weight-hint=\"face\""), "{out}");
++
++    let mut bold = SvgRenderer::new();
++    bold.begin_page(800.0, 600.0);
++    let real_bold = TextStyle { font_family: "HY견고딕".to_string(), font_size: 16.0, bold: true, ..Default::default() };
++    bold.draw_text("국무회의", 10.0, 100.0, &real_bold);
++    bold.end_page();
++    let out = bold.output();
++    assert!(out.contains("font-weight=\"bold\""));
++    assert!(!out.contains("data-weight-hint"));
++}
+-- 
+2.43.0
+

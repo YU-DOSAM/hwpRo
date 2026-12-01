@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Fri, 6 Nov 2026 13:30:00 +0900
+Subject: [PATCH] fix(html-table): fill common object attributes for imported tables
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+HTML로 만든 표의 공통 속성(글자처럼 취급·폭·높이·위치 기준)을 저장용 바이트와 같게 채운다. 빈 값이면 편집 중에 표 폭이 0인 떠 있는 표로 다뤄, 가운데 맞춤 문단에 붙인 표가 쪽 가운데부터 그려져 오른쪽 밖으로 넘쳤다(저장 뒤 다시 열면 맞음, 사용자 확인 2026-11-06).
+---
+ src/document_core/html_table_import.rs | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/document_core/html_table_import.rs b/src/document_core/html_table_import.rs
+index 55ba62c96..3bf330eda 100644
+--- a/src/document_core/html_table_import.rs
++++ b/src/document_core/html_table_import.rs
+@@ -595,7 +595,9 @@ impl DocumentCore {
+             page_break: TablePageBreak::None,
+             repeat_header: has_header_row,
+             caption: None,
+-            common: Default::default(),
++            // [hwpRo] 공통 속성(글자처럼 취급·폭·높이·위치 기준)을 위에서 만든 raw_ctrl_data 와 같게 채운다. 빈 값으로 두면
++            // 편집 중에는 표 폭 0·떠 있는 표로 다뤄 가운데 맞춤 문단에서 표가 쪽 가운데부터 그려졌다(저장 뒤 다시 열면 맞음)
++            common: crate::parser::control::parse_common_obj_attr(&raw_ctrl_data),
+             outer_margin_left: outer_margin,
+             outer_margin_right: outer_margin,
+             outer_margin_top: outer_margin,
+-- 
+2.55.0.windows.5
+

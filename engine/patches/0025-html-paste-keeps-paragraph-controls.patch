@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Fri, 6 Nov 2026 12:00:00 +0900
+Subject: [PATCH] fix(html-paste): keep paragraph controls when pasting HTML with tables
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+표가 든 HTML을 붙일 때, 붙일 자리 앞쪽에 글자가 없으면 문단을 통째로 바꿔 그 문단의 개체(구역 정의·단 정의·쪽 번호 위치)가 사라졌다. 뒤쪽도 글자가 없으면 개체째 버렸다. 개체가 있으면 바꾸거나 버리지 않는다. 앞 문단을 남기면 새 문단을 화면 구성에 뒤에서부터 끼우다 멈춰서, 앞에서부터 끼운다(사용자 확인 2026-11-06: 문서 첫 문단에 붙여 저장하니 한컴에서 137쪽이 되고 쪽 번호가 없어짐).
+---
+ src/document_core/commands/html_import.rs | 16 +++++++++++-----
+ 1 file changed, 11 insertions(+), 5 deletions(-)
+
+diff --git a/src/document_core/commands/html_import.rs b/src/document_core/commands/html_import.rs
+index cf3df0b88..753225bfd 100644
+--- a/src/document_core/commands/html_import.rs
++++ b/src/document_core/commands/html_import.rs
+@@ -97,9 +97,12 @@ impl DocumentCore {
+                 self.document.sections[section_idx].paragraphs[para_idx].split_at(char_offset);
+ 
+             // 현재 문단 (왼쪽 반)이 비어있으면 첫 번째 파싱 문단으로 대체
+-            let left_empty = self.document.sections[section_idx].paragraphs[para_idx]
+-                .text
+-                .is_empty();
++            // [hwpRo] 글자가 없어도 개체(구역 정의·단 정의·쪽 번호 위치 등 나눌 때 옮기지 않는 개체)가 남아 있으면
++            // 대체하지 않는다. 대체하면 그 개체가 사라져 문서 첫 문단에 붙이면 단 정의·쪽 번호 위치가 없어졌다
++            let left_empty = {
++                let left = &self.document.sections[section_idx].paragraphs[para_idx];
++                left.text.is_empty() && left.controls.is_empty()
++            };
+ 
+             let insert_idx = if left_empty {
+                 // 빈 왼쪽 문단을 첫 번째 파싱 문단으로 대체
+@@ -125,7 +128,8 @@ impl DocumentCore {
+             // 오른쪽 반이 비어있지 않으면 새 문단으로 추가
+             let last_para_idx;
+             let merge_point;
+-            if !right_half.text.is_empty() {
++            // [hwpRo] 글자가 없어도 개체(뒤쪽 표·그림 등)가 있으면 버리지 않고 새 문단으로 둔다
++            if !right_half.text.is_empty() || !right_half.controls.is_empty() {
+                 self.document.sections[section_idx]
+                     .paragraphs
+                     .insert(insert_idx, right_half);
+@@ -157,8 +161,10 @@ impl DocumentCore {
+             );
+ 
+             // 선택적 재구성: 원본 문단 재구성 + 삽입 문단 composed 추가
++            // [hwpRo] 앞에서부터 끼운다. 뒤에서부터 끼우면 앞 문단을 남긴 경우(위 left_empty 가 거짓) 새 문단이 둘 이상일 때
++            // 아직 없는 자리에 끼우려다 멈췄다(Vec::insert 범위 초과)
+             self.recompose_paragraph(section_idx, para_idx);
+-            for i in (para_idx + 1..=last_para_idx).rev() {
++            for i in para_idx + 1..=last_para_idx {
+                 self.insert_composed_paragraph(section_idx, i);
+             }
+             self.paginate_if_needed();
+-- 
+2.55.0.windows.5
+

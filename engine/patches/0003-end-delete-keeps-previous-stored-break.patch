@@ -1,0 +1,203 @@
+From 443c3eb5f777c58c1d4fc17dbecade90784c5076 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Tue, 27 Oct 2026 01:14:03 +0000
+Subject: [PATCH] =?UTF-8?q?fix(edit):=20=EB=AC=B8=EB=8B=A8=20=EB=81=9D?=
+ =?UTF-8?q?=EC=97=90=EC=84=9C=20=EC=A7=80=EC=9A=B8=20=EB=95=8C=20=EC=95=9E?=
+ =?UTF-8?q?=EC=A4=84=EC=9D=98=20=EC=A0=80=EC=9E=A5=20=EA=B2=BD=EA=B3=84?=
+ =?UTF-8?q?=EB=A5=BC=20=ED=8F=AD=20=EC=B0=A8=EC=9D=B4=EB=A1=9C=20=EB=B0=94?=
+ =?UTF-8?q?=EA=BE=B8=EC=A7=80=20=EC=95=8A=EB=8A=94=EB=8B=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+끝에서 지우면 글은 앞줄로 올라갈 수만 있다. 앞줄부터 다시 나눴는데 앞줄이 저장 경계보다
+앞에서 끊기면 엔진과 한글의 글자 폭 차이이므로, 앞줄은 저장 그대로 두고 지운 줄부터 다시
+나눈다. 마지막 줄이 통째로 지워진 경우(시작 == 글 끝)도 앞줄부터 다시 나누게 해, 문단 전체를
+다시 나누던 문제를 없앤다 (소방청 RFP 163번: [0,42] → [0,40,76]).
+---
+ src/renderer/composer/line_breaking.rs | 137 +++++++++++++++++--------
+ 1 file changed, 92 insertions(+), 45 deletions(-)
+
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index ccecc2630..717c94986 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -3654,6 +3654,9 @@ fn reflow_line_segs_impl(
+         | BreakToken::LineBreak { idx } => *idx,
+     };
+     let mut preserved_prefix = Vec::new();
++    // 끝에서 지울 때 직전 줄부터 다시 채우는 경우의 되돌림 정보:
++    // (직전 줄 번호, 지운 줄의 시작 글자, 그 시작의 토큰 번호 — 줄이 통째로 지워졌으면 None)
++    let mut end_delete_step_back: Option<(usize, usize, Option<usize>)> = None;
+     let mut reflow_start_idx = 0usize;
+     let mut reflow_is_first_line = true;
+     let mut token_start = 0usize;
+@@ -3678,23 +3681,43 @@ fn reflow_line_segs_impl(
+             // UTF-16 끝은 정확한 token boundary다. 삭제된 마지막 글자가 있던 줄의
+             // 앞줄부터 다시 채워야 5→4 shrink도 표현할 수 있다.
+             let edit_is_document_end = edit_char_offset == text_len;
++            let text_utf16_len = para.text.encode_utf16().count() as u32;
+             let edit_utf16 = para
+                 .char_offsets
+                 .get(edit_char_offset)
+                 .copied()
+-                .or_else(|| edit_is_document_end.then(|| para.text.encode_utf16().count() as u32));
+-            let affected_line = edit_utf16.and_then(|offset| {
+-                let line = original_line_segs
++                .or_else(|| edit_is_document_end.then_some(text_utf16_len));
++            let edit_line = edit_utf16.and_then(|offset| {
++                original_line_segs
+                     .iter()
+-                    .rposition(|seg| seg.text_start <= offset)?;
+-                if edit_is_document_end && original_line_segs[line].text_start < offset {
+-                    // 삭제 대상이 들어 있던 마지막 줄도 다시 채워야 직전 줄에
+-                    // 합쳐질 수 있다. line=0이면 prefix 없이 full reflow한다.
++                    .rposition(|seg| seg.text_start <= offset)
++            });
++            // 삭제 대상이 들어 있던 마지막 줄도 다시 채워야 직전 줄에 합쳐질 수 있다.
++            // line=0이면 prefix 없이 full reflow한다. 그 줄이 통째로 지워진 경우(시작 ==
++            // 글 끝)도 같다 — 종전엔 사라진 줄의 시작을 찾지 못해 문단 전체를 다시 나눴다.
++            let affected_line = edit_line.and_then(|line| {
++                if edit_is_document_end {
+                     line.checked_sub(1)
+                 } else {
+                     Some(line)
+                 }
+             });
++            if let Some(line) = edit_line.filter(|line| edit_is_document_end && *line > 0) {
++                let start = original_line_segs[line].text_start;
++                end_delete_step_back = if start >= text_utf16_len {
++                    Some((line - 1, text_len, None))
++                } else {
++                    para.char_offsets
++                        .iter()
++                        .position(|offset| *offset == start)
++                        .and_then(|char_idx| {
++                            tokens
++                                .iter()
++                                .position(|token| token_start_idx(token) == char_idx)
++                                .map(|token_idx| (line - 1, char_idx, Some(token_idx)))
++                        })
++                };
++            }
+             if let Some(affected_line) = affected_line.filter(|line| *line > 0) {
+                 let reflow_utf16 = original_line_segs[affected_line].text_start;
+                 let reflow_char_idx = para
+@@ -3737,40 +3760,23 @@ fn reflow_line_segs_impl(
+         }
+     }
+ 
+-    let mut kerning_transaction = prepared_kerning
+-        .as_ref()
+-        .map(|prepared| prepared.context.layout_session());
+-    let mut kerning_break_session = prepared_kerning.as_ref().and_then(|prepared| {
+-        crate::renderer::kerning::KerningParagraphBreakSession::new(
+-            &para.text,
+-            &prepared.scalar_styles,
+-            &prepared.hard_boundaries,
+-            &prepared.measurement,
+-            kerning_transaction.as_mut()?,
+-        )
+-        .ok()
+-    });
+-    let mut line_breaks = fill_lines(
+-        &tokens[token_start..],
+-        &text_chars,
+-        available_width_px,
+-        indent_px,
+-        tab_width,
+-        korean_break_unit,
+-        condense_min_space,
+-        &resolved_letter_spacing_px(&text_chars, &para.char_offsets, &para.char_shapes, styles),
+-        reflow_start_idx,
+-        reflow_is_first_line,
+-        kerning_break_session.as_mut(),
+-    );
+-    let kerning_failed = kerning_break_session
+-        .as_ref()
+-        .and_then(|session| session.failed_reason())
+-        .is_some();
+-    drop(kerning_break_session);
+-    drop(kerning_transaction);
+-    if kerning_failed {
+-        line_breaks = fill_lines(
++    let letter_spacing_px =
++        resolved_letter_spacing_px(&text_chars, &para.char_offsets, &para.char_shapes, styles);
++    let fill_from = |token_start: usize, start_idx: usize, is_first_line: bool| {
++        let mut kerning_transaction = prepared_kerning
++            .as_ref()
++            .map(|prepared| prepared.context.layout_session());
++        let mut kerning_break_session = prepared_kerning.as_ref().and_then(|prepared| {
++            crate::renderer::kerning::KerningParagraphBreakSession::new(
++                &para.text,
++                &prepared.scalar_styles,
++                &prepared.hard_boundaries,
++                &prepared.measurement,
++                kerning_transaction.as_mut()?,
++            )
++            .ok()
++        });
++        let line_breaks = fill_lines(
+             &tokens[token_start..],
+             &text_chars,
+             available_width_px,
+@@ -3778,11 +3784,52 @@ fn reflow_line_segs_impl(
+             tab_width,
+             korean_break_unit,
+             condense_min_space,
+-            &resolved_letter_spacing_px(&text_chars, &para.char_offsets, &para.char_shapes, styles),
+-            reflow_start_idx,
+-            reflow_is_first_line,
+-            None,
++            &letter_spacing_px,
++            start_idx,
++            is_first_line,
++            kerning_break_session.as_mut(),
+         );
++        let kerning_failed = kerning_break_session
++            .as_ref()
++            .and_then(|session| session.failed_reason())
++            .is_some();
++        drop(kerning_break_session);
++        drop(kerning_transaction);
++        if !kerning_failed {
++            return line_breaks;
++        }
++        fill_lines(
++            &tokens[token_start..],
++            &text_chars,
++            available_width_px,
++            indent_px,
++            tab_width,
++            korean_break_unit,
++            condense_min_space,
++            &letter_spacing_px,
++            start_idx,
++            is_first_line,
++            None,
++        )
++    };
++    let mut line_breaks = fill_from(token_start, reflow_start_idx, reflow_is_first_line);
++    // 끝에서 지운 뒤 직전 줄부터 다시 채웠는데 그 줄이 저장 경계보다 앞에서 끊겼다면,
++    // 지운 결과가 아니라 엔진과 한글의 글자 폭 차이다 — 끝에서 지우면 글은 앞줄로
++    // 올라갈 수만 있다. 이때는 직전 줄의 저장 경계를 지키고 지운 줄부터 다시 채운다.
++    // 종전엔 글자 하나를 넣었다 지우기만 해도 한글이 나눈 앞줄이 다시 나뉘어 줄 수가
++    // 바뀌었다 (소방청 RFP 163번: [0,42] → [0,40,76]).
++    if let Some((kept_line, next_start_idx, next_token)) = end_delete_step_back {
++        if preserved_prefix.len() == kept_line
++            && line_breaks
++                .get(1)
++                .is_some_and(|line| line.start_idx < next_start_idx)
++        {
++            preserved_prefix.push(original_line_segs[kept_line].clone());
++            line_breaks = match next_token {
++                Some(token_idx) => fill_from(token_idx, next_start_idx, false),
++                None => Vec::new(),
++            };
++        }
+     }
+     let forced_inline_line = split_stale_cell_reflow
+         .then(|| {
+-- 
+2.43.0
+

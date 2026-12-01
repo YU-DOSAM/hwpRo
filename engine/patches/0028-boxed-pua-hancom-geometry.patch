@@ -1,0 +1,240 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Mon, 9 Nov 2026 12:00:00 +0900
+Subject: [PATCH] fix(render): draw boxed PUA digits with Hancom glyph geometry
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+한컴 사각 안 숫자(U+F02B0~F02C4)를 한컴 함초롬 글꼴 글리프를 실측한 모양으로 그린다(svg·web_canvas·skia 공통 boxed_pua_geometry). 바깥 테두리 0.898x0.893em(기준선 아래 0.118em까지), 테두리 0.048em, 숫자 높이 1자리 0.616em / 2자리 0.508em(가로로 좁힘). 종전(상자 0.72em·숫자 0.5em)은 옆 글자에 비해 작게 보였다(사용자 확인 2026-11-09).
+---
+ src/renderer/mod.rs              | 36 ++++++++++++++++++++++++++++++++++++
+ src/renderer/skia/text_replay.rs | 35 ++++++++++++++++++++---------------
+ src/renderer/svg.rs              | 37 +++++++++++++++++++++++--------------
+ src/renderer/web_canvas.rs       | 26 +++++++++++++++-----------
+ 4 files changed, 94 insertions(+), 40 deletions(-)
+
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index 9d52238ef..0c77ff3a7 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -1829,6 +1829,42 @@ pub(crate) fn boxed_pua_number(ch: char) -> Option<u32> {
+         .then(|| code_point - 0xF02B0)
+ }
+ 
++/// [hwpRo] 사각 안 숫자를 그릴 모양(px). 한컴이 이 기호를 그리는 함초롬 글꼴(HANDotum·HANBatang)의 글리프를 실측한
++/// 비율이다(2026-11-09): 바깥 테두리 x 0.036~0.934em, 세로 기준선 아래 0.118em ~ 위 0.775em, 테두리 두께 0.048em,
++/// 숫자 높이 1자리 0.616em(바닥 기준선 위 0.020em) / 2자리 0.508em(바닥 0.076em, 가로로 좁힌 숫자).
++/// 종전 합성(상자 0.72em·숫자 0.5em)은 한컴보다 상자가 20%, 숫자가 40% 작아 옆 글자에 비해 작게 보였다(사용자 확인).
++pub(crate) struct BoxedPuaGeometry {
++    /// 테두리 선 가운데를 지나는 사각형: 글자 시작 x 에서 왼쪽 변까지, 기준선에서 윗변까지(위쪽 +), 폭, 높이
++    pub rect_left: f64,
++    pub rect_top_above_baseline: f64,
++    pub rect_width: f64,
++    pub rect_height: f64,
++    pub stroke_width: f64,
++    /// 숫자: 글자 크기, 기준선에서 숫자 기준선까지(위쪽 +), 글자 시작 x 에서 숫자 가운데까지, 가로 배율
++    pub number_font_size: f64,
++    pub number_baseline_above_baseline: f64,
++    pub number_center: f64,
++    pub number_scale_x: f64,
++}
++
++pub(crate) fn boxed_pua_geometry(number: u32, font_size: f64) -> BoxedPuaGeometry {
++    let em = font_size.max(1.0);
++    let half = 0.024; // 테두리 두께 0.048 의 절반: 바깥 윤곽에서 선 가운데까지
++    // 숫자 모양 높이를 글꼴의 숫자 높이(대개 글자 크기의 0.72 안팎)로 나눠 숫자 글자 크기를 정한다
++    let (digit_height, digit_bottom, scale_x) = if number >= 10 { (0.508, 0.076, 0.68) } else { (0.616, 0.020, 1.0) };
++    BoxedPuaGeometry {
++        rect_left: (0.036 + half) * em,
++        rect_top_above_baseline: (0.775 - half) * em,
++        rect_width: (0.934 - 0.036 - 2.0 * half) * em,
++        rect_height: (0.775 + 0.118 - 2.0 * half) * em,
++        stroke_width: (0.048 * em).max(0.6),
++        number_font_size: (digit_height / 0.72 * em).max(1.0),
++        number_baseline_above_baseline: digit_bottom * em,
++        number_center: 0.485 * em,
++        number_scale_x: scale_x,
++    }
++}
++
+ /// 실제 `CharOverlap`에 저장된 한컴 사각 안 숫자의 렌더 의미를 반환한다 (#4158).
+ ///
+ /// 이 PUA 범위는 문자 자체가 사각형 의미를 포함하므로 raw `border_type=0`이어도 사각형을
+diff --git a/src/renderer/skia/text_replay.rs b/src/renderer/skia/text_replay.rs
+index 1b19b5ec4..200c631ce 100644
+--- a/src/renderer/skia/text_replay.rs
++++ b/src/renderer/skia/text_replay.rs
+@@ -448,31 +448,36 @@ impl SkiaTextReplay<'_> {
+                                     + char_positions.get(*char_idx).copied().unwrap_or(0.0) as f32
+                                     + dx;
+                                 let baseline_y = y as f32 + dy;
+-                                let box_size = (font_size * 0.72).max(1.0);
+-                                let box_y = baseline_y - font_size * 0.76;
++                                // [hwpRo] 한컴 함초롬 글리프 실측 모양 (`boxed_pua_geometry`, svg·web_canvas 와 같음)
++                                let g = crate::renderer::boxed_pua_geometry(number, font_size as f64);
+                                 let mut box_paint = Paint::default();
+                                 box_paint.set_anti_alias(true);
+                                 box_paint.set_style(paint::Style::Stroke);
+-                                box_paint.set_stroke_width((font_size * 0.04).max(0.6));
++                                box_paint.set_stroke_width(g.stroke_width as f32);
+                                 box_paint.set_color(color);
+                                 canvas.draw_rect(
+-                                    skia_safe::Rect::from_xywh(char_x, box_y, box_size, box_size),
++                                    skia_safe::Rect::from_xywh(
++                                        char_x + g.rect_left as f32,
++                                        baseline_y - g.rect_top_above_baseline as f32,
++                                        g.rect_width as f32,
++                                        g.rect_height as f32,
++                                    ),
+                                     &box_paint,
+                                 );
+                                 let number_str = number.to_string();
+-                                let number_size = (font_size * 0.5).max(1.0);
+-                                if let Some(number_font) = font_for_text(&number_str, number_size) {
++                                if let Some(number_font) =
++                                    font_for_text(&number_str, g.number_font_size as f32)
++                                {
+                                     let width =
+                                         number_font.measure_str(&number_str, Some(&text_paint)).0;
+-                                    canvas.draw_str(
+-                                        &number_str,
+-                                        (
+-                                            char_x + (box_size - width) / 2.0,
+-                                            box_y + box_size * 0.72,
+-                                        ),
+-                                        &number_font,
+-                                        &text_paint,
+-                                    );
++                                    canvas.save();
++                                    canvas.translate((
++                                        char_x + g.number_center as f32,
++                                        baseline_y - g.number_baseline_above_baseline as f32,
++                                    ));
++                                    canvas.scale((g.number_scale_x as f32, 1.0));
++                                    canvas.draw_str(&number_str, (-width / 2.0, 0.0), &number_font, &text_paint);
++                                    canvas.restore();
+                                 }
+                                 continue;
+                             }
+diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
+index e9aa888e8..79191007c 100644
+--- a/src/renderer/svg.rs
++++ b/src/renderer/svg.rs
+@@ -2853,8 +2853,8 @@ impl SvgRenderer {
+ 
+         self.output.push_str("</g>\n");
+     }
+-    /// [#6127] 한컴 사각 안 숫자(U+F02B1~F02C4) 벡터 합성 — web_canvas
+-    /// `draw_boxed_pua_number` 와 같은 기하(상자 0.72em, 숫자 0.5em, 중앙 정렬).
++    /// [#6127] 한컴 사각 안 숫자(U+F02B1~F02C4) 벡터 합성 — web_canvas·skia 와 같은 모양
++    /// ([hwpRo] `boxed_pua_geometry`: 한컴 함초롬 글리프 실측 비율).
+     fn draw_boxed_pua_number(
+         &mut self,
+         number: u32,
+@@ -2863,10 +2863,8 @@ impl SvgRenderer {
+         style: &TextStyle,
+         font_size: f64,
+     ) {
+-        let box_size = (font_size * 0.72).max(1.0);
+-        let box_y = baseline_y - font_size * 0.76;
++        let g = super::boxed_pua_geometry(number, font_size);
+         let color = color_to_svg(style.color);
+-        let number_font_size = (font_size * 0.5).max(1.0);
+         let font_family = if style.font_family.is_empty() {
+             "sans-serif".to_string()
+         } else {
+@@ -2874,20 +2872,31 @@ impl SvgRenderer {
+         };
+         self.output.push_str(&format!(
+             "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\"/>\n",
+-            x,
+-            box_y,
+-            box_size,
+-            box_size,
++            x + g.rect_left,
++            baseline_y - g.rect_top_above_baseline,
++            g.rect_width,
++            g.rect_height,
+             color,
+-            (font_size * 0.04).max(0.6),
++            g.stroke_width,
+         ));
++        let cx = x + g.number_center;
++        let by = baseline_y - g.number_baseline_above_baseline;
++        let transform = if (g.number_scale_x - 1.0).abs() > 1e-6 {
++            format!(
++                " transform=\"translate({:.2} {:.2}) scale({:.3} 1) translate({:.2} {:.2})\"",
++                cx, by, g.number_scale_x, -cx, -by
++            )
++        } else {
++            String::new()
++        };
+         self.output.push_str(&format!(
+-            "<text x=\"{:.2}\" y=\"{:.2}\" font-family=\"{}\" font-size=\"{:.2}\" fill=\"{}\" text-anchor=\"middle\">{}</text>\n",
+-            x + box_size / 2.0,
+-            box_y + box_size * 0.72,
++            "<text x=\"{:.2}\" y=\"{:.2}\" font-family=\"{}\" font-size=\"{:.2}\" fill=\"{}\" text-anchor=\"middle\"{}>{}</text>\n",
++            cx,
++            by,
+             escape_xml(&font_family),
+-            number_font_size,
++            g.number_font_size,
+             color,
++            transform,
+             number,
+         ));
+     }
+diff --git a/src/renderer/web_canvas.rs b/src/renderer/web_canvas.rs
+index b963f100e..705610d89 100644
+--- a/src/renderer/web_canvas.rs
++++ b/src/renderer/web_canvas.rs
+@@ -3086,30 +3086,34 @@ impl WebCanvasRenderer {
+         style: &TextStyle,
+         font_size: f64,
+     ) {
+-        let box_size = (font_size * 0.72).max(1.0);
+-        let box_y = baseline_y - font_size * 0.76;
++        // [hwpRo] 한컴 함초롬 글리프 실측 모양 (`boxed_pua_geometry`, svg·skia 와 같음)
++        let g = super::boxed_pua_geometry(number, font_size);
+         let color = color_to_css(style.color);
+         let font_weight = if style.bold { "bold " } else { "" };
+         let font_style = if style.italic { "italic " } else { "" };
+         let font_family = super::canvas_font_family_chain(&style.font_family);
+-        let number_font_size = (font_size * 0.5).max(1.0);
+ 
+         self.ctx.save();
+         self.ctx.set_stroke_style_str(&color);
+         self.ctx.set_fill_style_str(&color);
+-        self.ctx.set_line_width((font_size * 0.04).max(0.6));
+-        self.ctx.stroke_rect(x, box_y, box_size, box_size);
++        self.ctx.set_line_width(g.stroke_width);
++        self.ctx.stroke_rect(
++            x + g.rect_left,
++            baseline_y - g.rect_top_above_baseline,
++            g.rect_width,
++            g.rect_height,
++        );
+         self.ctx.set_font(&format!(
+             "{}{}{:.3}px {}",
+-            font_style, font_weight, number_font_size, font_family
++            font_style, font_weight, g.number_font_size, font_family
+         ));
+         self.ctx.set_text_align("center");
+         self.ctx.set_text_baseline("alphabetic");
+-        let _ = self.ctx.fill_text(
+-            &number.to_string(),
+-            x + box_size / 2.0,
+-            box_y + box_size * 0.72,
+-        );
++        let _ = self
++            .ctx
++            .translate(x + g.number_center, baseline_y - g.number_baseline_above_baseline);
++        let _ = self.ctx.scale(g.number_scale_x, 1.0);
++        let _ = self.ctx.fill_text(&number.to_string(), 0.0, 0.0);
+         self.ctx.restore();
+     }
+ 
+-- 
+2.55.0.windows.5
+

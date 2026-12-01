@@ -1,0 +1,430 @@
+From a3d304669b71e459fe66ca934ea38be98f4317bb Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Thu, 29 Oct 2026 07:45:15 +0000
+Subject: [PATCH 4/4] =?UTF-8?q?fix(hml):=20=EA=B7=B8=EB=A6=BC=20=EA=BC=AD?=
+ =?UTF-8?q?=EC=A7=93=EC=A0=90=20=EC=88=9C=EC=84=9C=C2=B7=EB=A0=8C=EB=8D=94?=
+ =?UTF-8?q?=EB=A7=81=20=ED=96=89=EB=A0=AC=C2=B7=EB=B0=B0=EC=B9=98=EB=A5=BC?=
+ =?UTF-8?q?=20=ED=95=9C=EC=BB=B4=EC=9D=B4=20=EC=9D=BD=EB=8A=94=20=EB=8C=80?=
+ =?UTF-8?q?=EB=A1=9C=20=EC=B1=84=EC=9A=B4=EB=8B=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+HWP로 저장해 한컴에서 열면 QR이 X자로, 꼬리말 로고가 뭉개졌다. 꼭짓점은 HWP 레코드 순서로, 행렬은 이동 다음에 개체 크기 보정 한 쌍을 끼우고 HML 쌍을 그대로 두며 현재 크기는 원본×보정(한컴 저장본 규칙). TextWrap 생략은 위아래, flip은 한컴 저장 값. hwpRo HML 시험 6개 추가.
+---
+ src/parser/hml/adapter.rs     |  79 ++++++++++++++--
+ src/parser/hml/hwpro_tests.rs | 164 ++++++++++++++++++++++++++++++----
+ src/parser/hml/reader.rs      |  40 ++++++++-
+ 3 files changed, 257 insertions(+), 26 deletions(-)
+
+diff --git a/src/parser/hml/adapter.rs b/src/parser/hml/adapter.rs
+index 9b1cb8ed7..619e4d412 100644
+--- a/src/parser/hml/adapter.rs
++++ b/src/parser/hml/adapter.rs
+@@ -4,7 +4,9 @@ use crate::model::document::{Document, FileHeader, HwpVersion, Section, SectionD
+ use crate::model::header_footer::{Footer, Header};
+ use crate::model::image::Picture;
+ use crate::model::paragraph::{CharShapeRef, Paragraph};
+-use crate::model::shape::{CommonObjAttr, DrawingObjAttr, RectangleShape, ShapeObject, TextBox};
++use crate::model::shape::{
++    CommonObjAttr, DrawingObjAttr, RectangleShape, ShapeComponentAttr, ShapeObject, TextBox,
++};
+ use crate::model::style::{BorderFill, CharShape, Font, LineSpacingType, ParaShape, Style, TabDef};
+ use crate::model::table::{Cell, Table, TablePageBreak, VerticalAlign};
+ 
+@@ -225,17 +227,18 @@ fn into_picture(source: HmlPicture) -> Control {
+     let mut common = source.common;
+     common.hwp5_gen_shape_attr_bit26 = true;
+     let mut shape_attr = source.shape_attr;
+-    // HML 배포본 중에는 SHAPECOMPONENT 의 Cur 크기가 개체 크기(SIZE)와 다른 것이 있다(법제처 QR:
+-    // SIZE 5556, CurWidth 10681). 한컴은 SIZE 로 그리므로 현재 크기를 개체 크기에 맞춘다.
+-    if common.width > 0 && common.height > 0 {
+-        shape_attr.current_width = common.width;
+-        shape_attr.current_height = common.height;
+-    }
++    // 한컴이 같은 HML 을 HWP 로 저장한 값(flip=0x2408_0000: 저장 비트 + 회전 시 이미지도 돌림)
++    shape_attr.rotate_image = true;
++    shape_attr.flip = 0x2400_0000;
++    fit_picture_rendering(&mut shape_attr, &common, source.trans_matrix, &source.sca_rot_pairs);
+     crate::parser::hwpx::section::materialize_shape_hwp_storage_defaults(
+         &mut common,
+         &mut shape_attr,
+         crate::parser::hwpx::section::ShapeStorageKind::Picture,
+     );
++    // IMAGERECT 네 꼭짓점은 HWP 레코드에 (x0,y0,x1,y1),(x2,y2,x3,y3) 스칼라 순서로 담긴다
++    // (HWPX parse_picture_img_rect 와 같은 관례). x 배열·y 배열로 담으면 한컴이 X자로 그렸다.
++    let (x, y) = (source.border_x, source.border_y);
+     Control::Picture(Box::new(Picture {
+         instance_id: common.instance_id,
+         common,
+@@ -243,8 +246,8 @@ fn into_picture(source: HmlPicture) -> Control {
+         border_color: source.border_line.color,
+         border_width: source.border_line.width,
+         border_attr: source.border_line,
+-        border_x: source.border_x,
+-        border_y: source.border_y,
++        border_x: [x[0], y[0], x[1], y[1]],
++        border_y: [x[2], y[2], x[3], y[3]],
+         crop: source.crop,
+         padding: source.padding,
+         image_attr: source.image_attr,
+@@ -252,6 +255,64 @@ fn into_picture(source: HmlPicture) -> Control {
+     }))
+ }
+ 
++/// HML 렌더링 행렬을 한컴이 HML 을 읽을 때와 같게 채운다. HML 행렬 값은 소수 둘째 자리로
++/// 반올림돼 있어 원본 크기를 개체 크기(SIZE)로 정확히 옮기지 못한다(법제처 QR: CurWidth 10681,
++/// SIZE 5556). 한컴은 이동 행렬 다음에 그 차이를 메우는 확대 한 쌍을 끼우고, 현재 크기를
++/// 원본×보정 배율로 둔다(한컴 저장본 HWPX: scaMatrix 0.994986, curSz 10156, 2026-10-29).
++fn fit_picture_rendering(
++    attr: &mut ShapeComponentAttr,
++    common: &CommonObjAttr,
++    trans: Option<[f64; 6]>,
++    pairs: &[([f64; 6], [f64; 6])],
++) {
++    const IDENTITY: [f64; 6] = super::reader::IDENTITY_MATRIX;
++    fn compose(a: &[f64; 6], b: &[f64; 6]) -> [f64; 6] {
++        [
++            a[0] * b[0] + a[1] * b[3],
++            a[0] * b[1] + a[1] * b[4],
++            a[0] * b[2] + a[1] * b[5] + a[2],
++            a[3] * b[0] + a[4] * b[3],
++            a[3] * b[1] + a[4] * b[4],
++            a[3] * b[2] + a[4] * b[5] + a[5],
++        ]
++    }
++    let chain = |pairs: &[([f64; 6], [f64; 6])]| {
++        pairs.iter().fold(IDENTITY, |m, (sca, rot)| compose(&compose(&m, rot), sca))
++    };
++    let trans = trans.unwrap_or([1.0, 0.0, attr.offset_x as f64, 0.0, 1.0, attr.offset_y as f64]);
++    let inner = chain(pairs);
++    let (ori_w, ori_h) = (attr.original_width as f64, attr.original_height as f64);
++    let fits = inner[1] == 0.0 && inner[3] == 0.0 && inner[0] > 0.0 && inner[4] > 0.0;
++    let mut pairs = pairs.to_vec();
++    if fits && ori_w > 0.0 && ori_h > 0.0 && common.width > 0 && common.height > 0 {
++        let kx = common.width as f64 / (ori_w * inner[0]);
++        let ky = common.height as f64 / (ori_h * inner[4]);
++        if (kx - 1.0).abs() > 1e-6 || (ky - 1.0).abs() > 1e-6 {
++            // 안쪽 행렬이 원점을 옮긴 자리를 고정점으로 확대한다
++            let fix = [kx, 0.0, inner[2] * (1.0 - kx), 0.0, ky, inner[5] * (1.0 - ky)];
++            pairs.insert(0, (fix, IDENTITY));
++        }
++        attr.current_width = (ori_w * kx) as u32;
++        attr.current_height = (ori_h * ky) as u32;
++    } else if common.width > 0 && common.height > 0 {
++        attr.current_width = common.width;
++        attr.current_height = common.height;
++    }
++    let m = compose(&trans, &chain(&pairs));
++    attr.render_sx = m[0];
++    attr.render_b = m[1];
++    attr.render_tx = m[2];
++    attr.render_c = m[3];
++    attr.render_sy = m[4];
++    attr.render_ty = m[5];
++    let mut raw = Vec::with_capacity(2 + 48 + pairs.len() * 96);
++    raw.extend_from_slice(&(pairs.len() as u16).to_le_bytes());
++    for value in trans.iter().chain(pairs.iter().flat_map(|(s, r)| s.iter().chain(r.iter()))) {
++        raw.extend_from_slice(&value.to_le_bytes());
++    }
++    attr.raw_rendering = raw;
++}
++
+ fn into_equation(source: HmlEquation) -> Control {
+     let (width, height) =
+         crate::renderer::equation::intrinsic_size_hwp(&source.script, source.font_size);
+diff --git a/src/parser/hml/hwpro_tests.rs b/src/parser/hml/hwpro_tests.rs
+index 374915e8e..0f2f9529f 100644
+--- a/src/parser/hml/hwpro_tests.rs
++++ b/src/parser/hml/hwpro_tests.rs
+@@ -17,13 +17,17 @@ use crate::parser::hml::parse_hml;
+ const FIXTURE: &str = include_str!("../../../samples/hml/formatting_table.hml");
+ const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+ 
+-fn picture(attrs: &str, size: (u32, u32), cur: (u32, u32), extra: &str) -> String {
++// 실제 문서의 그림 좌표·렌더링 행렬(숫자만). HML 행렬 값은 소수 둘째 자리로 반올림돼 있다.
++const QR_COMPONENT: &str = r#"<SHAPECOMPONENT XPos="-2647" YPos="-2016" GroupLevel="0" OriWidth="10208" OriHeight="12300" CurWidth="10681" CurHeight="12870" HorzFlip="false" VertFlip="false"><ROTATIONINFO Angle="0" CenterX="2778" CenterY="2778"/><RENDERINGINFO><TRANSMATRIX E1="1.00" E2="0.00" E3="-2647.00" E4="0.00" E5="1.00" E6="-2016.00"/><SCAMATRIX E1="1.05" E2="0.00" E3="0.00" E4="0.00" E5="1.05" E6="0.00"/><ROTMATRIX E1="1.04" E2="0.00" E3="-102.42" E4="0.00" E5="1.04" E6="-76.05"/><SCAMATRIX E1="1.00" E2="0.00" E3="0.00" E4="0.00" E5="1.00" E6="0.00"/><ROTMATRIX E1="1.00" E2="0.00" E3="0.00" E4="0.00" E5="1.00" E6="0.00"/><SCAMATRIX E1="1.00" E2="0.00" E3="0.00" E4="0.00" E5="1.00" E6="0.00"/><ROTMATRIX E1="1.00" E2="0.00" E3="0.00" E4="0.00" E5="1.00" E6="0.00"/><SCAMATRIX E1="1.01" E2="0.00" E3="-22.70" E4="0.00" E5="1.01" E6="-15.04"/><ROTMATRIX E1="1.00" E2="0.00" E3="0.00" E4="0.00" E5="1.00" E6="0.00"/><SCAMATRIX E1="0.75" E2="0.00" E3="0.00" E4="0.00" E5="0.75" E6="0.00"/><ROTMATRIX E1="1.19" E2="0.00" E3="-494.20" E4="0.00" E5="1.19" E6="-374.90"/><SCAMATRIX E1="0.80" E2="0.00" E3="-166.00" E4="0.00" E5="0.80" E6="2941.00"/><ROTMATRIX E1="1.00" E2="0.00" E3="0.00" E4="0.00" E5="1.00" E6="-0.45"/><SCAMATRIX E1="0.82" E2="0.00" E3="-17.00" E4="0.00" E5="0.79" E6="0.00"/><ROTMATRIX E1="1.21" E2="0.00" E3="-927.59" E4="0.00" E5="1.45" E6="227.53"/><SCAMATRIX E1="0.70" E2="0.00" E3="5430.00" E4="0.00" E5="0.73" E6="-584.00"/><ROTMATRIX E1="1.00" E2="0.00" E3="0.00" E4="0.00" E5="0.69" E6="-195.65"/></RENDERINGINFO></SHAPECOMPONENT>"#;
++const LOGO_COMPONENT: &str = r#"<SHAPECOMPONENT XPos="0" YPos="-2469" GroupLevel="0" OriWidth="23760" OriHeight="14700" CurWidth="22847" CurHeight="14137" HorzFlip="false" VertFlip="false"><ROTATIONINFO Angle="0" CenterX="914" CenterY="565"/><RENDERINGINFO><TRANSMATRIX E1="1.00" E2="0.00" E3="0.00" E4="0.00" E5="1.00" E6="-2469.00"/><SCAMATRIX E1="0.96" E2="0.00" E3="0.00" E4="0.00" E5="0.96" E6="94.48"/><ROTMATRIX E1="1.00" E2="0.00" E3="0.00" E4="0.00" E5="1.00" E6="0.00"/><SCAMATRIX E1="0.08" E2="0.00" E3="0.00" E4="0.00" E5="0.08" E6="2469.00"/><ROTMATRIX E1="1.00" E2="0.00" E3="0.00" E4="0.00" E5="1.00" E6="0.00"/></RENDERINGINFO></SHAPECOMPONENT>"#;
++
++fn picture(attrs: &str, size: (u32, u32), component: &str, ori: (u32, u32), extra: &str) -> String {
+     format!(
+-        r#"<PICTURE><SHAPEOBJECT InstId="7" ZOrder="1" NumberingType="Figure" {attrs} Lock="false"><SIZE Width="{w}" Height="{h}" WidthRelTo="Absolute" HeightRelTo="Absolute" Protect="false"/>{position}<OUTSIDEMARGIN Left="0" Right="0" Top="0" Bottom="0"/></SHAPEOBJECT><SHAPECOMPONENT XPos="0" YPos="0" GroupLevel="0" OriWidth="2760" OriHeight="2760" CurWidth="{cw}" CurHeight="{ch}" HorzFlip="false" VertFlip="false"><ROTATIONINFO Angle="0" CenterX="0" CenterY="0"/><RENDERINGINFO></RENDERINGINFO></SHAPECOMPONENT>{extra}<IMAGERECT X0="0" Y0="0" X1="2760" Y1="0" X2="2760" Y2="2760" X3="0" Y3="2760"/><IMAGECLIP Left="0" Top="0" Right="2700" Bottom="2700"/><INSIDEMARGIN Left="0" Right="0" Top="0" Bottom="0"/><IMAGE Bright="0" Contrast="0" Effect="RealPic" BinItem="1"/></PICTURE>"#,
++        r#"<PICTURE><SHAPEOBJECT InstId="7" ZOrder="1" NumberingType="Figure" {attrs} Lock="false"><SIZE Width="{w}" Height="{h}" WidthRelTo="Absolute" HeightRelTo="Absolute" Protect="false"/>{position}<OUTSIDEMARGIN Left="0" Right="0" Top="0" Bottom="0"/></SHAPEOBJECT>{component}{extra}<IMAGERECT X0="0" Y0="0" X1="{ow}" Y1="0" X2="{ow}" Y2="{oh}" X3="0" Y3="{oh}"/><IMAGECLIP Left="0" Top="0" Right="2700" Bottom="2700"/><INSIDEMARGIN Left="0" Right="0" Top="0" Bottom="0"/><IMAGE Bright="0" Contrast="0" Effect="RealPic" BinItem="1"/></PICTURE>"#,
+         w = size.0,
+         h = size.1,
+-        cw = cur.0,
+-        ch = cur.1,
++        ow = ori.0,
++        oh = ori.1,
+         position = if attrs.contains("BehindText") {
+             r#"<POSITION TreatAsChar="false" VertRelTo="Para" HorzRelTo="Column" VertAlign="Top" HorzAlign="Left" VertOffset="-901" HorzOffset="45187" FlowWithText="false" AllowOverlap="true"/>"#
+         } else {
+@@ -46,15 +50,24 @@ fn table(cols: u16, width: u32, cells: &[String]) -> String {
+ }
+ 
+ fn law_center_like_hml() -> Vec<u8> {
++    law_center_like_hml_with(true)
++}
++
++fn law_center_like_hml_with(qr_picture: bool) -> Vec<u8> {
+     let secdef_start = FIXTURE.find("<SECDEF").expect("fixture SECDEF");
+     let secdef_end = FIXTURE.find("</SECDEF>").expect("fixture SECDEF end") + "</SECDEF>".len();
+     let secdef = FIXTURE[secdef_start..secdef_end].replace(r#"Left="8503""#, r#"Left="4252""#);
+-    let qr = picture(
+-        r#"TextWrap="BehindText""#,
+-        (5556, 5556),
+-        (10681, 12870),
+-        r#"<LINESHAPE Color="11866128" Width="85" Style="Solid" EndCap="Round" OutlineStyle="Outer"/>"#,
+-    );
++    let qr = if qr_picture {
++        picture(
++            r#"TextWrap="BehindText""#,
++            (5556, 5556),
++            QR_COMPONENT,
++            (10208, 12300),
++            r#"<LINESHAPE Color="11866128" Width="85" Style="Solid" EndCap="Round" OutlineStyle="Outer"/>"#,
++        )
++    } else {
++        String::new()
++    };
+     let header = format!(
+         r#"<HEADER ApplyPageType="Both" TextWidth="48190" TextHeight="2835" HasTextRef="false" HasNumRef="false"><PARALIST TextDirection="0" LineWrap="Break" VertAlign="Top"><P ParaShape="0"><TEXT CharShape="0">{}<CHAR></CHAR></TEXT></P></PARALIST></HEADER>"#,
+         table(1, 50929, &["<CHAR>머리말 제목</CHAR>".to_string()]),
+@@ -66,7 +79,7 @@ fn law_center_like_hml() -> Vec<u8> {
+             2,
+             51024,
+             &[
+-                format!("{}<CHAR>&nbsp;꼬리말 기관</CHAR>", picture("", (1828, 1131), (22847, 14137), "")),
++                format!("{}<CHAR>&nbsp;꼬리말 기관</CHAR>", picture("", (1828, 1131), LOGO_COMPONENT, (23760, 14700), "")),
+                 page_number.to_string(),
+             ],
+         ),
+@@ -211,11 +224,6 @@ fn floating_qr_picture_and_embedded_png_are_read() {
+     assert_eq!(qr.border_attr.attr & 0x3F, 1, "실선 테두리");
+     assert_eq!(qr.border_color, 11866128);
+     assert_eq!(qr.border_width, 85);
+-    assert_eq!(
+-        (qr.shape_attr.current_width, qr.shape_attr.current_height),
+-        (5556, 5556),
+-        "Cur 크기가 SIZE 와 달라도 한컴처럼 SIZE 로 그린다"
+-    );
+ 
+     assert_eq!(document.doc_info.bin_data_list.len(), 1);
+     assert_eq!(document.bin_data_content.len(), 1);
+@@ -261,3 +269,127 @@ fn rendered_pages_put_header_footer_on_body_pages_only() {
+     assert_eq!(pages, 2);
+     assert!(body.matches(">2<").count() >= 2, "현재 쪽과 총 쪽수 숫자가 모두 있어야 한다");
+ }
++
++fn first_picture(paragraphs: &[Paragraph]) -> &crate::model::image::Picture {
++    paragraphs
++        .iter()
++        .flat_map(|p| &p.controls)
++        .find_map(|c| match c {
++            Control::Picture(picture) => Some(picture.as_ref()),
++            _ => None,
++        })
++        .expect("picture")
++}
++
++/// 사용자 보고(2026-10-29): HWP 로 저장해 한컴에서 열면 QR 이 X자로, 꼬리말 로고가 뭉개졌다.
++/// 정답은 같은 HML 을 한컴이 HWP·HWPX 로 저장한 파일이다.
++/// - 꼭짓점: border_x=[0,0,10208,0], border_y=[10208,12300,0,12300]
++/// - 행렬: 이동 다음에 개체 크기에 맞추는 확대 한 쌍(0.994986, 0.994096)을 끼우고 HML 쌍을 그대로
++/// - 합성 M=[0.544,0,13.3; 0,0.452,11.7], 현재 크기 10156×12227
++#[test]
++fn qr_picture_matches_hancom_saved_rendering_and_image_rect() {
++    let document = parse_hml(&law_center_like_hml()).expect("parse").document;
++    let qr = first_picture(&document.sections[1].paragraphs);
++    assert_eq!(qr.border_x, [0, 0, 10208, 0]);
++    assert_eq!(qr.border_y, [10208, 12300, 0, 12300]);
++    let sa = &qr.shape_attr;
++    assert!((sa.render_sx * 10208.0 - 5556.0).abs() < 2.0, "sx={}", sa.render_sx);
++    assert!((sa.render_sy * 12300.0 - 5556.0).abs() < 2.0, "sy={}", sa.render_sy);
++    assert!((sa.render_tx - 13.29).abs() < 0.5 && (sa.render_ty - 11.71).abs() < 0.5, "{sa:?}");
++    assert!(sa.current_width.abs_diff(10156) <= 3 && sa.current_height.abs_diff(12227) <= 3, "{sa:?}");
++    assert_eq!(u16::from_le_bytes([sa.raw_rendering[0], sa.raw_rendering[1]]), 9, "HML 8쌍 + 보정 1쌍");
++    assert_eq!(sa.raw_rendering.len(), 2 + 48 + 9 * 96);
++    assert!(sa.rotate_image);
++    assert_eq!(sa.flip, 0x2408_0000, "한컴 저장본 flip");
++}
++
++#[test]
++fn footer_logo_without_text_wrap_is_top_and_bottom_and_fits_its_size() {
++    let document = parse_hml(&law_center_like_hml()).expect("parse").document;
++    let footer = all_controls(&document)
++        .into_iter()
++        .find_map(|c| match c {
++            Control::Footer(footer) => Some(footer.as_ref()),
++            _ => None,
++        })
++        .expect("Footer");
++    let logo = first_picture(&table_in(&footer.paragraphs).cells[0].paragraphs);
++    assert_eq!(logo.common.text_wrap, TextWrap::TopAndBottom, "한컴 저장본 textWrap=TOP_AND_BOTTOM");
++    let sa = &logo.shape_attr;
++    assert!((sa.render_sx * 23760.0 - 1828.0).abs() < 2.0, "sx={}", sa.render_sx);
++    assert!((sa.render_sy * 14700.0 - 1131.0).abs() < 2.0, "sy={}", sa.render_sy);
++    // 한컴 저장본 curSz 23799×14726
++    assert!(sa.current_width.abs_diff(23799) <= 30 && sa.current_height.abs_diff(14726) <= 30, "{sa:?}");
++}
++
++fn first_glyph_y(svg: &str, glyph: &str) -> f64 {
++    let at = svg.find(&format!(">{glyph}<")).expect("glyph");
++    let text = &svg[svg[..at].rfind("<text").expect("<text")..at];
++    let value = if let Some(i) = text.find(" y=\"") {
++        &text[i + 4..]
++    } else {
++        let i = text.find("translate(").expect("y") + "translate(".len();
++        &text[text[i..].find(',').unwrap() + i + 1..]
++    };
++    let end = value.find(|c: char| c != '.' && !c.is_ascii_digit()).unwrap();
++    value[..end].parse().unwrap()
++}
++
++/// 글 뒤로 그림은 흐름에 자리를 차지하지 않는다. 종전엔 그 그림 항목이 세로 흐름을 문단 시작점으로
++/// 되감아, 다음 문단(고시 제목)이 앞 빈 문단 자리에 겹쳐 한컴보다 5.5mm 위에 그려졌다(2026-10-29).
++#[test]
++fn behind_text_picture_does_not_pull_next_paragraph_up() {
++    let with_qr = DocumentCore::from_bytes(&law_center_like_hml_with(true)).expect("open");
++    let without_qr = DocumentCore::from_bytes(&law_center_like_hml_with(false)).expect("open");
++    let y_with = first_glyph_y(&with_qr.render_page_svg_native(1).expect("page"), "본");
++    let y_without = first_glyph_y(&without_qr.render_page_svg_native(1).expect("page"), "본");
++    assert!((y_with - y_without).abs() < 0.5, "QR 유무와 무관해야 한다: {y_with} vs {y_without}");
++}
++
++/// QR 은 개체 크기(SIZE 5556 = 74.08px)로 그린다. 현재 크기(10156)로 그리면 1.8배가 된다.
++#[test]
++fn qr_is_drawn_at_object_size() {
++    let core = DocumentCore::from_bytes(&law_center_like_hml()).expect("open");
++    let svg = core.render_page_svg_native(1).expect("page");
++    assert!(svg.contains(r#"width="74.08""#), "QR 74.08px");
++}
++
++/// 꼬리말 "-&nbsp;3&nbsp;/&nbsp;18&nbsp;-" 의 묶음 빈칸이 한컴 글꼴이 있는 PC 에서 네모(□)로 보였다.
++#[test]
++fn no_break_space_is_drawn_as_plain_space() {
++    let core = DocumentCore::from_bytes(&law_center_like_hml()).expect("open");
++    let svg = core.render_page_svg_native(1).expect("page");
++    assert!(!svg.contains('\u{a0}') && !svg.contains("&#160;") && !svg.contains("&nbsp;"));
++}
++
++/// 한컴은 문단 위·아래 간격을 줄 위치(vpos)에 넣는다. 법제처 고시 차례 줄 간격 1800 = 1000+300+500.
++/// 종전엔 1300 으로 쌓아 16쪽(한컴 18쪽)이 됐다.
++#[test]
++fn hml_line_positions_include_paragraph_spacing() {
++    let xml = String::from_utf8(law_center_like_hml()).unwrap();
++    let xml = xml
++        .replacen(
++            r#"Id="1" KeepLines="false" KeepWithNext="false" Level="0" LineWrap="Break" PageBreakBefore="false" SnapToGrid="true" TabDef="0" VerAlign="Baseline" WidowOrphan="false"><PARAMARGIN Indent="0" Left="0" LineSpacing="130" LineSpacingType="Percent" Next="0" Prev="0""#,
++            r#"Id="1" KeepLines="false" KeepWithNext="false" Level="0" LineWrap="Break" PageBreakBefore="false" SnapToGrid="true" TabDef="0" VerAlign="Baseline" WidowOrphan="false"><PARAMARGIN Indent="0" Left="0" LineSpacing="130" LineSpacingType="Percent" Next="600" Prev="1000""#,
++            1,
++        )
++        .replacen(
++            r#"<P ParaShape="0"><TEXT CharShape="0"><CHAR>본문 둘째 줄"#,
++            r#"<P ParaShape="1"><TEXT CharShape="0"><CHAR>본문 둘째 줄"#,
++            1,
++        );
++    assert!(xml.contains(r#"Next="600" Prev="1000""#) && xml.contains(r#"ParaShape="1"><TEXT CharShape="0"><CHAR>본문 둘째"#));
++    let core = DocumentCore::from_bytes(xml.as_bytes()).expect("open");
++    let paragraphs = &core.document().sections[1].paragraphs;
++    let second = paragraphs.iter().position(|p| p.text == "본문 둘째 줄").expect("둘째 줄");
++    let prev = paragraphs[second - 1].line_segs.last().expect("prev line");
++    let next = &paragraphs[second].line_segs[0];
++    assert_eq!(next.vertical_pos - (prev.vertical_pos + prev.line_height + prev.line_spacing), 500, "위 간격 1000/2");
++    for seg in paragraphs.iter().flat_map(|p| &p.line_segs) {
++        assert_eq!(
++            seg.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY,
++            0,
++            "한컴과 같은 규칙으로 쌓은 줄 위치는 저장 줄로 취급한다"
++        );
++    }
++}
+diff --git a/src/parser/hml/reader.rs b/src/parser/hml/reader.rs
+index 102208f5f..e1f9d2969 100644
+--- a/src/parser/hml/reader.rs
++++ b/src/parser/hml/reader.rs
+@@ -158,6 +158,10 @@ pub(crate) struct HmlPicture {
+     pub crop: CropInfo,
+     pub padding: Padding,
+     pub image_attr: ImageAttr,
++    /// RENDERINGINFO 의 TRANSMATRIX 와 (SCAMATRIX, ROTMATRIX) 쌍. 값은 [e1..e6]
++    pub trans_matrix: Option<[f64; 6]>,
++    pub sca_rot_pairs: Vec<([f64; 6], [f64; 6])>,
++    pending_sca: Option<[f64; 6]>,
+ }
+ 
+ #[derive(Debug, Default)]
+@@ -514,6 +518,9 @@ impl<'a> ReadState<'a> {
+             "HEADER" | "FOOTER" => self.start_header_footer(name, element),
+             "PICTURE" => self.start_picture(),
+             "IMAGERECT" => self.capture_image_rect(element),
++            "TRANSMATRIX" | "SCAMATRIX" | "ROTMATRIX" if self.parent_is("RENDERINGINFO") => {
++                self.capture_picture_matrix(name, element)
++            }
+             "IMAGECLIP" => self.capture_image_clip(element),
+             "IMAGE" => self.capture_image(element),
+             "AUTONUM" => self.start_auto_number(element),
+@@ -1175,7 +1182,11 @@ impl<'a> ReadState<'a> {
+         let text_wrap = parse_text_wrap(attribute(element, b"TextWrap")?.as_deref());
+         if self.nearest_object_is_picture() {
+             if let Some(picture) = self.pictures.last_mut() {
+-                picture.common.text_wrap = text_wrap;
++                // 그림의 TextWrap 이 생략되면 한컴은 '위아래'로 읽는다(법제처 꼬리말 로고, 한컴 저장본 2026-10-29)
++                picture.common.text_wrap = match attribute(element, b"TextWrap")? {
++                    None => TextWrap::TopAndBottom,
++                    Some(_) => text_wrap,
++                };
+                 picture.common.instance_id = parse_attribute(element, b"InstId")?.unwrap_or(0);
+                 picture.common.z_order = parse_attribute(element, b"ZOrder")?.unwrap_or(0);
+             }
+@@ -1375,6 +1386,10 @@ impl<'a> ReadState<'a> {
+             .pictures
+             .pop()
+             .ok_or_else(|| HmlError::InvalidXml("unexpected PICTURE end".to_string()))?;
++        let mut picture = picture;
++        if let Some(sca) = picture.pending_sca.take() {
++            picture.sca_rot_pairs.push((sca, IDENTITY_MATRIX));
++        }
+         self.current_paragraph()?
+             .controls
+             .push(HmlControl::Picture(picture));
+@@ -1396,6 +1411,27 @@ impl<'a> ReadState<'a> {
+         Ok(())
+     }
+ 
++    fn capture_picture_matrix(&mut self, name: &str, element: &BytesStart<'_>) -> Result<(), HmlError> {
++        if !self.nearest_object_is_picture() {
++            return Ok(());
++        }
++        let mut matrix = [0.0f64; 6];
++        for (index, key) in [b"E1", b"E2", b"E3", b"E4", b"E5", b"E6"].iter().enumerate() {
++            matrix[index] = parse_attribute(element, *key)?.unwrap_or(0.0);
++        }
++        if let Some(picture) = self.pictures.last_mut() {
++            match name {
++                "TRANSMATRIX" => picture.trans_matrix = Some(matrix),
++                "SCAMATRIX" => picture.pending_sca = Some(matrix),
++                _ => {
++                    let sca = picture.pending_sca.take().unwrap_or(IDENTITY_MATRIX);
++                    picture.sca_rot_pairs.push((sca, matrix));
++                }
++            }
++        }
++        Ok(())
++    }
++
+     fn capture_image_clip(&mut self, element: &BytesStart<'_>) -> Result<(), HmlError> {
+         if !self.parent_is("PICTURE") {
+             return Ok(());
+@@ -2277,6 +2313,8 @@ fn parse_horz_align(value: Option<&str>) -> HorzAlign {
+     }
+ }
+ 
++pub(crate) const IDENTITY_MATRIX: [f64; 6] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
++
+ fn parse_text_wrap(value: Option<&str>) -> TextWrap {
+     match value {
+         Some("Tight") => TextWrap::Tight,
+-- 
+2.43.0
+

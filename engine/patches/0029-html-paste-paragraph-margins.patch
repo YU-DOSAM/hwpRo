@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Mon, 9 Nov 2026 13:00:00 +0900
+Subject: [PATCH] fix(html-paste): read paragraph margins and text-indent from CSS
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+HTML 문단의 margin-top/bottom(문단 위아래 간격), margin-left/right(여백), text-indent(들여쓰기·내어쓰기)를 문단 모양으로 옮긴다. 종전에는 정렬·줄 간격만 읽어 한컴에서 복사한 문단의 위 간격과 내어쓰기가 사라졌다(사용자 확인 2026-11-09).
+칸 사다리는 첫 문단 줄 위치가 0이면 문단 앞 간격으로 채운다(한컴 저장과 같음). 앞 간격이 생긴 붙인 칸에서 그림이 한 줄만큼 밀리던 것을 막는다.
+---
+ src/document_core/commands/html_import.rs  | 39 ++++++++++++++++++++++++++++++
+ src/document_core/commands/text_editing.rs | 22 +++++++++++++++--
+ 2 files changed, 59 insertions(+), 2 deletions(-)
+
+diff --git a/src/document_core/commands/html_import.rs b/src/document_core/commands/html_import.rs
+index 753225bfd..05918ee43 100644
+--- a/src/document_core/commands/html_import.rs
++++ b/src/document_core/commands/html_import.rs
+@@ -1084,6 +1084,28 @@ impl DocumentCore {
+             }
+         }
+ 
++        // [hwpRo] 문단 위·아래 간격(margin-top/bottom), 왼쪽·오른쪽 여백(margin-left/right), 들여쓰기(text-indent).
++        // 종전에는 정렬·줄 간격만 읽어, 한컴에서 복사한 문단의 위 간격(예: 15pt)과 내어쓰기가 사라져 줄 간격이
++        // 한컴보다 좁았다(사용자 확인 2026-11-09). 문단 모양의 여백·간격은 HWPUNIT 의 2배로 저장한다(style_resolver 가 /2).
++        // CSS 내어쓰기는 margin-left M + text-indent T(음수)로 적히고, 한컴 문단은 왼쪽 여백 M+T, 들여쓰기 T 다(한컴 원본과 대조).
++        let hu2 = |v: f64| (v * 2.0).round() as i32;
++        if let Some(v) = parse_css_value(&css_lower, "margin-top").and_then(|v| css_length_to_hwpunit(&v, self.dpi)) {
++            ps.spacing_before = hu2(v);
++        }
++        if let Some(v) = parse_css_value(&css_lower, "margin-bottom").and_then(|v| css_length_to_hwpunit(&v, self.dpi)) {
++            ps.spacing_after = hu2(v);
++        }
++        if let Some(v) = parse_css_value(&css_lower, "margin-right").and_then(|v| css_length_to_hwpunit(&v, self.dpi)) {
++            ps.margin_right = hu2(v);
++        }
++        let left = parse_css_value(&css_lower, "margin-left").and_then(|v| css_length_to_hwpunit(&v, self.dpi));
++        let indent = parse_css_value(&css_lower, "text-indent").and_then(|v| css_length_to_hwpunit(&v, self.dpi));
++        if left.is_some() || indent.is_some() {
++            let t = indent.unwrap_or(0.0);
++            ps.margin_left = hu2((left.unwrap_or(0.0) + t.min(0.0)).max(0.0));
++            ps.indent = hu2(t);
++        }
++
+         // 동일한 ParaShape 검색
+         for (i, existing) in self.document.doc_info.para_shapes.iter().enumerate() {
+             if *existing == ps {
+@@ -1116,6 +1138,23 @@ impl DocumentCore {
+     }
+ }
+ 
++/// [hwpRo] CSS 길이(pt·px·mm·cm·in, 음수 가능)를 HWPUNIT(1/7200 인치)로. 단위를 모르면(em·% 등) None
++fn css_length_to_hwpunit(value: &str, dpi: f64) -> Option<f64> {
++    let v = value.trim();
++    let (num, unit) = v.split_at(v.find(|c: char| c.is_ascii_alphabetic() || c == '%').unwrap_or(v.len()));
++    let n: f64 = num.trim().parse().ok()?;
++    let per = match unit.trim() {
++        "pt" => 100.0,
++        "px" => 7200.0 / dpi,
++        "mm" => 7200.0 / 25.4,
++        "cm" => 7200.0 / 2.54,
++        "in" => 7200.0,
++        "" if n == 0.0 => 0.0,
++        _ => return None,
++    };
++    Some(n * per)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+index a41250478..0119bd56d 100644
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -117,11 +117,29 @@ fn apply_cell_vpos_ladder(
+             })
+             .unwrap_or(0)
+     } else {
+-        paragraphs[0]
++        // [hwpRo] 한컴은 칸 첫 문단 줄 위치에 문단 앞 간격을 넣어 저장한다(예: 앞 간격 2pt → vpos 200). 붙여넣은 칸은
++        // 0으로 남아 위아래 배치 그림 아래로 미는 다음 문단 자리가 앞 간격만큼 그림 바닥보다 위로 잡혔고, 그림과
++        // 칸이 한 줄만큼 밀렸다(HTML 문단 앞 간격을 읽게 된 뒤 드러남, 2026-11-09). 0일 때만 앞 간격으로 채운다
++        let first_vpos = paragraphs[0]
+             .line_segs
+             .first()
+             .map(|seg| seg.vertical_pos)
+-            .unwrap_or(0)
++            .unwrap_or(0);
++        if first_vpos == 0 {
++            crate::renderer::px_to_hwpunit(
++                crate::renderer::hwp3_variant_flow_spacing_before(
++                    styles
++                        .para_styles
++                        .get(paragraphs[0].para_shape_id as usize)
++                        .map(|style| style.spacing_before)
++                        .unwrap_or(0.0),
++                    is_hwp3_variant,
++                ),
++                dpi,
++            )
++        } else {
++            first_vpos
++        }
+     };
+ 
+     for para_idx in start_para..stop_para {
+-- 
+2.55.0.windows.5
+

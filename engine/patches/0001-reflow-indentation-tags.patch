@@ -1,0 +1,240 @@
+From 8b4c1d0447a57e904bb340ae80094005e64d5f30 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Mon, 26 Oct 2026 08:22:27 +0000
+Subject: [PATCH] =?UTF-8?q?fix(reflow):=20=EB=8B=A4=EC=8B=9C=20=EA=B3=84?=
+ =?UTF-8?q?=EC=82=B0=ED=95=9C=20=EC=A4=84=EC=97=90=20=EB=93=A4=EC=97=AC?=
+ =?UTF-8?q?=EC=93=B0=EA=B8=B0=20=EA=B8=B0=EB=A1=9D(bit=2020)=EC=9D=84=20?=
+ =?UTF-8?q?=EB=AC=B8=EB=8B=A8=EC=9D=98=20=EC=A0=80=EC=9E=A5=20=EA=B8=B0?=
+ =?UTF-8?q?=EB=A1=9D=EB=8C=80=EB=A1=9C=20=EB=8B=A4=EC=8B=9C=20=EC=B0=8D?=
+ =?UTF-8?q?=EB=8A=94=EB=8B=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+편집 후 reflow 가 첫 줄의 tag 를 모든 줄에 복사해서, 내어쓰기 문단의 둘째 줄부터
+TAG_INDENTATION 이 꺼진 채 저장됐다. 렌더러(#6190)와 한글 모두 이 비트를 줄별
+들여쓰기의 정답지로 읽으므로, 편집한 문단의 내어쓰기가 사라지고 파일에도 남았다.
+
+새 줄의 비트는 문단의 저장 기록(첫 줄·둘째 줄)을 따르고, 기록이 없을 때만 한글의
+일반 규칙(내어쓰기는 둘째 줄부터, 들여쓰기는 첫 줄만)을 쓴다. 보존한 저장 접두부는
+건드리지 않는다.
+---
+ src/renderer/composer/line_breaking.rs | 170 ++++++++++++++++++++++++-
+ 1 file changed, 168 insertions(+), 2 deletions(-)
+
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index 4b1109c67..ccecc2630 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -3369,6 +3369,62 @@ pub(crate) fn reflow_line_segs_after_cell_text_edit(
+     )
+ }
+ 
++/// 다시 계산한 줄에 한글의 줄별 들여쓰기 기록(`TAG_INDENTATION`, bit 20)을 새로 찍는다.
++///
++/// 렌더러(`paragraph_layout.rs` #6190)와 한글은 이 비트를 "이 줄에 들여쓰기를 적용한다"는
++/// 정답지로 읽는다. 종전 reflow 는 첫 줄의 tag 를 모든 줄에 복사해서, 내어쓰기 문단
++/// (첫 줄 `0x60000`, 둘째 줄부터 `0x160000`)을 편집하면 둘째 줄부터 비트가 꺼진 채
++/// 저장됐다. 그 결과 hwpRo 와 한글 모두에서 내어쓰기가 사라졌다 (hwpRo 사용자 보고,
++/// 소방청 RFP 39번 문단: 둘째 줄 x 115.7 → 75.6).
++///
++/// 비트는 문단 자신의 저장 기록을 먼저 따른다 — 첫 줄은 저장된 첫 줄의 비트, 이어지는 줄은
++/// 저장된 둘째 줄의 비트. 들여쓰기 값이 있어도 비트를 모두 끈 채 저장된 문단(예:
++/// SO-SUEOP.hwp 96·102·103번)은 원래 화면에서도 들여쓰기가 보이지 않으므로 그대로 둔다.
++/// 저장 기록이 없는 줄에만 한글의 일반 규칙을 쓴다 (hwpRo 실측 2026-10-26, HWPX 다중 줄
++/// 문단 7,672개 중 7,614개 일치):
++/// - 내어쓰기(indent < 0): 첫 줄 끔, 둘째 줄부터 켬
++/// - 들여쓰기(indent > 0): 첫 줄만 켬
++/// - 없음(indent = 0): 모두 끔
++///
++/// `stored` 는 reflow 전 저장 줄의 (첫 줄, 둘째 줄) 비트다. `first_new` 앞의 줄은 저장
++/// 기록을 그대로 보존한 접두부이므로 건드리지 않는다. 한 물리 줄이 여러 세그먼트로 나뉜
++/// 경우 `TAG_LAST_SEGMENT` 가 나올 때까지 같은 줄로 본다.
++fn stamp_indentation_tags(
++    segs: &mut [LineSeg],
++    indent_px: f64,
++    first_new: usize,
++    stored: (Option<bool>, Option<bool>),
++) {
++    let mut first_line = true;
++    for (index, seg) in segs.iter_mut().enumerate() {
++        if index >= first_new {
++            let applies = if first_line {
++                stored.0.unwrap_or(indent_px > 0.0)
++            } else {
++                stored.1.unwrap_or(indent_px < 0.0)
++            };
++            if applies {
++                seg.tag |= LineSeg::TAG_INDENTATION;
++            } else {
++                seg.tag &= !LineSeg::TAG_INDENTATION;
++            }
++        }
++        let segment_flags = seg.tag & LineSeg::TAG_SINGLE_SEGMENT_LINE;
++        if segment_flags == 0 || seg.tag & LineSeg::TAG_LAST_SEGMENT != 0 {
++            first_line = false;
++        }
++    }
++}
++
++/// reflow 전 저장 줄의 (첫 줄, 둘째 줄) 들여쓰기 비트. 합성 줄(구현 속성)은 증언이 아니므로 뺀다.
++fn stored_indentation_bits(segs: &[LineSeg]) -> (Option<bool>, Option<bool>) {
++    let bit = |seg: &LineSeg| {
++        (seg.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0)
++            .then_some(seg.tag & LineSeg::TAG_INDENTATION != 0)
++    };
++    (segs.first().and_then(bit), segs.get(1).and_then(bit))
++}
++
+ fn reflow_line_segs_impl(
+     para: &mut Paragraph,
+     paragraph_box: ParagraphBox,
+@@ -3416,6 +3472,8 @@ fn reflow_line_segs_impl(
+         .map(|s| s.line_spacing_type)
+         .unwrap_or(LineSpacingType::Percent);
+     let ls_value = para_style.map(|s| s.line_spacing).unwrap_or(160.0);
++    let indent_for_tags = para_style.map(|s| s.indent).unwrap_or(0.0);
++    let stored_indent_bits = stored_indentation_bits(&para.line_segs);
+ 
+     // 줄별 max_font_size에 따라 line_height/text_height/baseline_distance를 계산
+     // 한컴은 줄마다 최대 폰트 크기에 맞게 다른 치수를 사용
+@@ -3538,7 +3596,9 @@ fn reflow_line_segs_impl(
+             if let Some(height_hwp) = inline_control_line_height_hwp(para) {
+                 apply_inline_control_line_height(&mut seg, height_hwp);
+             }
+-            para.replace_line_segs(vec![seg]);
++            let mut segs = vec![seg];
++            stamp_indentation_tags(&mut segs, indent_for_tags, 0, stored_indent_bits);
++            para.replace_line_segs(segs);
+         }
+         return false;
+     }
+@@ -3670,7 +3730,8 @@ fn reflow_line_segs_impl(
+         // `0..seg_width_hwp`(문단 기준, 미스냅)라 열 기준 렌더 프레임과 어긋났다.
+         let mut frame =
+             paragraph_box.frame(orig.as_ref().map(|line| line.vertical_pos).unwrap_or(0));
+-        if let Some(projected) = layout_paragraph_in_frame(para, &mut frame, styles, dpi) {
++        if let Some(mut projected) = layout_paragraph_in_frame(para, &mut frame, styles, dpi) {
++            stamp_indentation_tags(&mut projected, indent_for_tags, 0, stored_indent_bits);
+             para.replace_line_segs(projected);
+             return false;
+         }
+@@ -3812,6 +3873,12 @@ fn reflow_line_segs_impl(
+         vpos += new_line_segs[i].line_height + new_line_segs[i].line_spacing;
+     }
+ 
++    stamp_indentation_tags(
++        &mut new_line_segs,
++        indent_for_tags,
++        preserved_prefix_len,
++        stored_indent_bits,
++    );
+     para.replace_line_segs(new_line_segs);
+     preserved_prefix_len > 0
+ }
+@@ -5303,3 +5370,102 @@ mod utf16_offset_tests {
+         assert_eq!(char_index_to_utf16_offset(&para, 2), 3);
+     }
+ }
++
++#[cfg(test)]
++mod indentation_tag_tests {
++    use super::*;
++
++    const BIT: u32 = LineSeg::TAG_INDENTATION;
++
++    fn lines(tags: &[u32]) -> Vec<LineSeg> {
++        tags.iter().map(|&tag| LineSeg { tag, ..Default::default() }).collect()
++    }
++
++    fn bits(segs: &[LineSeg]) -> Vec<bool> {
++        segs.iter().map(|seg| seg.tag & BIT != 0).collect()
++    }
++
++    // hwpRo 사용자 보고: 첫 줄 tag(0x60000)를 복사한 둘째 줄이 내어쓰기를 잃었다
++    #[test]
++    fn hanging_indent_marks_continuation_lines_only() {
++        let mut segs = lines(&[0x60000, 0x60000, 0x60000]);
++        stamp_indentation_tags(&mut segs, -40.1, 0, (None, None));
++        assert_eq!(bits(&segs), [false, true, true]);
++        assert_eq!(segs[1].tag, 0x160000);
++    }
++
++    #[test]
++    fn first_line_indent_marks_first_line_only() {
++        let mut segs = lines(&[0x160000, 0x160000]);
++        stamp_indentation_tags(&mut segs, 20.0, 0, (None, None));
++        assert_eq!(bits(&segs), [true, false]);
++    }
++
++    #[test]
++    fn no_indent_clears_every_line() {
++        let mut segs = lines(&[0x160000, 0x160000]);
++        stamp_indentation_tags(&mut segs, 0.0, 0, (None, None));
++        assert_eq!(bits(&segs), [false, false]);
++    }
++
++    #[test]
++    fn preserved_prefix_keeps_stored_tags() {
++        // 첫 줄은 저장 기록 그대로(비트 켜짐 — 실제로는 있을 수 없는 값이어도 손대지 않는다)
++        let mut segs = lines(&[0x160000, 0x60000]);
++        stamp_indentation_tags(&mut segs, -10.0, 1, (None, None));
++        assert_eq!(bits(&segs), [true, true]);
++    }
++
++    #[test]
++    fn segments_of_one_physical_line_share_the_first_line_rule() {
++        // 첫 물리 줄이 두 세그먼트(첫 세그먼트, 마지막 세그먼트)로 나뉜 경우
++        let first = LineSeg::TAG_FIRST_SEGMENT;
++        let last = LineSeg::TAG_LAST_SEGMENT;
++        let mut segs = lines(&[first, last, first | last]);
++        stamp_indentation_tags(&mut segs, -5.0, 0, (None, None));
++        assert_eq!(bits(&segs), [false, false, true]);
++    }
++
++    #[test]
++    fn other_tag_bits_are_untouched() {
++        let mut segs = lines(&[0x8006_0003, 0x8006_0000]);
++        stamp_indentation_tags(&mut segs, -5.0, 0, (None, None));
++        assert_eq!(segs[0].tag, 0x8006_0003);
++        assert_eq!(segs[1].tag, 0x8016_0000);
++    }
++
++    // 사용자 보고 문서: 저장 기록이 (첫 줄 끔, 둘째 줄 켬)이면 새로 생긴 셋째 줄도 켠다
++    #[test]
++    fn stored_pattern_is_followed_for_new_lines() {
++        let stored = stored_indentation_bits(&lines(&[0x60000, 0x160000]));
++        assert_eq!(stored, (Some(false), Some(true)));
++        let mut segs = lines(&[0x60000, 0x60000, 0x60000]);
++        stamp_indentation_tags(&mut segs, -40.1, 0, stored);
++        assert_eq!(bits(&segs), [false, true, true]);
++    }
++
++    // SO-SUEOP.hwp 102번처럼 들여쓰기 값이 있어도 비트를 모두 끄고 저장된 문단은 그대로 둔다
++    #[test]
++    fn stored_all_off_is_preserved_even_with_indent() {
++        let stored = stored_indentation_bits(&lines(&[0x60000, 0x60000]));
++        let mut segs = lines(&[0x60000, 0x60000]);
++        stamp_indentation_tags(&mut segs, 20.0, 0, stored);
++        assert_eq!(bits(&segs), [false, false]);
++    }
++
++    // 한 줄짜리 저장 문단이 두 줄이 되면, 둘째 줄은 일반 규칙을 따른다
++    #[test]
++    fn missing_second_line_falls_back_to_rule() {
++        let stored = stored_indentation_bits(&lines(&[0x60000]));
++        let mut segs = lines(&[0x60000, 0x60000]);
++        stamp_indentation_tags(&mut segs, -10.0, 0, stored);
++        assert_eq!(bits(&segs), [false, true]);
++    }
++
++    // 합성 줄(구현 속성)의 비트는 저장 기록으로 치지 않는다
++    #[test]
++    fn synthetic_lines_are_not_evidence() {
++        let synthetic = LineSeg::TAG_IMPLEMENTATION_PROPERTY | LineSeg::TAG_SINGLE_SEGMENT_LINE;
++        assert_eq!(stored_indentation_bits(&lines(&[synthetic, synthetic])), (None, None));
++    }
++}
+-- 
+2.43.0
+

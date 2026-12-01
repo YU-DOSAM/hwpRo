@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.wasm binary
+*.hwp binary
+*.hwpx binary
+vendor/** -text
+*.bat text eol=crlf
+*.hml binary

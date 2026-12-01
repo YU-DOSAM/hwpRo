@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Mon, 9 Nov 2026 20:00:00 +0900
+Subject: [PATCH] fix(hwpx): keep stored vertpos when a section needs line synthesis
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+HWPX 를 열 때 문단 하나라도 줄 정보를 합성하면 구역 전체 vpos 를 줄 높이+줄 간격만으로 다시 쌓아, 한컴이 저장한
+문단 아래·위 간격과 쪽 나눔 리셋이 사라졌다(HWP5-nopassword-123456.hwpx 23쪽, 한컴 24쪽). 합성하지 않은 문단은 저장
+vpos 를 그대로 쓰고, 합성한 문단 자리를 잡을 때만 문단 간격을 더한다. 한글 정답지 HWPX 212건 맞음 195→197, HWP 341건 변화 없음.
+---
+ src/document_core/commands/document.rs | 20 +++++++++++++++++---
+ 1 file changed, 17 insertions(+), 3 deletions(-)
+
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index 0baa10b59..7eaee0654 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -442,8 +442,13 @@ impl DocumentCore {
+         // [hwpRo] HML 은 저장 줄 위치가 없어 아래 vpos 재계산이 줄 높이+줄 간격만 쌓는다.
+         // 한컴은 문단 위·아래 간격(IR 은 HWPUNIT 의 2배라 /2)을 vpos 에 넣는다 — 법제처 HML
+         // 고시 차례 문단 간격 1800(=1000+300+500) vs 1300, 16쪽 vs 한컴 18쪽 (2026-10-29).
+-        let hml_para_spacing: Option<Vec<(i32, i32)>> = (document.provenance.format
+-            == crate::model::provenance::SourceFormat::Hml)
++        let is_hml_source =
++            document.provenance.format == crate::model::provenance::SourceFormat::Hml;
++        // [hwpRo] HWPX 도 한컴 저장 vpos 가 문단 간격을 품는다. 아래 재계산이 합성한 문단 자리를 잡을 때
++        // 같은 간격을 더한다(합성하지 않은 문단은 저장 vpos 를 그대로 둔다, 아래 is_hwpx_source).
++        let is_hwpx_source =
++            document.provenance.format == crate::model::provenance::SourceFormat::Hwpx;
++        let hml_para_spacing: Option<Vec<(i32, i32)>> = (is_hml_source || is_hwpx_source)
+             .then(|| {
+                 document
+                     .doc_info
+@@ -785,6 +790,15 @@ impl DocumentCore {
+                         .and_then(|v| v.get(para.para_shape_id as usize).copied())
+                         .unwrap_or((0, 0));
+                     running_vpos += hml_before;
++                    // [hwpRo] HWPX: 합성하지 않은 문단은 한컴이 저장한 vpos(문단 간격·쪽 나눔 리셋 포함)를
++                    // 그대로 쓴다. 종전에는 문단 하나만 합성해도 구역 전체를 줄 높이+줄 간격만으로 다시
++                    // 쌓아 문단 아래 간격과 저장 쪽 나눔이 사라졌다(HWP5-nopassword-123456.hwpx 23쪽,
++                    // 한컴·HWP판 24쪽, 사용자 확인 2026-11-09). 한글 정답지 HWPX 212건 맞음 195→197, 나빠진 문서 없음.
++                    if is_hwpx_source && !was_reflowed {
++                        if let Some(first) = para.line_segs.first().map(|s| s.vertical_pos) {
++                            running_vpos = first;
++                        }
++                    }
+                     // 문단의 첫 LINE_SEG vpos를 running_vpos로 갱신
+                     if let Some(first_seg) = para.line_segs.first_mut() {
+                         first_seg.vertical_pos = running_vpos;
+@@ -888,7 +902,7 @@ impl DocumentCore {
+                 // [hwpRo] HML 은 위 사다리가 한컴 저장 vpos 와 같은 규칙(문단 간격 포함)이므로
+                 // 본문 줄을 저장 줄로 취급한다. 합성 표시를 남기면 조판이 높이 누적 경로를 타
+                 // 한컴 저장본과 쪽 경계가 문단 한두 개씩 어긋났다(법제처 고시 5쪽 pi=26).
+-                if hml_para_spacing.is_some() {
++                if is_hml_source {
+                     for seg in section.paragraphs.iter_mut().flat_map(|p| p.line_segs.iter_mut()) {
+                         seg.tag &= !crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY;
+                     }
+-- 
+2.55.0.windows.5
+

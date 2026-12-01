@@ -1,0 +1,78 @@
+From 376dda83934df28881f9ec39368f4439f373955f Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Thu, 29 Oct 2026 07:45:14 +0000
+Subject: [PATCH 2/4] =?UTF-8?q?fix(hml):=20=EC=A4=84=20=EC=9C=84=EC=B9=98?=
+ =?UTF-8?q?=EC=97=90=20=EB=AC=B8=EB=8B=A8=20=EC=9C=84=C2=B7=EC=95=84?=
+ =?UTF-8?q?=EB=9E=98=20=EA=B0=84=EA=B2=A9=EC=9D=84=20=EB=84=A3=EA=B3=A0=20?=
+ =?UTF-8?q?=EC=A0=80=EC=9E=A5=20=EC=A4=84=EB=A1=9C=20=EC=B7=A8=EA=B8=89?=
+ =?UTF-8?q?=ED=95=9C=EB=8B=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+한컴 저장 vpos는 문단 간격의 절반(IR은 HWPUNIT의 2배)을 포함한다. 법제처 고시 차례 줄 간격 1800 vs 1300, 16쪽 vs 한컴 18쪽. 같은 규칙으로 쌓은 HML 본문 줄은 합성 표시를 지워 한컴 저장본과 같은 조판 경로를 탄다.
+---
+ src/document_core/commands/document.rs | 29 +++++++++++++++++++++++++-
+ 1 file changed, 28 insertions(+), 1 deletion(-)
+
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index 3aef940fe..0baa10b59 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -439,6 +439,20 @@ impl DocumentCore {
+     ) {
+         use crate::model::control::Control;
+ 
++        // [hwpRo] HML 은 저장 줄 위치가 없어 아래 vpos 재계산이 줄 높이+줄 간격만 쌓는다.
++        // 한컴은 문단 위·아래 간격(IR 은 HWPUNIT 의 2배라 /2)을 vpos 에 넣는다 — 법제처 HML
++        // 고시 차례 문단 간격 1800(=1000+300+500) vs 1300, 16쪽 vs 한컴 18쪽 (2026-10-29).
++        let hml_para_spacing: Option<Vec<(i32, i32)>> = (document.provenance.format
++            == crate::model::provenance::SourceFormat::Hml)
++            .then(|| {
++                document
++                    .doc_info
++                    .para_shapes
++                    .iter()
++                    .map(|ps| (ps.spacing_before.max(0) / 2, ps.spacing_after.max(0) / 2))
++                    .collect()
++            });
++
+         for section in &mut document.sections {
+             // [#4898] 이 구역의 저장 lineseg 가 배치 권위를 갖는지 먼저 판정한다 —
+             // 권위가 있으면 0높이 lineseg(한컴이 접어 둔 숨은 블록)를 재조판하지 않는다.
+@@ -766,6 +780,11 @@ impl DocumentCore {
+                         para.source_line_seg_vertical_pos =
+                             Some(para.line_segs.iter().map(|s| s.vertical_pos).collect());
+                     }
++                    let (hml_before, hml_after) = hml_para_spacing
++                        .as_ref()
++                        .and_then(|v| v.get(para.para_shape_id as usize).copied())
++                        .unwrap_or((0, 0));
++                    running_vpos += hml_before;
+                     // 문단의 첫 LINE_SEG vpos를 running_vpos로 갱신
+                     if let Some(first_seg) = para.line_segs.first_mut() {
+                         first_seg.vertical_pos = running_vpos;
+@@ -861,11 +880,19 @@ impl DocumentCore {
+                             inner_vpos += obj_total - seg_lh_total;
+                         }
+                     }
+-                    running_vpos = inner_vpos;
++                    running_vpos = inner_vpos + hml_after;
+                     if let Some(v) = original_last_vpos {
+                         prev_stored_last_vpos = v;
+                     }
+                 }
++                // [hwpRo] HML 은 위 사다리가 한컴 저장 vpos 와 같은 규칙(문단 간격 포함)이므로
++                // 본문 줄을 저장 줄로 취급한다. 합성 표시를 남기면 조판이 높이 누적 경로를 타
++                // 한컴 저장본과 쪽 경계가 문단 한두 개씩 어긋났다(법제처 고시 5쪽 pi=26).
++                if hml_para_spacing.is_some() {
++                    for seg in section.paragraphs.iter_mut().flat_map(|p| p.line_segs.iter_mut()) {
++                        seg.tag &= !crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY;
++                    }
++                }
+             }
+         }
+     }
+-- 
+2.43.0
+

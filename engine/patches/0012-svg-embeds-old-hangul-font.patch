@@ -1,0 +1,81 @@
+From 02fc833f279b383af19fc6a90b55ce879dd41f32 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Tue, 27 Oct 2026 06:53:13 +0000
+Subject: [PATCH] =?UTF-8?q?fix(svg):=20=EC=98=9B=ED=95=9C=EA=B8=80?=
+ =?UTF-8?q?=EC=9D=B4=20=EC=9E=88=EB=8A=94=20=EC=AA=BD=20SVG=EC=97=90=20?=
+ =?UTF-8?q?=EC=98=9B=ED=95=9C=EA=B8=80=20=EA=B8=80=EA=BC=B4=20=EC=A0=95?=
+ =?UTF-8?q?=EC=9D=98=EB=A5=BC=20=EC=8B=A3=EB=8A=94=EB=8B=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+SVG는 옛한글 묶음을 'Source Han Serif K Old Hangul'로 그리지만, 인쇄 미리보기처럼 SVG만 붙여
+넣는 문서에는 그 글꼴 정의가 없어 시스템 글꼴로 대체되며 자모가 흩어졌다. 옛한글이 있는 쪽에만
+@font-face를 <defs>에 한 번 싣는다(studio fonts/ 기준 상대 경로).
+---
+ src/renderer/svg.rs       | 12 ++++++++++++
+ src/renderer/svg/tests.rs | 21 +++++++++++++++++++++
+ 2 files changed, 33 insertions(+)
+
+diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
+index 1083b89dd..601fd7367 100644
+--- a/src/renderer/svg.rs
++++ b/src/renderer/svg.rs
+@@ -27,6 +27,9 @@ use super::{
+ 
+ /// Hanyang-PUA 옛한글 코드포인트를 KS X 1026-1:2007 자모 시퀀스로 확장.
+ /// PUA 가 없으면 원본 문자열 그대로 반환 (allocation 없음).
++const OLD_HANGUL_FONT_FACE_ID: &str = "rhwp-old-hangul-font-face";
++const OLD_HANGUL_FONT_FACE_STYLE: &str = "<style>@font-face{font-family:'Source Han Serif K Old Hangul';src:url('fonts/SourceHanSerifK-OldHangul-subset.woff2') format('woff2');}</style>\n";
++
+ fn expand_pua_old_hangul(text: &str) -> String {
+     if !text.chars().any(|ch| map_pua_old_hangul(ch).is_some()) {
+         return text.to_string();
+@@ -3025,6 +3028,15 @@ impl Renderer for SvgRenderer {
+         // 클러스터 단위 렌더링: 옛한글 자모 조합 시퀀스를 하나의 <text>로 묶음
+         let char_positions = super::replay_positions_or_compute(text, style, layout_positions);
+         let clusters = split_into_clusters(text);
++        // 옛한글 묶음은 'Source Han Serif K Old Hangul'로 그리는데, 인쇄 미리보기처럼 SVG만 붙여 넣는
++        // 문서에는 이 글꼴 정의가 없어 시스템 글꼴로 대체되며 자모가 흩어졌다(hwpRo 사용자 보고
++        // 2026-10-27). 옛한글이 있는 쪽에만 글꼴 정의를 <defs>에 한 번 싣는다. 경로는 studio의
++        // `fonts/`(CanvasKit 경로와 같은 파일) 기준 상대 경로다.
++        if clusters.iter().any(|(_, cluster)| super::contains_old_hangul_jamo(cluster))
++            && self.defs_ids.insert(OLD_HANGUL_FONT_FACE_ID.to_string())
++        {
++            self.defs.push(OLD_HANGUL_FONT_FACE_STYLE.to_string());
++        }
+ 
+         // 형광펜 배경 (CharShape.shade_color 기반 — web_canvas.rs와 동일 로직)
+         if crate::model::color::char_shade(style.shade_color).is_some() {
+diff --git a/src/renderer/svg/tests.rs b/src/renderer/svg/tests.rs
+index 6454afc80..c269158ab 100644
+--- a/src/renderer/svg/tests.rs
++++ b/src/renderer/svg/tests.rs
+@@ -1337,3 +1337,24 @@ fn char_overlap_with_border_keeps_charsz_reduction() {
+         "border_type=4 는 사각 테두리를 그린다: {output}"
+     );
+ }
++
++/// 인쇄 미리보기처럼 SVG만 붙여 넣는 문서에도 옛한글 글꼴이 있도록, 옛한글이 있는 쪽에만 글꼴 정의를
++/// 한 번 싣는다 (hwpRo 사용자 보고 2026-10-27: 인쇄 미리보기에서 'ᄒᆞᆫ글' 자모가 흩어짐).
++#[test]
++fn old_hangul_page_embeds_font_face_once() {
++    let mut renderer = SvgRenderer::new();
++    renderer.begin_page(800.0, 600.0);
++    for y in [100.0, 140.0] {
++        renderer.draw_text("ᄒᆞᆫ글 97", 10.0, y, &TextStyle { font_size: 16.0, ..Default::default() });
++    }
++    renderer.end_page();
++    let output = renderer.output();
++    assert_eq!(output.matches("@font-face{font-family:'Source Han Serif K Old Hangul'").count(), 1);
++    assert!(output.contains("fonts/SourceHanSerifK-OldHangul-subset.woff2"));
++
++    let mut plain = SvgRenderer::new();
++    plain.begin_page(800.0, 600.0);
++    plain.draw_text("한글 97", 10.0, 100.0, &TextStyle { font_size: 16.0, ..Default::default() });
++    plain.end_page();
++    assert!(!plain.output().contains("@font-face"));
++}
+-- 
+2.43.0
+

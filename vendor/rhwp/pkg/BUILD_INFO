@@ -1,0 +1,7 @@
+# 이 폴더의 엔진 빌드 정보 (scripts/build-engine-pc.sh가 만든다)
+base=f1f9c6ae58344ee9368996d3543f76b9345cf227
+deeprfp=9e51fd93b1d6091ee06780072040a9a88219141b
+head=(PC 빌드: 패치를 커밋하지 않고 얹음) patches-sha256=50f92a5e7eceb4b4
+patches=35
+toolchain=1.93.1
+wasm-bindgen=0.2.127

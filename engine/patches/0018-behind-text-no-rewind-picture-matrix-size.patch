@@ -1,0 +1,70 @@
+From 045fd1ca65fe112e9e2180f673c908566e463d02 Mon Sep 17 00:00:00 2001
+From: hwpRo <hwpro@localhost>
+Date: Thu, 29 Oct 2026 07:45:15 +0000
+Subject: [PATCH 3/4] =?UTF-8?q?fix(render):=20=EA=B8=80=20=EB=92=A4?=
+ =?UTF-8?q?=EB=A1=9C=20=EA=B7=B8=EB=A6=BC=EC=9D=B4=20=ED=9D=90=EB=A6=84?=
+ =?UTF-8?q?=EC=9D=84=20=EB=90=98=EA=B0=90=EC=A7=80=20=EC=95=8A=EA=B3=A0,?=
+ =?UTF-8?q?=20=ED=96=89=EB=A0=AC=EC=9D=B4=20=EA=B0=80=EB=A6=AC=ED=82=A4?=
+ =?UTF-8?q?=EB=8A=94=20=EA=B0=9C=EC=B2=B4=20=ED=81=AC=EA=B8=B0=EB=A1=9C=20?=
+ =?UTF-8?q?=EA=B7=B8=EB=A6=B0=EB=8B=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+구역 첫 빈 문단의 글 뒤로 QR 항목이 세로 흐름을 문단 시작점으로 되감아 제목이 빈 문단 자리(5.5mm 위)에 겹쳤다. 렌더링 행렬이 원본 크기를 개체 크기로 옮기는 그림은 현재 크기가 커도 개체 크기로 그린다(한컴 저장 QR 1.8배).
+---
+ src/renderer/layout.rs       |  5 +++++
+ src/renderer/layout/utils.rs | 16 ++++++++++++++++
+ 2 files changed, 21 insertions(+)
+
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 2670af5b6..751bea824 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -7795,11 +7795,16 @@ impl LayoutEngine {
+                                 Control::Equation(eq) => Some(&eq.common),
+                                 _ => None,
+                             };
++                            // [hwpRo] 글 뒤로·글 앞으로 개체는 흐름에 자리를 차지하지 않으므로 더욱
++                            // 되감을 이유가 없다. 법제처 고시(한컴 저장본) 4쪽: 구역 첫 빈 문단의 글
++                            // 뒤로 QR 이 흐름을 20.8px 되감아 제목이 빈 문단 자리에 겹쳤다(2026-10-29).
+                             common.is_some_and(|cm| {
+                                 !cm.treat_as_char
+                                     && matches!(
+                                         cm.text_wrap,
+                                         crate::model::shape::TextWrap::TopAndBottom
++                                            | crate::model::shape::TextWrap::BehindText
++                                            | crate::model::shape::TextWrap::InFrontOfText
+                                     )
+                             })
+                         });
+diff --git a/src/renderer/layout/utils.rs b/src/renderer/layout/utils.rs
+index 7ae0e8962..8f9cb1078 100644
+--- a/src/renderer/layout/utils.rs
++++ b/src/renderer/layout/utils.rs
+@@ -101,6 +101,22 @@ pub(crate) fn picture_display_size_hu(picture: &Picture) -> (i32, i32) {
+     let mut width = picture.common.width as i32;
+     let mut height = picture.common.height as i32;
+ 
++    // [hwpRo] 렌더링 행렬이 원본 크기를 개체 크기(common)로 옮기면 그것이 한컴 표시 크기다.
++    // 한컴은 HML 을 읽으며 현재 크기를 원본×보정 배율로 두는데(법제처 QR: common 5556,
++    // current 10156, 행렬 0.544 → 10208×0.544=5555), current 를 쓰면 1.8배로 그렸다(2026-10-29).
++    let maps_to = |original: u32, scale: f64, target: i32| {
++        original > 0
++            && target > 0
++            && (original as f64 * scale.abs() - target as f64).abs() <= (target as f64 * 0.01).max(2.0)
++    };
++    let sa = &picture.shape_attr;
++    if (sa.render_sx - 1.0).abs() > 1e-6
++        && maps_to(sa.original_width, sa.render_sx, width)
++        && maps_to(sa.original_height, sa.render_sy, height)
++    {
++        return (width, height);
++    }
++
+     let current_width = picture.shape_attr.current_width as i32;
+     if current_width > 0 && current_width > width {
+         width = current_width;
+-- 
+2.43.0
+

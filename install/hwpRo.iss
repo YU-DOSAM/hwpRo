@@ -1,0 +1,202 @@
+﻿; hwpRo 원클릭 설치 파일(Inno Setup 6). 서버 exe·화면·사용 설명서를 놓고, 작업 폴더·포트·회원 접속(방화벽)을 정하고, 로그인하면 창 없이 켜지게 한다 (bujaRo install/bujaRo.iss 방식)
+;
+; 만드는 법: npm run setup (install\build-setup.mjs 가 꾸러미를 만들고 판 번호(package.json)를 넘겨 이 파일을 만든다) → release\hwpRo-setup-<판>.exe
+;
+; 새로 깔 때: 설치 폴더·작업 폴더·포트(마스터 8787, 회원 8788)·다른 PC 허용(방화벽, 개인·도메인 네트워크만)
+; 새 판을 올릴 때(settings.json 이 이미 있으면): 묻지 않고 서버를 끄고 프로그램 파일만 바꾼 뒤 다시 켠다. 작업 폴더(문서·회원·백업)는 그대로
+; 지울 때: 서버를 끄고 프로그램 파일·방화벽 규칙만 지운다. 작업 폴더는 남긴다
+; 서버는 로그인한 사람의 권한으로 돈다(시작 프로그램 · 바탕화면 아이콘). 설치 끝의 [hwpRo 켜고 열기]도 설치한 사람(관리자 권한 아님)으로 띄운다 (사용자 결정 2026-11-27)
+
+#ifndef AppVer
+  #define AppVer "1.0.0"
+#endif
+#ifndef Src
+  #define Src AddBackslash(SourcePath) + "..\release\hwpRo"
+#endif
+#ifndef OutDir
+  #define OutDir AddBackslash(SourcePath) + "..\release"
+#endif
+
+[Setup]
+AppId={{51E63EF5-F4CB-43B7-9DD6-4B5DE798AE35}
+AppName=hwpRo
+AppVersion={#AppVer}
+AppVerName=hwpRo {#AppVer}
+AppPublisher=hwpRo
+DefaultDirName={autopf}\hwpRo
+DefaultGroupName=hwpRo
+DisableProgramGroupPage=yes
+UsePreviousAppDir=yes
+PrivilegesRequired=admin
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir={#OutDir}
+OutputBaseFilename=hwpRo-setup-{#AppVer}
+Compression=lzma2/ultra64
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=no
+UninstallDisplayName=hwpRo
+UninstallDisplayIcon={app}\hwpRo.exe
+; 설치 파일·exe·바로가기 아이콘은 install\icon\hwpRo.ico(로고, install\make-icon.mjs 가 만든다). exe 에는 build-package.mjs 가 넣는다
+SetupIconFile=icon\hwpRo.ico
+
+[Languages]
+Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
+
+[InstallDelete]
+; 판을 올릴 때 옛 화면 파일이 쌓이지 않게(이름에 해시가 붙어 바뀐다)
+Type: filesandordirs; Name: "{app}\dist"
+
+[Files]
+Source: "{#Src}\hwpRo.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Src}\dist\*"; DestDir: "{app}\dist"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\vendor\*"; DestDir: "{app}\vendor"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\tools\*"; DestDir: "{app}\tools"; Flags: ignoreversion
+
+[Icons]
+; 바로가기는 창을 최소화해 띄운다(서버는 창 없이 돌고, 켜는 동안만 작업 표시줄에 잠깐 보인다)
+Name: "{group}\hwpRo"; Filename: "{app}\hwpRo.exe"; Parameters: "--open"; Flags: runminimized
+Name: "{group}\hwpRo 끄기"; Filename: "{app}\hwpRo.exe"; Parameters: "--stop"; Flags: runminimized
+Name: "{group}\지금 백업"; Filename: "{app}\tools\backup.cmd"; IconFilename: "{app}\hwpRo.exe"
+Name: "{group}\작업 폴더 정리"; Filename: "{app}\tools\clean.cmd"; IconFilename: "{app}\hwpRo.exe"
+Name: "{group}\마스터 비밀번호 재설정"; Filename: "{app}\tools\reset-master.cmd"; IconFilename: "{app}\hwpRo.exe"
+Name: "{group}\사용 설명서"; Filename: "{app}\docs\사용-설명서.html"
+Name: "{group}\저작권과 오픈소스 고지"; Filename: "{app}\docs\licenses\README.txt"
+Name: "{group}\hwpRo 제거"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\hwpRo"; Filename: "{app}\hwpRo.exe"; Parameters: "--open"; Flags: runminimized
+; Windows 에 로그인하면 창 없이 켠다
+Name: "{commonstartup}\hwpRo"; Filename: "{app}\hwpRo.exe"; Parameters: "--start"; Flags: runminimized
+
+[Run]
+Filename: "{app}\hwpRo.exe"; Parameters: "--open"; Description: "hwpRo 켜고 열기"; Flags: postinstall nowait runasoriginaluser runminimized skipifsilent
+; 조용히 판을 올릴 때(/SILENT)는 열지 않고 켜기만
+Filename: "{app}\hwpRo.exe"; Parameters: "--start"; Flags: nowait runasoriginaluser runminimized; Check: WizardSilent
+
+[UninstallRun]
+Filename: "{app}\hwpRo.exe"; Parameters: "--stop"; Flags: runhidden; RunOnceId: "StopServer"
+Filename: "taskkill.exe"; Parameters: "/F /IM hwpRo.exe"; Flags: runhidden; RunOnceId: "KillServer"
+Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""hwpRo 회원 출입구"""; Flags: runhidden; RunOnceId: "DelFw"
+
+[Code]
+var
+  WorkPage: TInputDirWizardPage;
+  PortPage: TInputQueryWizardPage;
+  LanPage: TInputOptionWizardPage;
+
+{ 새 판 올리기: 설정 파일이 이미 있다 }
+function IsUpgrade(): Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\settings.json'));
+end;
+
+{ JSON 글: 따옴표·역슬래시를 막고, 한글 등은 \uXXXX 로(설정 파일을 ASCII 로만 쓴다. Inno 의 파일 쓰기는 Ansi 라 한글이 깨진다) }
+function JsonStr(S: String): String;
+var
+  I: Integer;
+  C: Char;
+begin
+  Result := '"';
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    if C = '"' then Result := Result + '\"'
+    else if C = '\' then Result := Result + '\\'
+    else if Ord(C) > 126 then Result := Result + '\u' + Lowercase(Format('%.4x', [Ord(C)]))
+    else if Ord(C) < 32 then Result := Result + ' '
+    else Result := Result + C;
+  end;
+  Result := Result + '"';
+end;
+
+procedure InitializeWizard();
+begin
+  WorkPage := CreateInputDirPage(wpSelectDir, '작업 폴더', '문서와 회원 정보를 둘 폴더를 고르십시오.',
+    '문서 폴더(hwpRo-docs)·저장 전 백업·휴지통·회원 정보가 이 폴더에 들어갑니다. 이미 쓰던 작업 폴더가 있으면 그 폴더를 고르면 그대로 이어 씁니다.' + #13#10 +
+    'hwpRo 를 지워도 이 폴더는 지우지 않습니다.', False, '');
+  WorkPage.Add('');
+  WorkPage.Values[0] := ExpandConstant('{sd}\work_hwpRo');
+
+  PortPage := CreateInputQueryPage(WorkPage.ID, '포트', '브라우저로 들어올 포트를 정하십시오.',
+    '마스터는 이 PC 에서 http://127.0.0.1:마스터포트 로, 회원은 사무실 PC 에서 http://이PC주소:회원포트 로 들어옵니다. 다른 프로그램이 쓰지 않는 포트여야 합니다. 잘 모르면 그대로 두십시오.');
+  PortPage.Add('마스터 포트(이 PC):', False);
+  PortPage.Add('회원 포트(사무실 PC):', False);
+  PortPage.Values[0] := '8787';
+  PortPage.Values[1] := '8788';
+
+  LanPage := CreateInputOptionPage(PortPage.ID, '회원 접속', '사무실의 다른 PC 에서도 들어오게 할까요?',
+    '켜면 Windows 방화벽에 회원 포트를 엽니다(개인·도메인 네트워크만, 공용 네트워크는 열지 않습니다). 끄면 이 PC 에서만 씁니다.' + #13#10 +
+    'hwpRo 는 HTTP 로 주고받으므로 모르는 사람이 함께 쓰는 네트워크(손님용 와이파이 등)에서는 끄십시오.', False, False);
+  LanPage.Add('다른 PC 에서도 들어오게 한다');
+  LanPage.Values[0] := True;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := ((PageID = WorkPage.ID) or (PageID = PortPage.ID) or (PageID = LanPage.ID)) and IsUpgrade();
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  A, B: Integer;
+begin
+  Result := True;
+  if CurPageID = WorkPage.ID then
+  begin
+    if Trim(WorkPage.Values[0]) = '' then begin MsgBox('작업 폴더를 고르십시오.', mbError, MB_OK); Result := False; end;
+  end;
+  if CurPageID = PortPage.ID then
+  begin
+    A := StrToIntDef(Trim(PortPage.Values[0]), 0);
+    B := StrToIntDef(Trim(PortPage.Values[1]), 0);
+    if (A < 1) or (A > 65535) or (B < 1) or (B > 65535) then begin MsgBox('포트는 1~65535 사이 숫자여야 합니다.', mbError, MB_OK); Result := False; end
+    else if A = B then begin MsgBox('마스터 포트와 회원 포트는 달라야 합니다.', mbError, MB_OK); Result := False; end;
+  end;
+end;
+
+{ 파일을 바꾸기 전에 돌고 있는 서버를 끈다(판 올리기) }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Result := '';
+  if FileExists(ExpandConstant('{app}\hwpRo.exe')) then
+    Exec(ExpandConstant('{app}\hwpRo.exe'), '--stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec('taskkill.exe', '/F /IM hwpRo.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(1000);
+end;
+
+procedure WriteSettings();
+var
+  Work, Lan: String;
+begin
+  Work := Trim(WorkPage.Values[0]);
+  ForceDirectories(Work + '\hwpRo-docs\공유');
+  if LanPage.Values[0] then Lan := Trim(PortPage.Values[1]) else Lan := 'null';
+  SaveStringToFile(ExpandConstant('{app}\settings.json'),
+    '{' + #13#10 +
+    '  "workDir": ' + JsonStr(Work) + ',' + #13#10 +
+    '  "port": ' + Trim(PortPage.Values[0]) + ',' + #13#10 +
+    '  "lanPort": ' + Lan + #13#10 +
+    '}' + #13#10, False);
+end;
+
+{ 회원 포트를 개인·도메인 네트워크에만 연다(이 프로그램·이 포트만) }
+procedure OpenFirewall();
+var
+  Code: Integer;
+begin
+  Exec('netsh.exe', 'advfirewall firewall delete rule name="hwpRo 회원 출입구"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec('netsh.exe', 'advfirewall firewall add rule name="hwpRo 회원 출입구" dir=in action=allow program="' + ExpandConstant('{app}\hwpRo.exe') +
+    '" protocol=TCP localport=' + Trim(PortPage.Values[1]) + ' profile=private,domain', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if Code <> 0 then MsgBox('방화벽에 회원 포트를 열지 못했습니다(' + IntToStr(Code) + '). 사용 설명서 9-1 을 보십시오.', mbError, MB_OK);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep <> ssPostInstall then Exit;
+  if IsUpgrade() then Exit;
+  WriteSettings();
+  if LanPage.Values[0] then OpenFirewall();
+end;
