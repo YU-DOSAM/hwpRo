@@ -54,7 +54,7 @@ npm run server   # 터미널 1: 서버 (8787)
 npm run dev      # 터미널 2: 웹 셸 개발 서버 (5173). 파일 API와 편집기는 8787에서 받는다
 ```
 
-- 사용 설명서는 `npm run build:web`이 `dist/web/manual.html` 한 장으로 만든다(`scripts/build-manual.mjs`, `scripts/md-to-html.mjs`).
+- 사용 설명서는 `npm run build:web`이 `dist/web/manual.html` 한 장과 곁의 그림(`manual-img/`)으로 만든다(`scripts/build-manual.mjs`, `scripts/md-to-html.mjs`). 그림은 `npm run manual:shots`가 시험 서버로 찍어 `manual/images`에 둔다 — 화면을 바꾸면 다시 찍는다.
 - 엔진 패치는 `engine/`과 `scripts/build-engine*.sh`, 편집기에 더한 것은 `vendor/rhwp/VENDORED.md`에 있다.
 
 ## 테스트

@@ -16,7 +16,8 @@ function inline(s) {
 
 const indentOf = (l) => l.match(/^ */)[0].length;
 
-export function mdToHtml(md, title) {
+/** imageBase: Markdown 의 images/ 를 HTML 에서 가리킬 자리(설명서 그림은 manual-img/ 로 곁에 둔다) */
+export function mdToHtml(md, title, { imageBase = 'manual-img/' } = {}) {
   const lines = md.replace(/\r\n/g, '\n').split('\n');
   const out = [];
   const toc = [];
@@ -42,6 +43,14 @@ export function mdToHtml(md, title) {
     }
     if (!t) {
       flushPara();
+      continue;
+    }
+    // 그림 한 줄: ![설명](images/파일) → 그림 + 설명 글
+    const img = /^!\[([^\]]*)\]\(images\/([^)\s]+)\)$/.exec(t);
+    if (img && indentOf(line) === 0) {
+      flushPara();
+      closeLists();
+      out.push(`<figure><img src="${imageBase}${esc(img[2])}" alt="${esc(img[1])}" loading="lazy"><figcaption>${inline(img[1])}</figcaption></figure>`);
       continue;
     }
     const h = /^(#{1,4}) (.*)$/.exec(t);
@@ -117,6 +126,7 @@ h1{font-size:26px;color:var(--head);margin-top:0}h2{font-size:20px;color:var(--h
 a{color:var(--accent)}
 table{border-collapse:collapse;margin:10px 0;width:100%;font-size:14px}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}th{background:var(--th);color:var(--head);font-weight:600}
 code{background:var(--code);padding:1px 5px;border-radius:4px;font-family:Consolas,monospace;font-size:13px}pre{background:var(--code);padding:10px 12px;border-radius:8px;overflow:auto}pre code{background:none;padding:0}
+figure{margin:14px 0 20px}figure img{display:block;max-width:100%;height:auto;border:1px solid var(--line);border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.08)}figcaption{margin-top:6px;font-size:13px;color:var(--muted)}
 blockquote{margin:12px 0;padding:8px 14px;border-left:4px solid var(--accent);background:var(--soft);border-radius:0 8px 8px 0}
 @media(max-width:800px){nav{display:none}main{padding:18px 16px}}
 @media print{nav{display:none}main{padding:0}}

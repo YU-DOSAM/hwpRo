@@ -84,6 +84,7 @@ cpSync(resolve(ROOT, 'dist/studio'), resolve(OUT, 'dist/studio'), { recursive: t
 cpSync(resolve(ROOT, 'vendor/rhwp/pkg/rhwp_bg.wasm'), resolve(OUT, 'vendor/rhwp/pkg/rhwp_bg.wasm'));
 mkdirSync(resolve(OUT, 'docs'), { recursive: true });
 cpSync(resolve(ROOT, 'dist/web/manual.html'), resolve(OUT, 'docs/사용-설명서.html'));
+if (existsSync(resolve(ROOT, 'dist/web/manual-img'))) cpSync(resolve(ROOT, 'dist/web/manual-img'), resolve(OUT, 'docs/manual-img'), { recursive: true }); // 설명서 그림
 // 저작권·오픈소스 고지(docs\licenses, 시작 메뉴 '저작권과 오픈소스 고지'). 들어가는 것마다 라이선스 전문을 함께 둔다 (사용자 요청 2026-12-01)
 const LIC = resolve(OUT, 'docs/licenses');
 cpSync(resolve(ROOT, 'install/licenses'), LIC, { recursive: true });
