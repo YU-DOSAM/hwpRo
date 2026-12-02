@@ -777,3 +777,9 @@
 - 설명서 HTML 은 그림을 곁(manual-img/)에 둔다. 한 장에 넣으면(base64) 커지고, 곁에 두면 서버(/manual-img/)와 설치 폴더(docs\manual-img, file://) 모두에서 같은 상대 경로로 열린다. Markdown 의 images/ 는 GitHub 에서도 보인다.
 - BAD_HOST 화면이 JSON 글자 그대로라 일반 사용자가 읽을 수 없었다 → 화면 주소(GET, Accept text/html, /api 아님)면 안내 쪽. API 는 JSON 그대로(화면 코드가 읽는다).
 - [381] openDoc 에 차례 지킴이 없었다. 겹친 열기에서 늦게 끝난 앞 열기의 LiveSession 이 남아 receiveOps 로 앞 문서 기록을 편집기(이미 새 문서)에 적용했다. 큐로 차례대로, 기다리는 동안 다시 누르면 마지막 것만(openWanted). 디스크는 시험 때 망가지지 않았다(저장 전이었다).
+
+## 2026-12-02 · 방화벽 3건·작업 폴더 정리 [383]~[386]
+
+- 방화벽: 설치 파일 규칙은 프로그램+포트 허용(개인·도메인)이라 공용 네트워크 PC 에서는 맞는 규칙이 없어, 서버가 0.0.0.0 으로 열 때 Windows 가 '액세스 허용'을 물었고 허락하면 hwpro.exe TCP·UDP 허용(공용) 2개가 생겼다 — 이 PC 의 시험 때와 같은 일. 공용 막음 규칙을 두면 묻지 않고 공용 네트워크에서 열리지도 않는다(설계와 같음). 판 올리기에서도 settings.json lanPort 가 있으면 다시 맞춰 옛 설치의 겹친 규칙을 지운다. netsh delete rule name=all program=… 로 이 프로그램의 규칙을 모두 지운 뒤 둘을 넣는다.
+- 작업 폴더 정리는 bujaRo(clean-work.bat+ps1, 남길 목록 밖은 휴지통) 대신 hwpRo 의 기존 정리(clean-workdir.mjs, 종류별 Y/N, trash 폴더로)를 그대로 부르는 clean-work.bat 을 작업 폴더에 둔다. 규칙을 한 곳에만 두려고. 기존 정리는 남길 목록이 낡아(release·fixtures-private·logs·bundle 없음) 고쳤다.
+- 영구 삭제(30일 넘은 휴지통 문서, 엔진 빌드 캐시)는 사용자에게 묻는다.
