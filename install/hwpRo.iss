@@ -78,6 +78,9 @@ Filename: "{app}\hwpRo.exe"; Parameters: "--start"; Flags: nowait runasoriginalu
 Filename: "{app}\hwpRo.exe"; Parameters: "--stop"; Flags: runhidden; RunOnceId: "StopServer"
 Filename: "taskkill.exe"; Parameters: "/F /IM hwpRo.exe"; Flags: runhidden; RunOnceId: "KillServer"
 Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""hwpRo 회원 출입구"""; Flags: runhidden; RunOnceId: "DelFw"
+Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""hwpRo 공용 네트워크 막음"""; Flags: runhidden; RunOnceId: "DelFwBlock"
+; Windows 가 묻기 창에서 만든 이 프로그램의 규칙(hwpro.exe TCP·UDP)도 지운다
+Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=all program=""{app}\hwpRo.exe"""; Flags: runhidden; RunOnceId: "DelFwProg"
 
 [Code]
 var
@@ -183,20 +186,54 @@ begin
 end;
 
 { 회원 포트를 개인·도메인 네트워크에만 연다(이 프로그램·이 포트만) }
-procedure OpenFirewall();
+{ 판 올리기: 설정 파일의 lanPort(회원 포트). null 이거나 못 찾으면 빈 글 }
+function ExistingLanPort(): String;
+var
+  S: AnsiString;
+  I, J: Integer;
+begin
+  Result := '';
+  if not LoadStringFromFile(ExpandConstant('{app}\settings.json'), S) then Exit;
+  I := Pos('"lanPort"', S);
+  if I = 0 then Exit;
+  I := I + 9;
+  while (I <= Length(S)) and ((S[I] = ':') or (S[I] = ' ')) do I := I + 1;
+  J := I;
+  while (J <= Length(S)) and (S[J] >= '0') and (S[J] <= '9') do J := J + 1;
+  if J > I then Result := Copy(S, I, J - I);
+end;
+
+{ 방화벽: 이 프로그램의 규칙을 모두 지우고(Windows 가 묻기 창에서 만든 'hwpro.exe' TCP·UDP 허용 포함) 두 개만 둔다.
+  개인·도메인 네트워크는 회원 포트만 허용, 공용 네트워크는 막음. 막는 규칙이 있으면 Windows 가 공용 네트워크에서 '액세스 허용'을 묻지 않아
+  설치 뒤 규칙이 3개(우리 것 + Windows 의 TCP·UDP)로 늘던 것이 없어진다 (사용자 보고 2026-12-02) }
+procedure OpenFirewall(Port: String);
 var
   Code: Integer;
+  Prog: String;
 begin
+  Prog := ExpandConstant('{app}\hwpRo.exe');
+  Exec('netsh.exe', 'advfirewall firewall delete rule name=all program="' + Prog + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec('netsh.exe', 'advfirewall firewall delete rule name="hwpRo 회원 출입구"', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Exec('netsh.exe', 'advfirewall firewall add rule name="hwpRo 회원 출입구" dir=in action=allow program="' + ExpandConstant('{app}\hwpRo.exe') +
-    '" protocol=TCP localport=' + Trim(PortPage.Values[1]) + ' profile=private,domain', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec('netsh.exe', 'advfirewall firewall delete rule name="hwpRo 공용 네트워크 막음"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec('netsh.exe', 'advfirewall firewall add rule name="hwpRo 회원 출입구" dir=in action=allow program="' + Prog +
+    '" protocol=TCP localport=' + Port + ' profile=private,domain', '', SW_HIDE, ewWaitUntilTerminated, Code);
   if Code <> 0 then MsgBox('방화벽에 회원 포트를 열지 못했습니다(' + IntToStr(Code) + '). 사용 설명서 9-1 을 보십시오.', mbError, MB_OK);
+  Exec('netsh.exe', 'advfirewall firewall add rule name="hwpRo 공용 네트워크 막음" dir=in action=block program="' + Prog +
+    '" profile=public', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Port: String;
 begin
   if CurStep <> ssPostInstall then Exit;
-  if IsUpgrade() then Exit;
+  if IsUpgrade() then
+  begin
+    { 판 올리기도 방화벽을 다시 맞춘다(옛 판이 남긴 겹친 규칙 정리). 회원 포트를 끈 설치면 건드리지 않는다 }
+    Port := ExistingLanPort();
+    if Port <> '' then OpenFirewall(Port);
+    Exit;
+  end;
   WriteSettings();
-  if LanPage.Values[0] then OpenFirewall();
+  if LanPage.Values[0] then OpenFirewall(Trim(PortPage.Values[1]));
 end;
