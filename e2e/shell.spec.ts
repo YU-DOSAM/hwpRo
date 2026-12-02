@@ -706,6 +706,35 @@ test('설치판 확인(2026-11-27): 공유 폴더를 보며 가져오거나 새 
   rmSync(join(E2E_DOCS, '공유', '공유새문서.hwp'), { force: true }); // 공유 폴더를 쓰는 다른 시험에 남지 않게
 });
 
+test('여는 중에 다른 문서를 누르면 그 문서만 열린다: 앞 문서의 함께 고치기 기록이 새 문서에 들어가지 않는다', async ({ page }) => {
+  // 설명서 그림을 찍다 찾음(2026-12-02): 새로 고침으로 지난 문서를 되여는 중에 다른 문서를 누르면, 편집기에는 새 문서가 열렸는데
+  // 앞 문서의 함께 고치기 연결이 남아 앞 문서의 편집 기록을 새 문서에 적용했다(이름은 새 문서, 내용엔 앞 문서의 글)
+  const A = '겹침A.hwp';
+  const B = 'hwp-img-001.hwp';
+  copyFileSync(join(E2E_DOCS, 'footnote-01.hwp'), join(E2E_DOCS, A));
+  await page.goto('/');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
+  await open(page, A);
+  await type(page, 'ZZQ겹침');
+  await expect(status(page)).toHaveAttribute('data-state', 'saved', { timeout: 15_000 });
+  // 새로 고침 → 지난 문서(A)를 되여는 사이에 B 를 누른다
+  await page.reload();
+  await expect(page.locator('body')).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
+  await page.locator('#files button.open', { hasText: B }).click();
+  await opened(page, B);
+  await expect(status(page)).toHaveAttribute('data-state', 'saved', { timeout: 15_000 });
+  await page.waitForTimeout(2500); // 앞 문서의 기록 따라잡기가 끼어들 틈
+  const bytes = await page.evaluate(() => {
+    const w = (document.querySelector('#editor iframe') as HTMLIFrameElement).contentWindow as unknown as { rhwpStudio: { exportForSave(f: string): { bytes: Uint8Array } } };
+    return Array.from(w.rhwpStudio.exportForSave('hwp').bytes);
+  });
+  expect(contains(new Uint8Array(bytes), 'ZZQ')).toBe(false);
+  await expect(page.locator('#doc-name')).toHaveText(B);
+  expect(contains(disk(B), 'ZZQ')).toBe(false);
+  await page.locator('#btn-close-doc').click();
+  rmSync(join(E2E_DOCS, A), { force: true });
+});
+
 test('사용 설명서: ⋯ 메뉴에서 새 탭으로 열리고, 로그인 없이도 읽힌다(차례·장), 진단 페이지는 없다', async ({ page, context }) => {
   // 사용자 요청(2026-11-27): 매뉴얼 작성·열람, 꼭 필요하지 않은 진단 기능은 지움
   await page.locator('#btn-menu').click();

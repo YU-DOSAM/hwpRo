@@ -573,7 +573,19 @@ function guardEditorFocus(win: Window) {
 }
 let openSeq = 0;
 
-async function openDoc(path: string) {
+// 문서 열기는 한 번에 하나씩 차례로. 여는 중에 다른 문서를 누르면 앞 것이 다 열린 뒤 마지막으로 누른 것만 연다.
+// 겹쳐 열면 앞 문서의 함께 고치기 연결이 남아 앞 문서의 편집 기록을 새로 연 문서에 적용했고(이름은 새 문서, 내용엔 앞 문서의 글),
+// 그대로 저장되면 앞 문서 내용이 새 문서 파일에 들어갈 수 있었다 (설명서 그림을 찍다 찾음 2026-12-02)
+let openQueue: Promise<void> = Promise.resolve();
+let openWanted = '';
+function openDoc(path: string): Promise<void> {
+  openWanted = path;
+  const run = openQueue.then(() => (openWanted === path ? openDocNow(path) : undefined));
+  openQueue = run.catch(() => {});
+  return run;
+}
+
+async function openDocNow(path: string) {
   const presenceShown = !ui.presence.hidden;
   if (!(await leaveDoc('저장하지 못한 변경이 있습니다. 그래도 다른 문서를 열까요?'))) return;
   const seq = ++openSeq;
