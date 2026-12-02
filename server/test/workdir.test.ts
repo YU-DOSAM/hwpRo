@@ -82,6 +82,26 @@ describe('clean.bat', () => {
     expect(existsSync(join(work, 'hwpRo-docs/공유/계획.hwp'))).toBe(true);
   });
 
+  it('설치 파일 결과물·실문서 시험 자료·서버 기록·옛 이력 백업·clean-work.bat 은 남기고, 엔진 빌드 캐시는 따로 고른다 (2026-12-02)', () => {
+    put('release/hwpRo-setup-1.0.4.exe');
+    put('fixtures-private/post.hwpx');
+    put('logs/server.log');
+    put('hwpRo-full-history-20261201.bundle');
+    put('clean-work.bat');
+    put('engine-src/target/release/rhwp.wasm');
+    put('engine-src/src/lib.rs');
+    put('engine-src/target/junk.json.tmp'); // 엔진 소스 안은 임시 파일을 찾지 않는다(느렸다)
+    put('typeset_base.rs'); // 조사하다 남긴 것
+    const groups = planClean(work);
+    const unknown = groups.find((g: { key: string }) => g.key === 'unknown').paths.map((p: string) => p.slice(work.length + 1));
+    expect(unknown).toEqual(['typeset_base.rs']);
+    const cache = groups.find((g: { key: string }) => g.key === 'buildCache');
+    expect(cache.action).toBe('delete');
+    expect(cache.paths.map((p: string) => p.slice(work.length + 1).replace(/\\/g, '/'))).toEqual(['engine-src/target']);
+    const temp = groups.find((g: { key: string }) => g.key === 'temp').paths.map((p: string) => p.slice(work.length + 1).replace(/\\/g, '/'));
+    expect(temp).not.toContain('engine-src/target/junk.json.tmp');
+  });
+
   it('정리할 것이 없으면 빈 목록', () => {
     rmSync(join(work, 'state.json.tmp'));
     rmSync(join(work, 'hwpRo-docs/.계획.hwp.hwpro-ab12cd34.tmp'));

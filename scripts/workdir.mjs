@@ -6,8 +6,13 @@ import { basename, dirname, join, relative } from 'node:path';
 export const workDirOf = (env = process.env) =>
   env.HWPRO_WORK_DIR || (process.platform === 'win32' ? 'D:\\work_hwpRo' : join(homedir(), 'work_hwpRo'));
 
-// 서버가 쓰는 것(server/src/config.ts)과 백업 폴더, 엔진 빌드 소스(scripts/build-engine-pc.sh). 이 밖의 것은 hwpRo가 만든 것이 아니다
-export const KNOWN = ['hwpRo-docs', 'backups', 'trash', 'hwpRoBackup', 'engine-src', 'ms-playwright', 'state.json', 'users.json', 'sessions.json', 'audit.log'];
+// 서버가 쓰는 것(server/src/config.ts)과 백업 폴더, 엔진 빌드 소스(scripts/build-engine-pc.sh), 설치판 서버 기록(logs),
+// 설치 파일 결과물(install/release-dir.mjs), 실문서 시험 자료(server/test/helpers.ts), 이 정리를 부르는 clean-work.bat. 이 밖의 것은 hwpRo가 만든 것이 아니다
+// (2026-12-02: release·fixtures-private·logs 가 빠져 있어 정리하면 휴지통 폴더로 옮겨질 뻔했다)
+export const KNOWN = ['hwpRo-docs', 'backups', 'trash', 'hwpRoBackup', 'engine-src', 'ms-playwright', 'state.json', 'users.json', 'sessions.json', 'audit.log',
+  'logs', 'release', 'fixtures-private', 'clean-work.bat'];
+// 공개 전환 때 뜬 옛 저장소 전체 이력 백업(GitHub 에는 더 없다). 남긴다
+const isKnown = (name) => KNOWN.includes(name) || /^hwpRo-full-history-\d{8}\.bundle$/.test(name);
 // 백업에 담는 것: 문서와 회원·기록. 로그인 세션·저장 전 백업·휴지통은 담지 않는다
 const BACKUP_ITEMS = ['hwpRo-docs', 'users.json', 'audit.log', 'state.json'];
 export const KEEP_DAYS = 3;
@@ -61,11 +66,12 @@ export function backupWorkDir(work, now = new Date()) {
 export function planClean(work, now = new Date()) {
   const docs = join(work, 'hwpRo-docs');
   const groups = [];
-  const temp = [];
-  walk(work, (full, name) => { if (isTemp(name)) temp.push(full); });
+  // 임시 파일은 서버가 쓰는 곳(작업 폴더 바로 아래 파일·문서 폴더)에만 생긴다. 엔진 소스(2GB 넘음)까지 뒤지면 오래 걸렸다
+  const temp = readdirSync(work).filter(isTemp).map((n) => join(work, n));
+  if (existsSync(docs)) walk(docs, (full, name) => { if (isTemp(name)) temp.push(full); });
   groups.push({ key: 'temp', title: '쓰다가 남은 임시 파일 (.tmp)', action: 'delete', paths: temp });
 
-  const unknown = readdirSync(work).filter((n) => !KNOWN.includes(n) && !isTemp(n)).map((n) => join(work, n));
+  const unknown = readdirSync(work).filter((n) => !isKnown(n) && !isTemp(n)).map((n) => join(work, n));
   groups.push({ key: 'unknown', title: 'hwpRo가 쓰지 않는 파일·폴더 (작업 폴더 바로 아래)', action: 'trash', paths: unknown });
 
   const samples = join(docs, 'samples');
@@ -90,6 +96,10 @@ export function planClean(work, now = new Date()) {
     ? readdirSync(trash).map((n) => join(trash, n)).filter((p) => statSync(p).mtimeMs < now.getTime() - TRASH_DAYS * DAY)
     : [];
   groups.push({ key: 'oldTrash', title: `휴지통에서 ${TRASH_DAYS}일 넘은 것 (영구 삭제)`, action: 'delete', paths: old });
+
+  // 엔진 빌드 캐시: 다시 만들 수 있다. 지우면 다음 엔진 빌드(scripts/build-engine-pc.sh)가 약 5분에서 11분으로 늘어난다
+  const cache = join(work, 'engine-src', 'target');
+  groups.push({ key: 'buildCache', title: '엔진 빌드 캐시 engine-src\\target (지우면 다음 엔진 빌드가 약 5분 → 11분, 영구 삭제)', action: 'delete', paths: existsSync(cache) ? [cache] : [] });
   return groups.filter((g) => g.paths.length > 0);
 }
 

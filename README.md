@@ -32,7 +32,7 @@ npm run package  # 꾸러미만 (설치 파일 없이)
 - 작업 폴더는 `D:\work_hwpRo`(문서는 그 안의 `hwpRo-docs`)다. 다른 곳을 쓰려면 환경 변수 `HWPRO_WORK_DIR`. 문서 폴더가 비어 있으면 시험용 샘플 3개를 `samples`에 넣어 준다.
 - 회원 출입구(포트 8788)가 함께 열린다. 끄려면 환경 변수 `HWPRO_LAN_PORT=off`. 처음 켤 때 Windows 방화벽 창이 뜨면 "개인 네트워크"에 체크하고 [액세스 허용]을 누른다.
 - 켤 때마다 Node.js가 보안 결함이 고쳐진 판인지 확인한다. 낮으면 경고하고 키를 눌러야 이어 간다. 업데이트는 관리자 명령 창에서 `winget upgrade OpenJS.NodeJS.LTS`.
-- 관리 명령은 같은 폴더의 `backup.bat`(지금 백업)·`clean.bat`(작업 폴더 정리)·`reset-master.bat`(마스터 비밀번호 재설정)이다. 하는 일은 사용 설명서 8장과 같고, reset-master 뒤에는 run.bat으로 다시 켠다.
+- 관리 명령은 같은 폴더의 `backup.bat`(지금 백업)·`clean.bat`(작업 폴더 정리)·`reset-master.bat`(마스터 비밀번호 재설정)이다. 작업 폴더에서 바로 정리하려면 `scripts/clean-work.bat`을 작업 폴더(`D:\work_hwpRo`)에 복사해 두고 더블클릭한다(같은 정리 규칙, 저장소 위치가 다르면 환경 변수 `HWPRO_REPO`). 하는 일은 사용 설명서 8장과 같고, reset-master 뒤에는 run.bat으로 다시 켠다.
 - 같은 PC에서 회원 화면을 시험하려면 크롬의 **다른 프로필**(또는 시크릿 창)로 `http://127.0.0.1:8788`을 연다. 같은 프로필이면 로그인 쿠키를 함께 써서 마스터 로그인이 풀린다.
 - 설치판과 run.bat을 한 PC에서 함께 켜면 포트(8787·8788)가 겹친다. 하나만 켜거나, 설치할 때 포트를 바꾼다.
 
