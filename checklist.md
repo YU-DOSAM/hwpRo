@@ -499,3 +499,10 @@
 - [x] [376] GitHub 공개(2026-12-01): 실문서(fixtures/private)·deepRFP 자료(reference/, engine/deeprfp-rowbreak.bundle)를 빼고 이력 없는 첫 커밋 하나로. 기존 저장소는 사용자 결정으로 삭제하고 같은 이름 YU-DOSAM/hwpRo 를 공개로 새로 만듦. 빠진 파일은 이 PC 에만(.gitignore). 전체 이력 백업 D:\work_hwpRo\hwpRo-full-history-20261201.bundle. 작성자 메일은 GitHub 공개용 주소
 - [x] [377] 시험 때 생긴 방화벽 규칙 2개(hwpro.exe 공용 허용, release\hwpRo\hwpRo.exe) 지움(사용자 요청, 관리자 권한 창은 사용자가 허락)
 - [x] [378] 저장소(OneDrive) 용량 줄이기: 설치 파일 꾸러미·결과는 작업 폴더 D:\work_hwpRo\release 로(install/release-dir.mjs), 실문서 시험 자료는 D:\work_hwpRo\fixtures-private 로(server/test/helpers.ts fixtureUrl, 시험 수 그대로 373). 옛 이력 객체 정리(.git 81→33MB, 이력은 백업 bundle 에). test-results 지움. 648MB → 아래 기록
+
+## 그림 넣은 사용 설명서 (사용자 요청 2026-12-02)
+
+- [x] [379] 설명서를 기능별 화면 그림(26장, 번호 표시)과 함께 다시 씀. 그림은 npm run manual:shots(e2e/manual-shots.spec.ts)가 시험 서버·샘플 문서·가짜 회원으로 찍는다 — 화면을 바꾸면 다시 돌린다. 이 PC 의 IP·PC 이름은 예시 값으로, 임시 비밀번호는 가려 찍는다(공개 저장소). 설명서 HTML 곁 manual-img/, 설치 폴더 docs\manual-img
+- [x] [380] 화면 주소를 열다 막히면(BAD_HOST 등) JSON 글자 대신 읽을 수 있는 안내 쪽(API 는 그대로 JSON)
+- [x] [381] 버그(그림을 찍다 찾음): 지난 문서를 되여는 중에 다른 문서를 누르면 앞 문서의 함께 고치기 연결이 남아 새 문서에 앞 문서의 편집 기록을 적용했다(이름은 새 문서, 내용엔 앞 문서 글 → 저장되면 앞 문서 내용이 새 파일로). 문서 열기를 차례로(여는 중 누른 것은 마지막 것만). 재현 시험 고치기 전 3번 중 2번 실패 → 고친 뒤 6번 통과
+- [ ] [382] (선택) 설치 화면 그림: 설치 파일은 관리자 권한·방화벽을 바꿔 자동으로 찍지 않았다. 원하면 사용자 PC 에서 설치하며 찍는다

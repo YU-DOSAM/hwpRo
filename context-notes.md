@@ -769,3 +769,11 @@
 - 초점 버그 [375]: inert 를 편집기 칸에 걸어도 iframe 안 문서는 스스로 초점을 잡았다. 편집기 문서의 focusin(capture)에서 같은 이벤트 안에 돌려준다. inert 코드는 걷었다.
 - 공개 전환 실제(2026-12-01): 전체 이력을 D:\work_hwpRo\hwpRo-full-history-20261201.bundle 로 뜨고(검증), 정리한 나무로 이력 없는 가지를 만들어 첫 커밋(작성자 305296057+YU-DOSAM@users.noreply.github.com). 사용자 결정대로 GitHub 의 기존 저장소를 지우고(본인 확인 메일 코드는 사용자가 넣음) 같은 이름을 공개로 새로 만들어 올렸다. 옛 이력의 로컬 가지·태그(before-ui-modern)·원격 참조는 지웠다(백업에 있음) — 실수로 옛 이력을 올리지 않게. 옛 이력이 필요하면 git clone <백업 bundle> 로 따로 연다.
 - 용량(2026-12-01): 저장소 폴더 374M (.git 34M). 남은 큰 것은 node_modules 두 개(약 250MB)와 dist(44MB) — 빌드·시험·run.bat 에 필요해 그대로 둔다. OneDrive 가 node_modules 를 올리지 않게 하려면 저장소를 OneDrive 밖(예: D:\work_hwpRo\src)으로 옮기는 것이 근본 해결
+
+## 2026-12-02 · 그림 넣은 사용 설명서 [379]~[382]
+
+- 그림은 손으로 캡처하지 않고 Playwright 로 찍는다(e2e/manual-shots.spec.ts, npm run manual:shots, 1분). 화면이 바뀌어도 한 번에 다시 찍어 설명서가 낡지 않게. 번호는 찍기 직전 화면에 빨간 테두리·동그라미를 그려 넣는다(본문 번호와 같게). 평소 E2E 에서는 HWPRO_MANUAL_SHOTS 가 없어 건너뛴다.
+- 공개 저장소라 시험 데이터만 찍는다. 회원 안내문·BAD_HOST 안내에 이 PC 의 사설 IP·PC 이름·시험 포트가 나오므로 찍기 전 글자를 192.168.0.10·SERVER-PC·8787/8788 로 바꾸고, 임시 비밀번호는 가린다.
+- 설명서 HTML 은 그림을 곁(manual-img/)에 둔다. 한 장에 넣으면(base64) 커지고, 곁에 두면 서버(/manual-img/)와 설치 폴더(docs\manual-img, file://) 모두에서 같은 상대 경로로 열린다. Markdown 의 images/ 는 GitHub 에서도 보인다.
+- BAD_HOST 화면이 JSON 글자 그대로라 일반 사용자가 읽을 수 없었다 → 화면 주소(GET, Accept text/html, /api 아님)면 안내 쪽. API 는 JSON 그대로(화면 코드가 읽는다).
+- [381] openDoc 에 차례 지킴이 없었다. 겹친 열기에서 늦게 끝난 앞 열기의 LiveSession 이 남아 receiveOps 로 앞 문서 기록을 편집기(이미 새 문서)에 적용했다. 큐로 차례대로, 기다리는 동안 다시 누르면 마지막 것만(openWanted). 디스크는 시험 때 망가지지 않았다(저장 전이었다).
