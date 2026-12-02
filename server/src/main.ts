@@ -125,6 +125,18 @@ function checkGate(req: IncomingMessage, lan: boolean) {
   }
 }
 
+const escHtml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+// 화면 주소를 열다 막혔을 때 보이는 안내 쪽(글자만, 바깥 파일 없음)
+function errorPage(res: ServerResponse, err: HttpError) {
+  const title = err.code === 'BAD_HOST' ? '이 주소로는 hwpRo에 들어올 수 없습니다' : 'hwpRo 화면을 열지 못했습니다';
+  res.writeHead(err.status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>hwpRo</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f5f7fb;color:#1f2937;font:15px/1.7 'Malgun Gothic',sans-serif}
+main{max-width:560px;margin:24px;padding:28px 32px;background:#fff;border-radius:16px;box-shadow:0 6px 24px rgba(15,23,42,.08)}h1{font-size:19px;margin:0 0 10px}
+p{margin:0 0 10px;word-break:keep-all;overflow-wrap:anywhere}small{color:#64748b}@media(prefers-color-scheme:dark){body{background:#0b1220;color:#e5e9f2}main{background:#121a2e}small{color:#94a3b8}}</style></head>
+<body><main><h1>${escHtml(title)}</h1><p>${escHtml(err.message)}</p><p><small>오류 코드 ${escHtml(err.code)} · 사용 설명서 9장 '이럴 때는'에 해결 방법이 있습니다.</small></p></main></body></html>`);
+}
+
 // 모든 응답에 붙인다. 다른 사이트가 hwpRo를 iframe에 넣어 클릭을 가로채지 못하게 하고, 파일 형식 추측과 주소 유출을 막는다
 const SECURITY_HEADERS: Record<string, string> = {
   'content-security-policy': "frame-ancestors 'self'",
@@ -548,7 +560,10 @@ export async function startServer(config: Config, store = new DocStore(config), 
     } catch (e) {
       const err = e instanceof HttpError ? e : new HttpError(500, 'INTERNAL', `서버 오류: ${(e as Error).message}`);
       if (err.status === 500) console.error(e);
-      if (!res.headersSent) json(res, err.status, { error: err.code, message: err.message });
+      // 브라우저가 화면(문서 주소)을 열다 막히면 읽을 수 있는 안내 쪽으로. 전에는 JSON 글자가 그대로 보였다(BAD_HOST 등, 2026-12-02)
+      const wantsPage = req.method === 'GET' && !(req.url ?? '').startsWith('/api/') && String(req.headers.accept ?? '').includes('text/html');
+      if (!res.headersSent && wantsPage) errorPage(res, err);
+      else if (!res.headersSent) json(res, err.status, { error: err.code, message: err.message });
       else res.end();
       req.resume();
     }

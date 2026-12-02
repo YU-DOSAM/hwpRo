@@ -38,6 +38,15 @@ describe('보안 입구', () => {
     expect(JSON.parse(res.body.toString()).message).toContain('evil.example:80');
     expect(JSON.parse(res.body.toString()).message).toContain(`http://127.0.0.1:${port}`);
   });
+  it('화면 주소(브라우저)로 막히면 JSON 대신 읽을 수 있는 안내 쪽을 준다 (2026-12-02)', async () => {
+    const res = await raw(port, { path: '/', headers: { ...APP, host: 'evil.example:80', accept: 'text/html,application/xhtml+xml' } });
+    expect(res.status).toBe(403);
+    expect(String(res.headers['content-type'])).toContain('text/html');
+    const body = res.body.toString();
+    expect(body).toContain('이 주소로는 hwpRo에 들어올 수 없습니다');
+    expect(body).toContain('evil.example:80');
+    expect(body).not.toContain('<script');
+  });
   it('localhost:포트는 허용', async () => {
     expect((await raw(port, { path: '/api/files', headers: { ...APP, host: `localhost:${port}` } })).status).toBe(200);
   });
