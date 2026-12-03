@@ -19,5 +19,7 @@
 | `issue7333-footer-picture.hwp` | 50 | 꼬리말 문단에 떠 있는 그림과 쪽 번호가 함께 있다. 원본 커밋 `c84a8f8e1`의 `samples/issue7333/aaaaaa.hwp` |
 | `hml-aligns.hml` | 1 | 한컴 XML(HML/HWPML) 문서. 원본 커밋 `40cecb82f`의 `samples/hml/aligns.hml`. E2E에서 이름을 `.hwp`로 바꿔 "이름은 .hwp인데 내용은 HML"인 문서를 흉내 낸다 (사용자 보고 2026-10-28). 바이트가 바뀌지 않게 `.gitattributes`에서 binary로 둔다 |
 | `hml-law-center-like.hml` | 2 | 법제처 배포 HML 고시 문서와 같은 구조(목차 → 구역 정의+글 뒤 QR 그림 → 머리말 표·꼬리말 표(로고 그림, "- 쪽 / 전체 -") → 본문, 그림 데이터는 TAIL에 Base64)를 `formatting_table.hml` 위에 만든 것. 실제 기관 문서는 넣지 않는다. 엔진 테스트 `hwpro_hml_header_footer_picture.rs`와 같은 구조다 |
+| `exam_science.hwp` | 4 | 시험지. 구역 끝에 바탕쪽 4개(마지막 쪽·임의 쪽). 고쳐 저장해도 바탕쪽이 빠지지 않는지 시험(엔진 패치 0039, `save-keep.test.ts`). 원본 rhwp 저장소 `samples/exam_science.hwp` |
+| `eq-002.hwp` | 1 | 구역 첫 문단이 구역·단 정의 뒤 자동번호로 시작한다. 고쳐 저장해도 번호 뒤 공백이 늘지 않는지 시험(엔진 패치 0038). 원본 rhwp 저장소 `samples/eq-002.hwp` |
 
 실제 기관 문서는 여기에 넣지 않는다.
