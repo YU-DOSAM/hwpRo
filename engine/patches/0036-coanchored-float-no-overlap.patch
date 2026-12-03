@@ -1,0 +1,181 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 같은 문단의 자리차지 표 둘이 겹치지 않게(겹침 허용 안 함), 글 줄을 가리지 않으면 host 글은 표 위에
+
+글 있는 host 문단에 문단 기준 위아래 표 둘(앞 표 offset 2206, 뒤 표 offset 0, 둘 다 겹침
+허용 안 함)이 앵커된 표 나누기 형상에서 뒤 표를 문단 위에 그려 두 표가 겹치고 쪽이 하나
+모자랐다. 한컴은 뒤 표를 앞 표 아래로 내린다(들어갈 자리가 없으면 다음 쪽). 어느 표도
+host 글 줄을 가리지 않으면 host 글(제목)은 표들 뒤가 아니라 문단 자리(표 위)에 둔다.
+
+---
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 3f5a030ce..fb9de4e5d 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -9192,6 +9192,13 @@ impl LayoutEngine {
+                     } else {
+                         y_offset
+                     };
++                    // [hwpRo] 여러 자리차지 표가 가리지 않아 표 앞에 먼저 낸 host 글 줄이면
++                    // 표의 문단 기준점은 글 줄 뒤가 아니라 이 글 줄의 시작(문단 자리)이다.
++                    if *start_line == 0
++                        && crate::renderer::float_placement::coanchored_floats_clear_host_text(para)
++                    {
++                        para_start_y.entry(*para_index).or_insert(pp_y_in);
++                    }
+                     let pp_y_out = self.layout_partial_paragraph(
+                         tree,
+                         col_node,
+@@ -10013,6 +10020,17 @@ impl LayoutEngine {
+                                 v_off.max(0.0)
+                             };
+                             floor = floor.max(zone.bottom + restore);
++                        } else if is_current_visible_para_float
++                            && !t.common.allow_overlap
++                            && zone.owner_para == para_index
++                            && natural_top < zone.top
++                            && natural_top + hwpunit_to_px(t.common.height as i32, self.dpi)
++                                > zone.top + 0.5
++                        {
++                            // [hwpRo] 같은 문단의 뒤 표(겹침 허용 안 함)가 앞 표보다 위에서
++                            // 시작해 앞 표에 걸치면 한컴은 뒤 표를 앞 표 아래로 내린다
++                            // (typeset 의 apply_coanchored_no_overlap_float 와 같은 규칙).
++                            floor = floor.max(zone.bottom + visible_outer_top_px);
+                         }
+                     }
+                     floor
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+index 5ee04ad44..55c71d6c3 100644
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -723,6 +723,8 @@ struct VisibleFloatExclusion {
+     /// visible host 문단의 자리차지 float 표가 후속 본문을 피하게 만드는 y 구간.
+     top: f64,
+     bottom: f64,
++    /// 이 구간을 만든 표가 앵커된 host 문단(hwpRo: 같은 문단 뒤 표의 겹침 피하기에 쓴다).
++    owner_para: usize,
+ }
+ 
+ #[derive(Debug, Clone)]
+@@ -5464,6 +5466,29 @@ impl TypesetState {
+         }
+     }
+ 
++    /// [hwpRo] 같은 문단에 앵커된 뒤 표(겹침 허용 안 함)가 앞 표 구간보다 위에서 시작해
++    /// 그 구간에 걸치면, 한컴은 뒤 표를 앞 표 아래로 내린다. 위의 함수는 자연 상단이
++    /// 구간 **안**에서 시작할 때만 본다(앞 표 offset 2206, 뒤 표 offset 0 인 표 나누기 형상:
++    /// 두 표가 같은 쪽에 겹쳐 그려지고 쪽이 하나 모자랐다).
++    fn apply_coanchored_no_overlap_float(&mut self, para_idx: usize, natural_top_lead: f64, height: f64) {
++        if height <= 0.5 {
++            return;
++        }
++        let mut jump_to = self.current_height;
++        for zone in &self.visible_float_exclusions {
++            if zone.owner_para != para_idx {
++                continue;
++            }
++            let natural_top = jump_to + natural_top_lead;
++            if natural_top < zone.top && natural_top + height > zone.top + 0.5 {
++                jump_to = jump_to.max(zone.bottom);
++            }
++        }
++        if jump_to > self.current_height + 0.5 {
++            self.current_height = jump_to;
++        }
++    }
++
+     fn new_page_content(&self, column_contents: Vec<ColumnContent>) -> PageContent {
+         PageContent {
+             page_index: self.pages.len() as u32,
+@@ -19650,6 +19675,13 @@ impl TypesetEngine {
+                                 self.dpi,
+                             ) + hwpunit_to_px(table.outer_margin_top as i32, self.dpi);
+                         st.apply_visible_float_exclusions_for_para_float(natural_top_lead);
++                        if !table.common.allow_overlap && para_has_non_whitespace_text(para) {
++                            st.apply_coanchored_no_overlap_float(
++                                para_idx,
++                                natural_top_lead,
++                                hwpunit_to_px(table.common.height as i32, self.dpi),
++                            );
++                        }
+                         st.current_height
+                     } else {
+                         para_start_height
+@@ -20792,10 +20824,14 @@ impl TypesetEngine {
+                             + i64::from(table.outer_margin_bottom)
+                             - 10
+                 });
+-        let pre_table_end_line = if !is_visible_para_float
++        // [hwpRo] 여러 자리차지 표가 host 글 줄을 가리지 않으면 글은 표 위에 먼저 둔다.
++        let visible_host_text_above_floats = is_visible_para_float
++            && crate::renderer::float_placement::coanchored_floats_clear_host_text(para);
++        let pre_table_end_line = if (!is_visible_para_float
+             && signed_vertical_offset > 0
+             && !para.text.is_empty()
+-            && !whitespace_host_line_covers_table
++            && !whitespace_host_line_covers_table)
++            || visible_host_text_above_floats
+         {
+             total_lines
+         } else if table.common.treat_as_char
+@@ -20844,6 +20880,10 @@ impl TypesetEngine {
+                     start_line: 0,
+                     end_line: pre_table_end_line,
+                 });
++                if visible_host_text_above_floats {
++                    // 뒤 표가 쪽을 넘겨도 같은 글을 새 쪽에 다시 내지 않게
++                    st.pre_emitted_host_paras.insert(para_idx);
++                }
+             }
+             h
+         } else {
+@@ -20963,6 +21003,7 @@ impl TypesetEngine {
+                     st.visible_float_exclusions.push(VisibleFloatExclusion {
+                         top: table_top,
+                         bottom: table_bottom,
++                        owner_para: para_idx,
+                     });
+                 }
+                 if issue2439_visible_host_stack {
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+index d375156d4..4c987dc78 100644
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -186,6 +186,38 @@ pub(crate) fn is_para_topbottom_float(common: &CommonObjAttr) -> bool {
+         && matches!(common.vert_rel_to, VertRelTo::Para)
+ }
+ 
++/// [hwpRo] 글 있는 host 문단에 자리차지 표가 둘 이상 앵커됐을 때, 어느 표도 host 글 줄을
++/// 가리지 않는가. 겹침 허용 안 한 뒤 표가 앞 표 띠에 걸치면 앞 표 아래로 내린 자리로 본다
++/// (한컴). 참이면 한컴은 host 글을 문단 자리(표 위)에 두고 표를 그 아래에 둔다. 거짓인
++/// 저장 형상(#2439: 첫 표 offset 0 이 글 줄을 덮음)은 host 글이 표들 뒤에서 이어진다.
++pub(crate) fn coanchored_floats_clear_host_text(para: &Paragraph) -> bool {
++    let (Some(first), Some(last)) = (para.line_segs.first(), para.line_segs.last()) else {
++        return false;
++    };
++    let text_bottom = last.vertical_pos + last.line_height - first.vertical_pos;
++    if text_bottom <= 0 {
++        return false;
++    }
++    let mut bands: Vec<(i32, i32)> = Vec::new();
++    for control in &para.controls {
++        let Control::Table(t) = control else { continue };
++        if !is_para_topbottom_float(&t.common) {
++            continue;
++        }
++        let h = t.common.height as i32;
++        let mut top = signed_hwpunit(t.common.vertical_offset) + t.outer_margin_top as i32;
++        if !t.common.allow_overlap {
++            for &(bt, bb) in &bands {
++                if top < bt && top + h > bt {
++                    top = top.max(bb + t.outer_margin_top as i32);
++                }
++            }
++        }
++        bands.push((top, top + h + t.outer_margin_bottom as i32));
++    }
++    bands.len() >= 2 && bands.iter().all(|&(top, _)| top >= text_bottom)
++}
++
+ /// A positive-offset empty host float whose next, generated body paragraph has
+ /// no stored line-segment anchor. Hancom consumes the empty host's physical row,
+ /// lays that body paragraph in the remaining gap above the float, then resumes

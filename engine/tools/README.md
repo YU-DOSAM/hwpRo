@@ -18,5 +18,7 @@ cargo +1.93.1 build --release --example hwpro_oracle --example hwpro_seg --examp
 | `hwpro_drift` | 쪽마다 (그린 y − 저장 vpos) 가 같은 쪽 안에서 벌어진 폭을 재 한컴 저장 배치와 얼마나 어긋나는지 센다(`DRIFT_VERBOSE=1` 이면 쪽별). 여러 파일을 한 번에 받는다 |
 | `hwpro_cells` | 쪽 하나에서 본문 문단 하나의 글 줄 y 와 그 문단 표 칸 글자 y 범위 |
 | `hwpro_items` | 쪽 하나의 조판 항목 목록(`dump_page_items`) |
+| `hwpro_ctrls` | 문단 하나의 표 공통 속성(세로 offset·겹침 허용·글 배치)과 저장 줄 정보 |
+| `hwpro_svg` | 쪽 하나를 SVG 로 내보낸다(wasm 빌드 없이 그림으로 확인) |
 
 `cargoenv.sh` 는 deepRFP 도구의 Rust 를 쓰는 환경 변수다. 빌드 스크립트(`scripts/build-engine-pc.sh`)가 엔진 소스를 되돌리면 `examples/` 의 이 파일들도 지워지니 다시 복사한다.
