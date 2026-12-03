@@ -1,7 +1,7 @@
 //! hwpRo 조사용: 글이 든 문단(본문·표 칸·글상자 안까지)을 찾아 글자 수·저장 줄 정보(LineSeg)·글자 모양 위치를 찍는다.
 //! 사용: cargo run --release --example hwpro_find -- <file> <찾을 글> [export|edit] [내보낸 파일 저장 경로]
 //!   export 를 주면 파일을 연 뒤 고치지 않고 그대로 HWP 로 내보낸 결과도 다시 읽어 함께 찍는다(저장만으로 바뀌는지)
-//!   edit 를 주면 첫 구역 본문 16번 문단 앞에 글자 하나를 넣은 뒤 내보낸 결과를 찍는다(구역이 다시 직렬화될 때)
+//!   edit 를 주면 첫 구역 본문 16번 문단(HWPRO_EDIT_PARA 로 바꿈) 앞에 글자 하나를 넣은 뒤 내보낸 결과를 찍는다(구역이 다시 직렬화될 때)
 use rhwp::model::control::Control;
 use rhwp::model::paragraph::Paragraph;
 use rhwp::model::shape::ShapeObject;
@@ -67,7 +67,8 @@ fn main() {
     if mode == "export" || mode == "edit" {
         let mut doc = rhwp::wasm_api::HwpDocument::from_bytes(&data).expect("open");
         if mode == "edit" {
-            doc.insert_text_native(0, 16, 0, "가").expect("edit");
+            let para = env::var("HWPRO_EDIT_PARA").ok().and_then(|v| v.parse().ok()).unwrap_or(16);
+            doc.insert_text_native(0, para, 0, "가").expect("edit");
         }
         let out = doc.export_hwp_with_adapter_snapshot().expect("export");
         show(mode, &out, needle);

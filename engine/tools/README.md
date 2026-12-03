@@ -20,7 +20,7 @@ cargo +1.93.1 build --release --example hwpro_oracle --example hwpro_seg --examp
 | `hwpro_items` | 쪽 하나의 조판 항목 목록(`dump_page_items`) |
 | `hwpro_ctrls` | 문단 하나의 표 공통 속성(세로 offset·겹침 허용·글 배치)과 저장 줄 정보 |
 | `hwpro_svg` | 쪽 하나를 SVG 로 내보낸다(wasm 빌드 없이 그림으로 확인) |
-| `hwpro_find` | 글로 문단을 찾아(표 칸·글상자 안까지) 글자 수·글자 위치·컨트롤·고아 종료 마커·저장 줄 정보를 찍는다. `export`(고치지 않고 저장)·`edit`(본문에 글자 하나 넣고 저장) 결과와 견준다 |
-| `hwpro_rt` | 문서 목록의 HWP 마다 본문에 글자 하나 넣고 저장한 뒤, 고치지 않은 문단의 글자 수가 바뀐 곳을 센다(구역 재직렬화로 문단 축이 어긋나는지) |
+| `hwpro_find` | 글로 문단을 찾아(표 칸·글상자 안까지) 글자 수·글자 위치·컨트롤·고아 종료 마커·저장 줄 정보를 찍는다. `export`(고치지 않고 저장)·`edit`(본문 16번 문단, `HWPRO_EDIT_PARA` 로 바꿈, 앞에 글자 하나 넣고 저장) 결과와 견준다 |
+| `hwpro_rt` | 문서 목록의 HWP·HWPX 마다 한 곳을 고쳐(`insert`·`delete`·`split`·`cell`) 원래 형식으로 저장한 뒤, 고치지 않은 문단의 글자 수·글자 위치·글자 모양 경계·컨트롤·필드·줄 정보가 바뀐 곳을 센다. HWP3 은 건너뛴다(알려진 한계). `HWPRO_RT_OUT=<폴더>` 면 저장본을 남긴다(한/글로 쪽 수 견주기) |
 
 `cargoenv.sh` 는 deepRFP 도구의 Rust 를 쓰는 환경 변수다. 빌드 스크립트(`scripts/build-engine-pc.sh`)가 엔진 소스를 되돌리면 `examples/` 의 이 파일들도 지워지니 다시 복사한다.
