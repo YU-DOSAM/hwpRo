@@ -880,3 +880,25 @@ test('한컴에서 표 틀째 복사한 큰 그림을 붙이면 표(글자처럼
     rmSync(join(E2E_DOCS, name), { force: true });
   }
 });
+
+test('한/글 변경 추적이 켜진 문서는 읽기 전용으로 열리고, 안내가 뜨며, 쳐도 파일이 그대로다', async ({ page }) => {
+  // 전수 점검(2026-12-03): 엔진이 변경 추적 문서를 저장하면 고치지 않아도 한/글이 열다 멈춘다 → 보기만 (사용자 결정)
+  const name = '변경추적.hwp';
+  copyFileSync(new URL('../fixtures/samples/issue5169_viewtext_changetracking.hwp', import.meta.url), join(E2E_DOCS, name));
+  try {
+    const before = disk(name);
+    await page.reload();
+    await open(page, name);
+    await expect(status(page)).toHaveAttribute('data-state', 'readonly');
+    await expect(status(page)).toHaveText('읽기 전용');
+    await expect(status(page)).toHaveAttribute('title', /한\/글에서 변경 추적을 끄고/);
+    await expect(page.getByText('변경 추적이 켜진 문서라 보기만 됩니다.').first()).toBeVisible();
+    await type(page, '가나다');
+    await page.waitForTimeout(4_000); // 자동 저장(2초)이 돌 만큼
+    expect(disk(name)).toEqual(before);
+    expect(backups(name)).toEqual([]);
+    await expect(status(page)).toHaveAttribute('data-state', 'readonly');
+  } finally {
+    rmSync(join(E2E_DOCS, name), { force: true });
+  }
+});

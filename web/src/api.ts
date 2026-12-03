@@ -94,6 +94,7 @@ export async function readDoc(path: string) {
     bytes: new Uint8Array(await res.arrayBuffer()),
     etag: res.headers.get('etag') ?? '',
     suspect: suspect ? (JSON.parse(suspect) as Suspect) : null,
+    tracked: res.headers.get('x-hwpro-tracked') === '1', // 한/글 변경 추적이 켜진 문서 → 보기만
   };
 }
 

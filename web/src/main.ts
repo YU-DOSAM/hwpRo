@@ -472,6 +472,7 @@ interface OpenDoc {
   convertsHml: boolean;
   etag: string;                    // 디스크 파일의 마지막 etag (대표가 되면 이것으로 이어서 저장)
   suspect: Suspect | null;
+  tracked: boolean;                // 한/글 변경 추적이 켜진 HWP: 저장하면 한/글이 못 열어 보기만 한다 (사용자 결정 2026-12-03)
   live: LiveSession | null;        // 방에 못 들어가면 null → 종전처럼 혼자 쓰기
   mode: 'none' | 'edit' | 'watch';
   epoch: number;                   // 편집기 문서 세대 (편집기 안에서 다른 문서를 열면 바뀐다)
@@ -494,6 +495,7 @@ interface OpenDoc {
 }
 let doc: OpenDoc | null = null;
 
+const TRACKED_NOTICE = '변경 추적이 켜진 문서라 보기만 됩니다. 한/글에서 변경 추적을 끄고(변경 내용 적용) 저장한 뒤 다시 가져오세요.';
 const HML_NOTICE = '이 문서는 한컴 XML(HML) 형식입니다. 고치면 HWP 형식으로 저장합니다. 저장 전 원본은 백업 폴더에 남습니다.';
 const exportAs = (editor: RhwpEditor, format: OpenDoc['format']) =>
   format === 'hwpx' ? editor.exportHwpx() : format === 'hml' ? editor.exportHml() : editor.exportHwp();
@@ -606,7 +608,7 @@ async function openDocNow(path: string) {
     // 단, HML로 다시 저장하면 빠지는 내용(머리말·그림 등)이 있으면 HWP로 바꿔 저장한다 (사용자 결정 2026-10-28, 선택 A)
     const format = opened.format === 'hml' && !(await editor.getHmlSaveState()).hmlSavable ? 'hwp' : opened.format;
     const d: OpenDoc = {
-      path, name, format, convertsHml: opened.format === 'hml' && format === 'hwp', etag: file.etag, suspect: file.suspect,
+      path, name, format, convertsHml: opened.format === 'hml' && format === 'hwp', etag: file.etag, suspect: file.suspect, tracked: file.tracked,
       live: null, mode: 'none', epoch: opened.documentEpoch, rev: 0, wantRev: 0, loading: false, co: null,
       notice: null, chain: Promise.resolve(),
       opsOk: opened.format !== 'hml' && !!(await studio())?.rebase, checkedEtag: null, cursorSent: '', touched: false, checkpointWanted: false,
@@ -616,6 +618,7 @@ async function openDocNow(path: string) {
     currentPath = path;
     ui.docName.textContent = name;
     showDocCard(d);
+    if (d.tracked) say(TRACKED_NOTICE, 'warn');
     ui.closeDoc.hidden = false;
     ui.placeholder.hidden = true;
     const live = new LiveSession(path, {
@@ -674,8 +677,8 @@ async function applyRoom(d: OpenDoc) {
   if (doc !== d) return;
   const state = d.live?.state ?? null;
   if (state) d.wantRev = Math.max(d.wantRev, state.rev);
-  // 편집자는 모두 함께 고친다. 열람자는 보기만. HML 원본은 대표만 고친다
-  const editing = !readOnly && (!d.live || d.opsOk || d.live.isSaver);
+  // 편집자는 모두 함께 고친다. 열람자와 변경 추적 문서는 보기만. HML 원본은 대표만 고친다
+  const editing = !readOnly && !d.tracked && (!d.live || d.opsOk || d.live.isSaver);
   if (editing && d.mode !== 'edit') await startEditing(d);
   else if (!editing && d.mode !== 'watch') await startWatching(d);
   else if (d.mode === 'watch') await catchUp(d); // 다시 연결되면 첫 상태의 번호로 놓친 변경을 따라잡는다
@@ -739,8 +742,9 @@ async function startWatching(d: OpenDoc) {
   await setWatching(editor, true);
   ui.confirm.hidden = ui.reload.hidden = ui.overwrite.hidden = true;
   ui.status.hidden = false;
-  ui.status.dataset.state = readOnly ? 'readonly' : 'watching';
-  ui.status.textContent = readOnly ? '읽기 전용' : '보기 전용';
+  ui.status.dataset.state = readOnly || d.tracked ? 'readonly' : 'watching';
+  ui.status.textContent = readOnly || d.tracked ? '읽기 전용' : '보기 전용';
+  ui.status.title = d.tracked ? TRACKED_NOTICE : '';
   await catchUp(d);
 }
 

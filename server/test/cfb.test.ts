@@ -1,7 +1,7 @@
 // HWP(CFB) 파일 끝 잘림 판단이 온전한 파일은 통과시키고 잘린 파일은 잡는지 확인한다 (체크리스트 [75])
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { cfbTruncated } from '../src/cfb.ts';
+import { cfbTruncated, hwpFileFlags, hwpTracksChanges } from '../src/cfb.ts';
 import { loadEngine } from '../src/engine.ts';
 import { fixtureUrl } from './helpers.ts';
 
@@ -37,5 +37,24 @@ describe('HWP 파일 끝 잘림 판단', () => {
   it('CFB가 아닌 파일(HWPX·HWP3·빈 파일)은 판단하지 않는다', () => {
     for (const [, bytes] of list('samples', /^(SO-SUEOP\.hwp|SO-SUEOP\.hwpx|broken\.hwp)$/)) expect(cfbTruncated(bytes)).toBe(false);
     expect(cfbTruncated(new Uint8Array(0))).toBe(false);
+  });
+});
+
+// 한/글 변경 추적이 켜진 문서는 보기만 한다 (사용자 결정 2026-12-03). 파일 머리 비트는 HWP 537건에서 olefile 판독과 같았다
+describe('HWP 파일 머리 속성 비트', () => {
+  it('변경 추적 문서(비트 14)를 알아본다', () => {
+    const [[, bytes]] = list('samples', /^issue5169_viewtext_changetracking\.hwp$/);
+    expect(hwpFileFlags(bytes)).toBe(0x4001);
+    expect(hwpTracksChanges(bytes)).toBe(true);
+  });
+  it.each(hwp5.filter(([f]) => !f.startsWith('issue5169')))('%s: 압축 비트만 서 있고 변경 추적이 아니다', (_f, bytes) => {
+    expect(hwpFileFlags(bytes)).toBe(1);
+    expect(hwpTracksChanges(bytes)).toBe(false);
+  });
+  it('HWP5 가 아니면(HWP3·HWPX·잘못된 파일·잘린 파일) null', () => {
+    for (const [, bytes] of list('samples', /^(SO-SUEOP\.hwp|SO-SUEOP\.hwpx|broken\.hwp)$/)) expect(hwpFileFlags(bytes)).toBeNull();
+    expect(hwpFileFlags(new Uint8Array(0))).toBeNull();
+    const [[, bytes]] = list('samples', /^footnote-01\.hwp$/);
+    expect(hwpFileFlags(bytes.slice(0, 1024))).toBeNull();
   });
 });
