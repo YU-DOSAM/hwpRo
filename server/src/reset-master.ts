@@ -63,13 +63,13 @@ async function main(): Promise<number> {
   console.log('hwpRo 마스터 비밀번호 재설정');
   console.log(`작업 폴더의 회원 파일: ${config.usersFile}`);
   if (!(await stopServer())) {
-    console.error('[오류] 서버가 꺼지지 않았습니다. "hwpRo 서버" 창을 직접 닫은 뒤 다시 실행하세요.');
+    console.error('[오류] 서버가 꺼지지 않았습니다. 시작 메뉴의 "hwpRo 끄기"로 끈 뒤(run.bat 으로 쓰면 "hwpRo 서버" 창을 닫은 뒤) 다시 실행하세요.');
     return 1;
   }
   const auth = new Auth(config);
   await auth.init();
   if (auth.needsSetup()) {
-    console.error('[안내] 마스터가 아직 없습니다. run.bat으로 켜면 처음 설정 화면에서 비밀번호를 정할 수 있습니다.');
+    console.error('[안내] 마스터가 아직 없습니다. hwpRo를 켜면(바탕화면 hwpRo 아이콘, 또는 run.bat) 처음 설정 화면에서 비밀번호를 정할 수 있습니다.');
     return 1;
   }
   console.log('새 비밀번호를 입력하세요. 8자 이상이고, 입력한 글자는 화면에 보이지 않습니다.');

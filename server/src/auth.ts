@@ -186,7 +186,7 @@ export class Auth {
   resetMasterPassword(password: string) {
     return this.serialize(async () => {
       const master = this.users.get(keyOf(MASTER_ID));
-      if (!master) throw new HttpError(404, 'NO_MASTER', '마스터가 아직 없습니다. run.bat으로 켜서 처음 설정을 하세요.');
+      if (!master) throw new HttpError(404, 'NO_MASTER', '마스터가 아직 없습니다. hwpRo를 켜서(바탕화면 hwpRo 아이콘, 또는 run.bat) 처음 설정을 하세요.');
       checkNewPassword(password);
       master.password = await hashPassword(password);
       master.mustChange = false;
