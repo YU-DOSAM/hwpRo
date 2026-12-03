@@ -230,7 +230,8 @@ export class DocStore {
     } catch (e) {
       await rm(tmp, { force: true });
       if (e instanceof HttpError) throw e;
-      throw new HttpError(500, 'WRITE_FAILED', `파일을 쓰지 못했습니다. 다른 프로그램이 파일을 열고 있는지 확인하세요. (${(e as Error).message})`);
+      // 글에 임시 파일 이름(시도마다 다름)을 넣지 않는다. 자동 저장이 다시 시도할 때마다 알림이 새로 쌓인다
+      throw new HttpError(500, 'WRITE_FAILED', `파일을 쓰지 못했습니다. 다른 프로그램(한컴오피스 등)이 이 문서를 열고 있으면 닫아 주세요. 닫으면 저절로 다시 저장합니다. (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`);
     }
   }
 }

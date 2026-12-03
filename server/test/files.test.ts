@@ -237,6 +237,17 @@ describe('쓰기', () => {
     expect(readdirSync(config.docsRoot).filter((n) => n.endsWith('.tmp'))).toEqual([]);
   });
 
+  // 한/글이 파일을 열고 있으면 자동 저장이 5초마다 다시 시도한다. 글에 임시 파일 이름이 들어가면 시도마다 알림이 새로 쌓인다
+  it('파일이 잠겨 쓰지 못하면 다시 시도해도 같은 글(오류 코드만, 임시 파일 경로 없이)을 낸다', async () => {
+    const before = onDisk();
+    store.beforeRename = () => { throw Object.assign(new Error(`EPERM: operation not permitted, rename '${join(config.docsRoot, '.x.hwpro-1234abcd.tmp')}'`), { code: 'EPERM' }); };
+    const fail = () => store.write(FILE, edited(before), { ifMatch: etagOf(before) }).then(() => '', (e: Error) => e.message);
+    const [a, b] = [await fail(), await fail()];
+    expect(a).toBe(b);
+    expect(a).toContain('(EPERM)');
+    expect(a).not.toContain('.tmp');
+  });
+
   // 어느 요청이 먼저 잠금을 잡을지는 경로 확인(비동기)의 완료 순서에 달려 있다. 순서는 보지 않고 결과만 본다
   it('같은 파일에 동시에 들어온 저장은 하나씩 처리된다 (하나는 저장, 다른 하나는 409)', async () => {
     const before = onDisk();
