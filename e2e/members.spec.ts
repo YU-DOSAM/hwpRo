@@ -70,6 +70,12 @@ test('로그인하지 않으면 로그인 창만 보이고, 틀린 비밀번호�
   await expect(page.locator('#form-login .error')).toHaveText('아이디 또는 비밀번호가 맞지 않습니다.');
   await expect(page.locator('#files button.open')).toHaveCount(0);
   await expect(page.locator('#form-setup')).toBeHidden();
+  // 마스터 PC 로그인 창에는 마스터 비밀번호를 잊었을 때 갈 길이, 회원 출입구에는 '마스터에게 문의'만 보인다
+  await expect(page.locator('#login-hint')).toContainText('마스터 비밀번호 재설정');
+  const member = await stranger(browser);
+  await member.goto('/');
+  await expect(member.locator('#login-hint')).toHaveText('아이디나 비밀번호를 모르면 마스터에게 문의하세요.');
+  await member.context().close();
   await page.context().close();
 });
 

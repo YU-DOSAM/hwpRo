@@ -88,6 +88,11 @@ export async function ensureSignedIn(notice = ''): Promise<User> {
       return (await setupMaster(text(data, 'password'))).user;
     });
   }
+  // 마스터 PC(마스터 출입구)에서는 마스터가 비밀번호를 잊었을 때 갈 길을 알린다
+  if (status.local) {
+    (document.getElementById('login-hint') as HTMLElement).textContent =
+      '마스터 비밀번호를 잊었으면 이 PC의 시작 메뉴 › hwpRo › 마스터 비밀번호 재설정(run.bat 으로 쓰면 reset-master.bat)을 실행하세요. 회원은 마스터에게 문의하세요.';
+  }
   if (!user) ({ user, password } = await loginForm(notice));
   if (user!.mustChange) user = await changePasswordForm({ current: password, forced: true });
   return user!;
