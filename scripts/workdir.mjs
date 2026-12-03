@@ -10,7 +10,9 @@ export const workDirOf = (env = process.env) =>
 // 설치 파일 결과물(install/release-dir.mjs), 실문서 시험 자료(server/test/helpers.ts), 이 정리를 부르는 clean-work.bat. 이 밖의 것은 hwpRo가 만든 것이 아니다
 // (2026-12-02: release·fixtures-private·logs 가 빠져 있어 정리하면 휴지통 폴더로 옮겨질 뻔했다)
 export const KNOWN = ['hwpRo-docs', 'backups', 'trash', 'hwpRoBackup', 'engine-src', 'ms-playwright', 'state.json', 'users.json', 'sessions.json', 'audit.log',
-  'logs', 'release', 'fixtures-private', 'clean-work.bat'];
+  'logs', 'release', 'fixtures-private', 'clean-work.bat',
+  // 사내 소개서(pptx)와 그 화면 그림·생성 스크립트(e2e/deck-shots.spec.ts). 회사 샘플 문서가 들어 있어 공개 저장소 밖에 둔다
+  'deck'];
 // 공개 전환 때 뜬 옛 저장소 전체 이력 백업(GitHub 에는 더 없다). 남긴다
 const isKnown = (name) => KNOWN.includes(name) || /^hwpRo-full-history-\d{8}\.bundle$/.test(name);
 // 백업에 담는 것: 문서와 회원·기록. 로그인 세션·저장 전 백업·휴지통은 담지 않는다
