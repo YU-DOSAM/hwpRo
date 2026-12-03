@@ -11,7 +11,7 @@ import { E2E_LAN_URL } from './workdir.ts';
 test.skip(!process.env.HWPRO_MANUAL_SHOTS, '설명서 그림은 npm run manual:shots 로만 만든다');
 
 const OUT = fileURLToPath(new URL('../manual/images/', import.meta.url));
-const VIEW = { width: 1280, height: 800 };
+const VIEW = { width: 1600, height: 900 };
 type Box = { x: number; y: number; width: number; height: number };
 
 const ready = (page: Page) => expect(page.locator('body')).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
@@ -150,7 +150,7 @@ test('사용 설명서 그림', async ({ page, browser }) => {
     const status = await bar('#status-bar, .status-bar');
     if (status) {
       await mark(page, [[status, 1]]);
-      await shot(page, '24-editor-statusbar', { x: ed.x - 16, y: status.y - 16, width: ed.width + 16, height: status.height + 20 }, 0);
+      await shot(page, '24-editor-statusbar', { x: ed.x - 16, y: status.y - 26, width: ed.width + 16, height: status.height + 26 }, 0);
     }
   });
 
@@ -353,7 +353,7 @@ test('사용 설명서 그림', async ({ page, browser }) => {
     await expect(peer).toBeVisible({ timeout: 10_000 });
     const pb = await box(peer);
     await mark(m, [[pb, 1]]);
-    await shot(m, '11-peer-tag', { x: Math.max(med.x, pb.x - 60), y: pb.y - 50, width: 720, height: 170 }, 0);
+    await shot(m, '11-peer-tag', { x: med.x, y: pb.y - 34, width: med.width, height: 150 }, 0);
     // 편집자가 마스터가 고치는 칸을 고치려 하면 막힌다
     await m.mouse.click(med.x + med.width / 2, med.y + 392);
     await m.keyboard.type('가');
