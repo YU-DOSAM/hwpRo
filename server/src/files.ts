@@ -5,13 +5,16 @@ import { basename, dirname, extname, join, relative } from 'node:path';
 import type { Config } from './config.ts';
 import { cfbTruncated, hwpTracksChanges } from './cfb.ts';
 import { loadEngine } from './engine.ts';
+import { hwpxTracksChanges } from './hwpx.ts';
 import { HttpError, isDocName, resolveInRoot } from './paths.ts';
 
 // size·mtime: 문서의 크기(바이트)와 고친 때(ms). 목록에 '3일 전'으로 보인다
 export interface Entry { name: string; path: string; kind: 'dir' | 'file'; size?: number; mtime?: number }
 interface Known { size: number; pages: number }
 
-const TRACKED_MESSAGE = '변경 추적이 켜진 문서라 보기만 됩니다. 한/글에서 변경 추적을 끄고(변경 내용 적용) 저장한 뒤 다시 가져오세요.';
+const TRACKED_MESSAGE = '변경 추적이 켜진 문서라 보기만 됩니다. hwpRo 화면에는 지운 글도 함께 보입니다. 한/글에서 변경 추적을 끄고(변경 내용 적용) 저장한 뒤 다시 가져오세요.';
+// 한/글 변경 추적 문서: HWP 는 저장본을 한/글이 열다 멈추고, HWPX 는 변경 기록이 사라지며 지운 글이 되살아난다 → 보기만
+const tracksChanges = (bytes: Uint8Array) => hwpTracksChanges(bytes) || hwpxTracksChanges(bytes);
 
 export const etagOf = (bytes: Uint8Array) => `"${createHash('sha256').update(bytes).digest('hex')}"`;
 
@@ -161,15 +164,15 @@ export class DocStore {
       ? { before: before ?? null, now: { size: bytes.length, pages }, ...(cut ? { cut: true } : {}) }
       : null;
     if (!suspect) await this.remember(real, { size: bytes.length, pages });
-    return { bytes, etag: etagOf(bytes), pages, suspect, tracked: hwpTracksChanges(bytes) };
+    return { bytes, etag: etagOf(bytes), pages, suspect, tracked: tracksChanges(bytes) };
   }
 
   async write(path: string, bytes: Uint8Array, opts: { ifMatch?: string; force?: boolean; confirm?: boolean }) {
     const real = await resolveInRoot(this.config.docsRoot, path, 'file');
     return this.serialize(real, async () => {
       const current = new Uint8Array(await readFile(real));
-      // 변경 추적이 켜진 HWP 는 엔진이 저장하면 한/글이 열다 멈춘다(고치지 않고 저장해도, 2026-12-03 확인). 덮어쓰기로도 못 넘긴다
-      if (hwpTracksChanges(current)) throw new HttpError(403, 'TRACKED', TRACKED_MESSAGE);
+      // 변경 추적 문서는 고치지 않고 저장해도 망가진다(HWP 2026-12-03, HWPX 2026-12-04 확인). 덮어쓰기로도 못 넘긴다
+      if (tracksChanges(current)) throw new HttpError(403, 'TRACKED', TRACKED_MESSAGE);
       const currentEtag = etagOf(current);
       if (!opts.force) {
         if (!opts.ifMatch) throw new HttpError(428, 'IF_MATCH_REQUIRED', 'If-Match 헤더가 필요합니다.');

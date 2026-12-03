@@ -495,7 +495,7 @@ interface OpenDoc {
 }
 let doc: OpenDoc | null = null;
 
-const TRACKED_NOTICE = '변경 추적이 켜진 문서라 보기만 됩니다. 한/글에서 변경 추적을 끄고(변경 내용 적용) 저장한 뒤 다시 가져오세요.';
+const TRACKED_NOTICE = '변경 추적이 켜진 문서라 보기만 됩니다. hwpRo 화면에는 지운 글도 함께 보입니다. 한/글에서 변경 추적을 끄고(변경 내용 적용) 저장한 뒤 다시 가져오세요.';
 const HML_NOTICE = '이 문서는 한컴 XML(HML) 형식입니다. 고치면 HWP 형식으로 저장합니다. 저장 전 원본은 백업 폴더에 남습니다.';
 const exportAs = (editor: RhwpEditor, format: OpenDoc['format']) =>
   format === 'hwpx' ? editor.exportHwpx() : format === 'hml' ? editor.exportHml() : editor.exportHwp();

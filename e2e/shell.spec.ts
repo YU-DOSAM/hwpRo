@@ -881,10 +881,9 @@ test('한컴에서 표 틀째 복사한 큰 그림을 붙이면 표(글자처럼
   }
 });
 
-test('한/글 변경 추적이 켜진 문서는 읽기 전용으로 열리고, 안내가 뜨며, 쳐도 파일이 그대로다', async ({ page }) => {
-  // 전수 점검(2026-12-03): 엔진이 변경 추적 문서를 저장하면 고치지 않아도 한/글이 열다 멈춘다 → 보기만 (사용자 결정)
-  const name = '변경추적.hwp';
-  copyFileSync(new URL('../fixtures/samples/issue5169_viewtext_changetracking.hwp', import.meta.url), join(E2E_DOCS, name));
+for (const [name, sample] of [['변경추적.hwp', 'issue5169_viewtext_changetracking.hwp'], ['변경추적.hwpx', 'issue5169_changetracking.hwpx']]) test(`한/글 변경 추적이 켜진 문서는 읽기 전용으로 열리고, 안내가 뜨며, 쳐도 파일이 그대로다: ${name}`, async ({ page }) => {
+  // 전수 점검: 엔진이 변경 추적 문서를 저장하면 고치지 않아도 HWP 는 한/글이 열다 멈추고(2026-12-03), HWPX 는 변경 기록이 사라지며 지운 글이 되살아난다(2026-12-04) → 보기만 (사용자 결정)
+  copyFileSync(new URL(`../fixtures/samples/${sample}`, import.meta.url), join(E2E_DOCS, name));
   try {
     const before = disk(name);
     await page.reload();

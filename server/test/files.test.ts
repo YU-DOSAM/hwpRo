@@ -11,6 +11,7 @@ let config: Config;
 let store: DocStore;
 const FILE = 'footnote-01.hwp';
 const TRACKED = 'issue5169_viewtext_changetracking.hwp'; // 한/글 변경 추적이 켜진 문서
+const TRACKED_X = 'issue5169_changetracking.hwpx'; // 같은 문서를 한/글이 변경 기록째 HWPX 로 저장한 것
 const onDisk = () => new Uint8Array(readFileSync(join(config.docsRoot, FILE)));
 
 // 엔진으로 문서를 열어 셋째 문단("개념") 앞에 글자를 넣고 HWP로 내보낸다. 첫 문단은 길이가 0이라 넣은 글자가 쪽 텍스트에 나오지 않는다
@@ -101,9 +102,11 @@ describe('읽기', () => {
     const doc = await store.read(FILE);
     expect(doc.suspect).toMatchObject({ before: null, now: { pages: 1 }, cut: true });
   });
-  it('변경 추적 문서는 tracked 로 알리고, 보통 문서는 아니다', async () => {
-    writeFileSync(join(config.docsRoot, TRACKED), readFileSync(fixture(TRACKED)));
-    expect((await store.read(TRACKED)).tracked).toBe(true);
+  it('변경 추적 문서(HWP·HWPX)는 tracked 로 알리고, 보통 문서는 아니다', async () => {
+    for (const name of [TRACKED, TRACKED_X]) {
+      writeFileSync(join(config.docsRoot, name), readFileSync(fixture(name)));
+      expect((await store.read(name)).tracked).toBe(true);
+    }
     expect((await store.read(FILE)).tracked).toBe(false);
   });
   it('온전한 파일을 처음 열면 의심하지 않는다', async () => {
@@ -161,15 +164,15 @@ describe('쓰기', () => {
     expect(onDisk()).toEqual(before);
   });
 
-  it('변경 추적 문서는 덮어쓰기·확인으로도 저장하지 않는다 (403, 파일 그대로)', async () => {
-    const before = new Uint8Array(readFileSync(fixture(TRACKED)));
-    writeFileSync(join(config.docsRoot, TRACKED), before);
+  it.each([TRACKED, TRACKED_X])('변경 추적 문서는 덮어쓰기·확인으로도 저장하지 않는다 (403, 파일 그대로): %s', async (name) => {
+    const before = new Uint8Array(readFileSync(fixture(name)));
+    writeFileSync(join(config.docsRoot, name), before);
     const doc = new (loadEngine().HwpDocument)(before);
-    const out = doc.exportHwp();
+    const out = name.endsWith('.hwpx') ? doc.exportHwpx() : doc.exportHwp();
     doc.free();
-    await expect(store.write(TRACKED, out, { ifMatch: etagOf(before) })).rejects.toMatchObject({ status: 403, code: 'TRACKED' });
-    await expect(store.write(TRACKED, out, { force: true, confirm: true })).rejects.toMatchObject({ status: 403, code: 'TRACKED' });
-    expect(new Uint8Array(readFileSync(join(config.docsRoot, TRACKED)))).toEqual(before);
+    await expect(store.write(name, out, { ifMatch: etagOf(before) })).rejects.toMatchObject({ status: 403, code: 'TRACKED' });
+    await expect(store.write(name, out, { force: true, confirm: true })).rejects.toMatchObject({ status: 403, code: 'TRACKED' });
+    expect(new Uint8Array(readFileSync(join(config.docsRoot, name)))).toEqual(before);
   });
 
   it('정상 저장: 내용이 바뀌고, 새 ETag를 돌려주고, 백업이 생긴다', async () => {

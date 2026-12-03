@@ -21,6 +21,7 @@
 | `hml-law-center-like.hml` | 2 | 법제처 배포 HML 고시 문서와 같은 구조(목차 → 구역 정의+글 뒤 QR 그림 → 머리말 표·꼬리말 표(로고 그림, "- 쪽 / 전체 -") → 본문, 그림 데이터는 TAIL에 Base64)를 `formatting_table.hml` 위에 만든 것. 실제 기관 문서는 넣지 않는다. 엔진 테스트 `hwpro_hml_header_footer_picture.rs`와 같은 구조다 |
 | `exam_science.hwp` | 4 | 시험지. 구역 끝에 바탕쪽 4개(마지막 쪽·임의 쪽). 고쳐 저장해도 바탕쪽이 빠지지 않는지 시험(엔진 패치 0039, `save-keep.test.ts`). 원본 rhwp 저장소 `samples/exam_science.hwp` |
 | `issue5169_viewtext_changetracking.hwp` | 18 | 한/글 변경 추적이 켜진 문서(파일 머리 비트 14). 읽기 전용으로 열고 저장을 막는지 시험(`cfb.test.ts`·`files.test.ts`·E2E). 원본 rhwp 저장소 `samples/issue5169_viewtext_changetracking.hwp` |
+| `issue5169_changetracking.hwpx` | 18 | 위 문서의 사본을 한/글 2024 로 HWPX 저장한 것(변경 기록 229개, 넣기·지우기 표시). HWPX 변경 기록 판별·읽기 전용 시험(`hwpx.test.ts`·`files.test.ts`·E2E). 한/글은 6쪽으로 보인다(지운 글 숨김) |
 | `eq-002.hwp` | 1 | 구역 첫 문단이 구역·단 정의 뒤 자동번호로 시작한다. 고쳐 저장해도 번호 뒤 공백이 늘지 않는지 시험(엔진 패치 0038). 원본 rhwp 저장소 `samples/eq-002.hwp` |
 
 실제 기관 문서는 여기에 넣지 않는다.
