@@ -68,6 +68,17 @@ describe('로그인', () => {
     clock += 5 * 60 * 1000 + 1;
     expect((await auth.login('Master', MASTER_PW)).user.id).toBe(MASTER_ID);
   });
+  it('잠금은 아이디+곳(IP) 단위: 한 곳에서 5번 틀려도 다른 곳의 같은 아이디, 그곳의 다른 아이디는 그대로 들어온다', async () => {
+    await auth.setupMaster(MASTER_PW);
+    const { tempPassword } = await auth.create('Master', { id: 'kim', name: '김철수', role: 'editor' });
+    for (let i = 0; i < 5; i++) await auth.login('kim', 'wrong-pass', '203.0.113.9').catch(() => {});
+    await expect(auth.login('kim', tempPassword, '203.0.113.9')).rejects.toMatchObject({ code: 'LOCKED' });
+    expect((await auth.login('kim', tempPassword, '192.168.0.20')).user.id).toBe('kim');
+    expect((await auth.login('Master', MASTER_PW, '203.0.113.9')).user.id).toBe(MASTER_ID);
+    // 초기화하면 모든 곳의 잠금이 풀린다
+    const { tempPassword: next } = await auth.resetPassword('Master', 'kim');
+    expect((await auth.login('kim', next, '203.0.113.9')).user.id).toBe('kim');
+  });
   it('세션은 7일 뒤 끝나고, 로그아웃하면 바로 끝난다', async () => {
     const sid = await withMaster();
     expect(auth.userForSession(sid)?.id).toBe(MASTER_ID);

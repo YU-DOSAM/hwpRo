@@ -14,8 +14,8 @@ export const ROLES: Role[] = ['master', 'editor', 'viewer'];
 
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;   // 로그인 유지 기간
 const TEMP_PASSWORD_MS = 7 * 24 * 60 * 60 * 1000; // 임시 비밀번호 유효 기간 (사용자 결정 2026-10-27)
-const MAX_FAILS = 5;                            // 이만큼 틀리면
-const LOCK_MS = 5 * 60 * 1000;                  // 이 시간 동안 잠근다
+const MAX_FAILS = 5;                            // 한 곳(IP)에서 한 아이디로 이만큼 틀리면
+const LOCK_MS = 5 * 60 * 1000;                  // 그곳에서 그 아이디를 이 시간 동안 잠근다
 const MIN_PASSWORD = 8;
 const SCRYPT = { N: 16384, r: 8, p: 1, len: 32 };
 
@@ -30,8 +30,6 @@ interface StoredUser {
   memo?: string;
   createdAt: number;
   lastLoginAt?: number;
-  failCount: number;
-  lockedUntil?: number;
 }
 
 export interface PublicUser {
@@ -96,6 +94,9 @@ export class Auth {
   private now: () => number;
   private users = new Map<string, StoredUser>();          // 키: 소문자 아이디
   private sessions = new Map<string, { user: string; expiresAt: number }>(); // 키: 세션 ID의 해시
+  // 로그인 잠금은 아이디+접속한 곳(IP) 단위다. 바깥 사람이 남의 아이디를 일부러 틀려도 그 사람의 곳에서만 잠기고, 본인은 제 곳에서 그대로 들어온다
+  // (사용자 결정 2026-12-10). 메모리에만 둔다: 서버를 다시 켜면 풀린다. 키: '소문자 아이디|곳'
+  private locks = new Map<string, { fails: number; until?: number }>();
   private queue: Promise<unknown> = Promise.resolve();
   private dummyHash = '';
   // 같은 아이디로 다른 창·다른 PC에서 로그인해서 끊긴 세션(해시) → 이 기록을 지울 때. 끊긴 창에 이유를 알려 주려고 잠시 둔다
@@ -174,11 +175,16 @@ export class Auth {
       checkNewPassword(password);
       this.users.set(keyOf(MASTER_ID), {
         id: MASTER_ID, name: '마스터', role: 'master', status: 'active',
-        password: await hashPassword(password), mustChange: false, createdAt: this.now(), failCount: 0,
+        password: await hashPassword(password), mustChange: false, createdAt: this.now(),
       });
       await this.saveUsers();
       await this.audit(MASTER_ID, 'setup');
     });
+  }
+
+  // 그 아이디의 잠금을 모든 곳에서 푼다(비밀번호 재설정·초기화)
+  private unlock(id: string) {
+    for (const k of this.locks.keys()) if (k.startsWith(`${keyOf(id)}|`)) this.locks.delete(k);
   }
 
   // 마스터가 비밀번호를 잊었을 때 마스터 PC의 명령(reset-master)으로만 부른다. 회원 목록은 그대로 두고,
@@ -190,8 +196,7 @@ export class Auth {
       checkNewPassword(password);
       master.password = await hashPassword(password);
       master.mustChange = false;
-      master.failCount = 0;
-      master.lockedUntil = undefined;
+      this.unlock(MASTER_ID);
       this.dropSessionsOf(keyOf(MASTER_ID));
       await this.saveUsers();
       await this.saveSessions();
@@ -210,16 +215,18 @@ export class Auth {
         await this.audit(String(id ?? '').slice(0, 40), 'login-fail', { reason: 'unknown', from });
         throw invalid();
       }
-      if (user.lockedUntil && user.lockedUntil > this.now()) {
+      const lockKey = `${keyOf(user.id)}|${from}`;
+      const lock = this.locks.get(lockKey) ?? { fails: 0 };
+      if (lock.until && lock.until > this.now()) {
         throw new HttpError(429, 'LOCKED', '로그인 실패가 이어져 잠시 잠겼습니다. 5분 뒤에 다시 시도하세요.');
       }
       if (!(await verifyPassword(String(password ?? ''), user.password))) {
-        user.failCount += 1;
-        if (user.failCount >= MAX_FAILS) {
-          user.failCount = 0;
-          user.lockedUntil = this.now() + LOCK_MS;
+        lock.fails += 1;
+        if (lock.fails >= MAX_FAILS) {
+          lock.fails = 0;
+          lock.until = this.now() + LOCK_MS;
         }
-        await this.saveUsers();
+        this.locks.set(lockKey, lock);
         await this.audit(user.id, 'login-fail', { reason: 'password', from });
         throw invalid();
       }
@@ -231,8 +238,7 @@ export class Auth {
         await this.audit(user.id, 'login-fail', { reason: 'temp-expired', from });
         throw new HttpError(403, 'TEMP_EXPIRED', '임시 비밀번호의 기한(7일)이 지났습니다. 마스터에게 비밀번호 초기화를 요청하세요.');
       }
-      user.failCount = 0;
-      user.lockedUntil = undefined;
+      this.locks.delete(lockKey);
       user.lastLoginAt = this.now();
       // 한 아이디는 한 곳에서만 로그인한다(사용자 요청 2026-11-03). 다른 창·PC의 로그인은 끊고, 그 창에 이유를 알려 준다
       const before = [...this.sessions].filter(([, v]) => v.user === keyOf(user.id)).map(([k]) => k);
@@ -318,7 +324,7 @@ export class Auth {
       const user: StoredUser = {
         id, name, role: input.role, status: 'active', password: await hashPassword(temp), mustChange: true,
         tempExpiresAt: this.now() + TEMP_PASSWORD_MS, memo: String(input.memo ?? '').slice(0, 200) || undefined,
-        createdAt: this.now(), failCount: 0,
+        createdAt: this.now(),
       };
       this.users.set(keyOf(id), user);
       await this.saveUsers();
@@ -365,8 +371,7 @@ export class Auth {
       user.password = await hashPassword(temp);
       user.mustChange = true;
       user.tempExpiresAt = this.now() + TEMP_PASSWORD_MS;
-      user.failCount = 0;
-      user.lockedUntil = undefined;
+      this.unlock(user.id);
       this.dropSessionsOf(keyOf(user.id));
       await this.saveUsers();
       await this.saveSessions();
