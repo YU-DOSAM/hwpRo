@@ -71,7 +71,7 @@ Name: "{autodesktop}\hwpRo"; Filename: "{app}\hwpRo.exe"; Parameters: "--open"; 
 Name: "{commonstartup}\hwpRo"; Filename: "{app}\hwpRo.exe"; Parameters: "--start"; Flags: runminimized
 
 [Run]
-; 회원 출입구가 켜져 있고 인증서가 없으면 HTTPS 인증서를 준비한다(같은 PC 의 bujaRo 인증서가 맞으면 그것, 아니면 새로). 실패해도 http 로 켜진다 (docs/plan-https.md)
+; 회원 출입구가 켜져 있고 인증서가 없으면 HTTPS 인증서를 새로 만든다. 실패해도 http 로 켜진다 (docs/plan-https.md)
 Filename: "{app}\hwpRo.exe"; Parameters: "--cert-auto"; StatusMsg: "HTTPS 인증서를 준비하는 중..."; Flags: runasoriginaluser runhidden waituntilterminated
 Filename: "{app}\hwpRo.exe"; Parameters: "--open"; Description: "hwpRo 켜고 열기"; Flags: postinstall nowait runasoriginaluser runminimized skipifsilent
 ; 조용히 판을 올릴 때(/SILENT)는 열지 않고 켜기만

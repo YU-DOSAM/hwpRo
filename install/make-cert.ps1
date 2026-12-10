@@ -1,4 +1,4 @@
-﻿# hwpRo 회원 출입구 HTTPS 인증서 만들기: 사내 인증 기관(루트) 하나와, 그 기관이 서명한 서버 인증서를 만든다 (bujaRo install/make-cert.ps1 과 같은 방식)
+﻿# hwpRo 회원 출입구 HTTPS 인증서 만들기: 사내 인증 기관(루트) 하나와, 그 기관이 서명한 서버 인증서를 만든다
 #
 # hwpRo.exe --cert(시작 메뉴 › hwpRo › HTTPS 인증서)가 server/src/cert.ts 의 makeCert 로 부른다. 직접 돌릴 일은 없다
 #   -Names: 회원이 주소창에 치는 이름·IP 모두(이 PC 이름·사설 IP·공인 IP·도메인)

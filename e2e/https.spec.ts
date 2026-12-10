@@ -45,7 +45,7 @@ test.beforeAll(async () => {
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(cert, 'k.pem'), '-out', join(cert, 'c.pem'), '-days', '1', '-subj', '/CN=hwpRo e2e', '-addext', `subjectAltName=IP:${IP},IP:127.0.0.1,DNS:localhost`], { stdio: 'ignore' });
   execFileSync('openssl', ['pkcs12', '-export', '-inkey', join(cert, 'k.pem'), '-in', join(cert, 'c.pem'), '-out', join(cert, 'server.pfx'), '-passout', `pass:${PASS}`], { stdio: 'ignore' });
   execFileSync('openssl', ['x509', '-in', join(cert, 'c.pem'), '-outform', 'der', '-out', join(cert, 'hwpRo-root.cer')], { stdio: 'ignore' });
-  writeFileSync(join(cert, 'cert.json'), JSON.stringify({ pfx: 'server.pfx', ca: 'hwpRo-root.cer', passphrase: PASS, from: 'hwpRo' }));
+  writeFileSync(join(cert, 'cert.json'), JSON.stringify({ pfx: 'server.pfx', ca: 'hwpRo-root.cer', passphrase: PASS }));
   server = await startServer(loadConfig({ HWPRO_WORK_DIR: WORK, PORT: String(PORT), HWPRO_LAN_PORT: String(LAN_PORT) }));
   expect(server.lanTls).toBe(true);
   const setup = await api('/api/auth/setup', { password: 'e2e-master-pass' });

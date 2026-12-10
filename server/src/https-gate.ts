@@ -1,4 +1,4 @@
-// HTTPS 회원 출입구의 평문 처리: 같은 포트로 온 http 를 엿봐 /ca(사내 인증서 받기 안내)는 내주고 나머지는 https 로 돌려보낸다 (bujaRo https-sniff·ca-page 방식)
+// HTTPS 회원 출입구의 평문 처리: 같은 포트로 온 http 를 엿봐 /ca(사내 인증서 받기 안내)는 내주고 나머지는 https 로 돌려보낸다
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Server, Socket } from 'node:net';
@@ -26,7 +26,7 @@ ol { padding-left: 22px; margin: 4px 0; } li { margin: 2px 0; }
 <h2>아이폰·아이패드</h2>
 <ol><li>사파리로 이 쪽을 열고 위 단추를 누른 뒤 「허용」을 누릅니다.</li><li>설정 › 일반 › VPN 및 기기 관리 › 내려받은 프로파일 › 설치.</li><li>설정 › 일반 › 정보 › 인증서 신뢰 설정에서 방금 넣은 인증 기관을 켭니다.</li></ol>
 <a class="btn sub" href="${esc(httpsUrl)}">② 다 했으면 hwpRo 열기</a>
-<p>②가 경고 없이 열리면 끝입니다. 경고가 나오면 위 차례를 다시 보세요. 이미 bujaRo 사내 인증서를 넣은 기기라면 hwpRo 도 같은 인증서를 쓸 수 있어 바로 열릴 수 있습니다.</p>
+<p>②가 경고 없이 열리면 끝입니다. 경고가 나오면 위 차례를 다시 보세요.</p>
 </main></body></html>`;
 
 /** 평문 http 요청: /ca·/ca.cer 는 내주고, 나머지는 같은 주소의 https 로 301 */

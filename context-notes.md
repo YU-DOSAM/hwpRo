@@ -865,10 +865,9 @@
 - 사용자 결정. 인터넷 사용성 방안(Cloudflare Tunnel+Access, Tailscale, 초대 링크, 드라이브 동기화 폴더 등)을 보고, bujaRo 처럼 사설 인증서로 시작해 나중에 넓히기로 했다. 마스터 PC 는 지금 bujaRo 서버와 같지만 바뀔 수 있다 → bujaRo 인증서 함께 쓰기와 hwpRo 자체 인증서 두 길을 다 둔다.
 - 포트를 새로 열지 않는다. 8788 하나에서 첫 바이트로 TLS/평문을 가른다(bujaRo https-sniff). 방화벽 규칙·옛 즐겨찾기 그대로.
 - 인증서는 작업 폴더\cert. 서버가 로그인한 사람 권한이라 Program Files 엔 못 쓰고, 판 올리기에도 남는다. pfx 비밀번호는 cert.json 에(같은 PC·같은 폴더라 따로 숨겨도 얻는 것이 없다. bujaRo 도 설정 파일에 둔다).
-- bujaRo 인증서는 참조하지 않고 복사한다. bujaRo 가 지워져도 hwpRo 가 멈추지 않게. bujaRo 가 인증서를 다시 만들면 hwpRo 에서 다시 고른다.
-- bujaRo 설치 위치는 등록 정보(Uninstall 의 AppId {8F3C2A51-6B7E-4E0C-9C55-3A1F0B2D7E61}_is1 InstallLocation), 없으면 C:\bujaRo. 설정은 {app}\server\config.json 의 https.pfx·passphrase. 이 개발 PC 엔 bujaRo 가 깔려 있지 않아 실물 확인은 [수동].
 - 구현 메모. 인증서 이름(SAN)은 pfx 를 127.0.0.1 임의 포트에 잠깐 띄워 읽는다(bujaRo certNames). 바깥 이름은 서버가 켤 때 한 번 읽어 BAD_HOST 허용 목록에 더한다.
-- bujaRo 인증서를 자동으로 고르는 조건: 이 PC 의 첫 네트워크 IP(회원 안내문 주소)가 그 인증서에 들어 있을 때. 아니면 hwpRo 인증서를 새로 만든다.
+- 사용자 결정(2026-12-10, 1.0.10 배포 전). bujaRo 인증서 복사·함께 쓰기와 시작 메뉴의 bujaRo 고르기를 모두 뺐다. 「서로 연관짓지 말고 독립적으로」. hwpRo 는 늘 제 인증서를 만든다.
+- 사용자 질문: 마스터도 https 인가 → 아니다. 마스터는 http://127.0.0.1:8787 그대로(PC 밖으로 안 나가고, 브라우저가 localhost 를 안전한 주소로 본다. https 로 하면 마스터 PC 에도 인증서를 넣어야 해 얻는 것 없이 번거롭다).
 - E2E 는 기존 회원 시험을 http 로 둔다. http 사설 IP 에서만 나는 문제(crypto.subtle 없음, 2026-11-04)를 계속 잡으려고. HTTPS 는 e2e/https.spec 이 인증서를 넣은 서버를 따로 띄워 본다.
 - 받는 도중 브라우저가 끊은 요청(ECONNRESET 'aborted')은 server.log 에 남기지 않는다. HTTPS 에서 탭을 닫을 때 잦게 났다.
 - 남은 위험(사용자에게 알림): 바깥에서 남의 아이디를 5번 틀려 5분 잠글 수 있다. IP 제한으로 한 곳에서는 15분에 두 아이디 정도로 줄었다. 더 막으려면 계정 잠금을 '아이디+IP' 단위로 바꾸는 방법이 있다.

@@ -1,4 +1,4 @@
-// 회원 출입구 HTTPS: 인증서 읽기·bujaRo 인증서 찾기·복사, 같은 포트 평문 → https·/ca, 인증서 이름 허용, Secure 쿠키, IP별 로그인 제한 (docs/plan-https.md)
+// 회원 출입구 HTTPS: 인증서 읽기·만들기, 같은 포트 평문 → https·/ca, 인증서 이름 허용, Secure 쿠키, IP별 로그인 제한 (docs/plan-https.md)
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { certNames, findBujaroCert, loadTls, makeCert, useBujaroCert } from '../src/cert.ts';
+import { certNames, loadTls, makeCert } from '../src/cert.ts';
 import { startServer } from '../src/main.ts';
 import type { Config } from '../src/config.ts';
 import { raw, tempConfig, type RawResponse } from './helpers.ts';
@@ -51,51 +51,25 @@ describe('인증서 파일', () => {
   it('cert.json 이 없으면 null(http), 있는데 pfx 가 없으면 까닭을 밝혀 던진다', () => {
     const dir = mkdtempSync(join(tmpdir(), 'hwpro-cert-'));
     expect(loadTls(dir)).toBeNull();
-    writeFileSync(join(dir, 'cert.json'), JSON.stringify({ pfx: 'server.pfx', ca: 'x.cer', passphrase: 'p', from: 'hwpRo' }));
+    writeFileSync(join(dir, 'cert.json'), JSON.stringify({ pfx: 'server.pfx', ca: 'x.cer', passphrase: 'p' }));
     expect(() => loadTls(dir)).toThrow(/HTTPS 인증서.*읽지 못했습니다.*cert 폴더 이름을 바꿔/);
   });
 
-  it.skipIf(!HAS_OPENSSL)('bujaRo 인증서를 설정에서 찾아 복사하고, 이전 것은 「이전-…」 폴더로 옮긴다', async () => {
-    const base = mkdtempSync(join(tmpdir(), 'hwpro-bujaro-'));
-    const t = makeTestPfx(join(base, 'src'));
-    // bujaRo 설치 폴더 흉내: server\config.json 의 https.pfx 곁에 bujaRo-root.cer
-    const bujaro = join(base, 'bujaRo');
-    mkdirSync(join(bujaro, 'server'), { recursive: true });
-    mkdirSync(join(bujaro, 'cert'), { recursive: true });
-    writeFileSync(join(bujaro, 'cert', 'server.pfx'), readFileSync(t.pfx));
-    writeFileSync(join(bujaro, 'server', 'config.json'), `﻿${JSON.stringify({ port: 8443, https: { pfx: join(bujaro, 'cert', 'server.pfx'), passphrase: PASS, redirectFrom: 8780 } })}`);
-    process.env.HWPRO_BUJARO_DIR = bujaro;
-    try {
-      expect(findBujaroCert()).toBeNull(); // 인증 기관 파일이 없으면 쓰지 않는다
-      writeFileSync(join(bujaro, 'cert', 'bujaRo-root.cer'), readFileSync(t.cer));
-      const found = findBujaroCert()!;
-      expect(found).toMatchObject({ passphrase: PASS });
-      const dir = join(base, 'cert');
-      mkdirSync(dir);
-      writeFileSync(join(dir, 'cert.json'), '{"old":true}');
-      useBujaroCert(dir, found);
-      const tls = loadTls(dir)!;
-      expect(tls.from).toBe('bujaRo');
-      expect(tls.caFile?.endsWith('bujaRo-root.cer')).toBe(true);
-      expect(await certNames(tls.pfx, tls.passphrase)).toEqual(NAMES);
-      const old = readdirSync(dir).filter((f) => f.startsWith('이전-'));
-      expect(old).toHaveLength(1);
-      expect(readFileSync(join(dir, old[0], 'cert.json'), 'utf8')).toBe('{"old":true}');
-    } finally {
-      delete process.env.HWPRO_BUJARO_DIR;
-    }
-  });
-
-  it.skipIf(process.platform !== 'win32')('make-cert.ps1 로 hwpRo 인증서를 만들면 적은 이름이 모두 들어간다', async () => {
+  it.skipIf(process.platform !== 'win32')('make-cert.ps1 로 인증서를 만들면 적은 이름이 모두 들어가고, 다시 만들면 이전 것은 「이전-…」 폴더로 옮긴다', async () => {
     const dir = join(mkdtempSync(join(tmpdir(), 'hwpro-mk-')), 'cert');
     const script = fileURLToPath(new URL('../../install/make-cert.ps1', import.meta.url));
     await makeCert({ script, dir, names: ['localhost', '127.0.0.1', '203.0.113.9'] });
     const tls = loadTls(dir)!;
-    expect(tls.from).toBe('hwpRo');
     expect(existsSync(join(dir, 'hwpRo-root.cer'))).toBe(true);
     expect((await certNames(tls.pfx, tls.passphrase))?.sort()).toEqual(['127.0.0.1', '203.0.113.9', 'localhost']);
     expect(readdirSync(dir).some((f) => f.startsWith('만드는-중'))).toBe(false);
     await expect(makeCert({ script, dir, names: ['bad name'] })).rejects.toThrow(/쓸 수 없습니다/);
+    const first = readFileSync(join(dir, 'server.pfx'));
+    await makeCert({ script, dir, names: ['localhost'] });
+    const old = readdirSync(dir).filter((f) => f.startsWith('이전-'));
+    expect(old).toHaveLength(1);
+    expect(readFileSync(join(dir, old[0], 'server.pfx')).equals(first)).toBe(true);
+    expect(await certNames(loadTls(dir)!.pfx, loadTls(dir)!.passphrase)).toEqual(['localhost']);
   }, 60_000);
 });
 
@@ -111,7 +85,7 @@ describe.skipIf(!HAS_OPENSSL)('HTTPS 회원 출입구', () => {
   beforeAll(async () => {
     config = tempConfig({ lanPort: 0 });
     const t = makeTestPfx(join(config.certDir, 'src'));
-    writeFileSync(join(config.certDir, 'cert.json'), JSON.stringify({ pfx: 'src/server.pfx', ca: 'src/root.cer', passphrase: PASS, from: 'hwpRo' }));
+    writeFileSync(join(config.certDir, 'cert.json'), JSON.stringify({ pfx: 'src/server.pfx', ca: 'src/root.cer', passphrase: PASS }));
     expect(existsSync(t.pfx)).toBe(true);
     server = await startServer(config);
     local = (server.address() as AddressInfo).port;
