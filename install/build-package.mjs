@@ -107,6 +107,9 @@ const cmd = (title, lines) => ['@echo off', 'chcp 65001 >nul', `title ${title}`,
 writeFileSync(resolve(OUT, 'tools/backup.cmd'), cmd('hwpRo 지금 백업', ['"%~dp0..\\hwpRo.exe" --backup']));
 writeFileSync(resolve(OUT, 'tools/clean.cmd'), cmd('hwpRo 작업 폴더 정리', ['"%~dp0..\\hwpRo.exe" --clean']));
 writeFileSync(resolve(OUT, 'tools/reset-master.cmd'), cmd('hwpRo 마스터 비밀번호 재설정', ['"%~dp0..\\hwpRo.exe" --reset-master', 'echo.', 'echo hwpRo 를 다시 켭니다...', '"%~dp0..\\hwpRo.exe" --start']));
+// 회원 출입구 HTTPS 인증서(docs/plan-https.md). 인증서를 만드는 PowerShell 스크립트는 exe 가 tools 에서 찾는다
+writeFileSync(resolve(OUT, 'tools/cert.cmd'), cmd('hwpRo HTTPS 인증서', ['"%~dp0..\\hwpRo.exe" --cert']));
+cpSync(resolve(ROOT, 'install/make-cert.ps1'), resolve(OUT, 'tools/make-cert.ps1'));
 
 if (!DEBUG) rmSync(WORK, { recursive: true, force: true });
 console.log(`꾸러미 → ${OUT}`);

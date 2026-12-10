@@ -1,4 +1,4 @@
-// 설치판 hwpRo.exe 의 들머리. 서버(--serve)·창 없이 켜기(--start)·켜고 열기(--open, 기본)·끄기(--stop)와 관리 명령(--backup·--clean·--reset-master)을 고른다
+// 설치판 hwpRo.exe 의 들머리. 서버(--serve)·창 없이 켜기(--start)·켜고 열기(--open, 기본)·끄기(--stop)와 관리 명령(--backup·--clean·--reset-master·--cert)을 고른다
 // 설정(작업 폴더·포트)은 exe 곁의 settings.json(설치 파일이 쓴다). 환경 변수가 있으면 그것이 먼저다. install/build-package.mjs 가 묶는다
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync } from 'node:fs';
@@ -86,7 +86,23 @@ switch (mode) {
   case '--reset-master':
     await import('./reset-master.ts');
     break;
+  case '--cert':
+  case '--cert-auto': {
+    // 회원 출입구 HTTPS 인증서(시작 메뉴 › HTTPS 인증서 / 설치 때 자동). 바꿨고 서버가 켜져 있으면 다시 켜야 새 인증서를 쓴다
+    const { autoCert, certTool } = await import('./cert-tool.ts');
+    const script = join(__hwproRoot, 'tools', 'make-cert.ps1');
+    const changed = await (mode === '--cert' ? certTool(config, script) : autoCert(config, script)).catch((e: Error) => {
+      console.error(e.message);
+      if (mode === '--cert-auto') process.exit(0); // 설치는 막지 않는다(그 경우 http 로 켜진다)
+      process.exit(1);
+    });
+    if (changed && (await up())) {
+      console.log('hwpRo 를 다시 켭니다...');
+      if (!(await stop()) || !(await start())) { showLog(); process.exit(1); }
+    }
+    break;
+  }
   default:
-    console.log('쓰는 법: hwpRo.exe [--open | --start | --stop | --serve | --backup | --clean | --reset-master]');
+    console.log('쓰는 법: hwpRo.exe [--open | --start | --stop | --serve | --backup | --clean | --reset-master | --cert]');
     process.exit(2);
 }

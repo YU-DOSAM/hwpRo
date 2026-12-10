@@ -62,6 +62,7 @@ Name: "{group}\hwpRo 끄기"; Filename: "{app}\hwpRo.exe"; Parameters: "--stop";
 Name: "{group}\지금 백업"; Filename: "{app}\tools\backup.cmd"; IconFilename: "{app}\hwpRo.exe"
 Name: "{group}\작업 폴더 정리"; Filename: "{app}\tools\clean.cmd"; IconFilename: "{app}\hwpRo.exe"
 Name: "{group}\마스터 비밀번호 재설정"; Filename: "{app}\tools\reset-master.cmd"; IconFilename: "{app}\hwpRo.exe"
+Name: "{group}\HTTPS 인증서"; Filename: "{app}\tools\cert.cmd"; IconFilename: "{app}\hwpRo.exe"
 Name: "{group}\사용 설명서"; Filename: "{app}\docs\사용-설명서.html"
 Name: "{group}\저작권과 오픈소스 고지"; Filename: "{app}\docs\licenses\README.txt"
 Name: "{group}\hwpRo 제거"; Filename: "{uninstallexe}"
@@ -70,6 +71,8 @@ Name: "{autodesktop}\hwpRo"; Filename: "{app}\hwpRo.exe"; Parameters: "--open"; 
 Name: "{commonstartup}\hwpRo"; Filename: "{app}\hwpRo.exe"; Parameters: "--start"; Flags: runminimized
 
 [Run]
+; 회원 출입구가 켜져 있고 인증서가 없으면 HTTPS 인증서를 준비한다(같은 PC 의 bujaRo 인증서가 맞으면 그것, 아니면 새로). 실패해도 http 로 켜진다 (docs/plan-https.md)
+Filename: "{app}\hwpRo.exe"; Parameters: "--cert-auto"; StatusMsg: "HTTPS 인증서를 준비하는 중..."; Flags: runasoriginaluser runhidden waituntilterminated
 Filename: "{app}\hwpRo.exe"; Parameters: "--open"; Description: "hwpRo 켜고 열기"; Flags: postinstall nowait runasoriginaluser runminimized skipifsilent
 ; 조용히 판을 올릴 때(/SILENT)는 열지 않고 켜기만
 Filename: "{app}\hwpRo.exe"; Parameters: "--start"; Flags: nowait runasoriginaluser runminimized; Check: WizardSilent
