@@ -14,6 +14,7 @@ export interface Config {
   usersFile: string;    // 회원 (비밀번호는 해시로만)
   sessionsFile: string; // 로그인 세션 (세션 ID는 해시로만)
   auditFile: string;    // 로그인·회원 관리 기록 (한 줄에 한 사건)
+  certDir: string;      // 회원 출입구 HTTPS 인증서(cert.json·server.pfx). cert.json 이 없으면 http (docs/plan-https.md)
   sharedDir: string;    // 회원에게 보이는 문서 폴더 이름 (문서 폴더 안, 사용자 결정 2026-10-27)
   staticDir: string;    // 빌드된 웹 셸(web/)과 studio(studio/)
   maxUploadBytes: number;
@@ -36,6 +37,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     usersFile: join(workDir, 'users.json'),
     sessionsFile: join(workDir, 'sessions.json'),
     auditFile: join(workDir, 'audit.log'),
+    certDir: join(workDir, 'cert'),
     sharedDir: '공유',
     staticDir: fileURLToPath(new URL('../../dist/', import.meta.url)),
     maxUploadBytes: 64 * 1024 * 1024,

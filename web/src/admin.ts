@@ -29,6 +29,8 @@ function stateOf(u: User): [string, string] {
 
 // 회원 출입구 주소 (같은 네트워크의 다른 PC에서 여는 주소). 회원 출입구가 꺼져 있으면 빈 목록
 let lanUrls: string[] = [];
+// 회원 출입구가 HTTPS 면 처음 한 번 사내 인증서를 넣는 주소(/ca). http 면 빈 목록
+let caUrls: string[] = [];
 
 // 임시 비밀번호는 서버가 이번 응답에서만 알려 준다. 회원에게 그대로 보낼 수 있는 안내문으로 보여 준다
 function showIssued(title: string, user: User, tempPassword: string) {
@@ -36,6 +38,7 @@ function showIssued(title: string, user: User, tempPassword: string) {
   ui.issuedText.textContent = [
     'hwpRo 접속 안내',
     `접속 주소: ${lanUrls[0] ?? `${location.origin}/`}`,
+    ...(caUrls[0] ? [`처음 한 번: ${caUrls[0]} 를 열어 사내 인증서를 넣으세요(PC·폰마다 한 번, 넣지 않으면 경고가 뜹니다).`] : []),
     `아이디: ${user.id}`,
     `임시 비밀번호: ${tempPassword}`,
     `처음 로그인하면 비밀번호를 바꾸게 됩니다. 임시 비밀번호는 ${user.tempExpiresAt ? day(user.tempExpiresAt) : '7일 뒤'}까지 쓸 수 있습니다.`,
@@ -246,7 +249,7 @@ if (!user || user.mustChange) {
   } else {
     ui.add.hidden = ui.list.hidden = false;
     $('head').hidden = $('stats').hidden = false;
-    lanUrls = (await serverInfo().catch(() => ({ lanUrls: [] }))).lanUrls;
+    ({ lanUrls, caUrls } = await serverInfo().catch(() => ({ lanUrls: [], caUrls: [] })));
     await refresh().catch((e) => { ui.listError.textContent = (e as Error).message; });
     document.body.dataset.ready = 'true';
   }

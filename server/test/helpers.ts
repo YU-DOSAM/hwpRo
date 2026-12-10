@@ -40,6 +40,7 @@ export function tempConfig(overrides: Partial<Config> = {}): Config {
     usersFile: join(work, 'users.json'),
     sessionsFile: join(work, 'sessions.json'),
     auditFile: join(work, 'audit.log'),
+    certDir: join(work, 'cert'),
     sharedDir: '공유',
     staticDir,
     maxUploadBytes: 64 * 1024 * 1024,

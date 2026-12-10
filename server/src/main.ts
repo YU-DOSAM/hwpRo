@@ -1,5 +1,6 @@
 // hwpRo 로컬 서버 진입점. 보안 입구를 거친 요청만 파일 API와 정적 파일(웹 셸, studio)로 보낸다
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { hostname, networkInterfaces } from 'node:os';
 import { watch } from 'node:fs';
@@ -7,9 +8,11 @@ import { mkdir, readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Auth, MASTER_ID, type PublicUser } from './auth.ts';
+import { certNames, loadTls } from './cert.ts';
 import { loadConfig, type Config } from './config.ts';
 import { loadEngine } from './engine.ts';
 import { DocStore } from './files.ts';
+import { plainHandler, splitPlainHttp } from './https-gate.ts';
 import { LiveRooms, parseEffects, type LiveEvent } from './live.ts';
 import type { Op } from '../../web/src/collab-shift.ts';
 import { HttpError } from './paths.ts';
@@ -79,12 +82,16 @@ function sessionIdOf(req: IncomingMessage): string | undefined {
 }
 
 // 세션 쿠키. 스크립트가 읽을 수 없고(HttpOnly) 다른 사이트에서 온 요청에는 붙지 않는다(SameSite=Strict).
-// 탭 쿠키는 브라우저를 닫으면 사라진다(탭 번호도 탭과 함께 사라지므로)
+// 탭 쿠키는 브라우저를 닫으면 사라진다(탭 번호도 탭과 함께 사라지므로). HTTPS 로 받았으면 https 로만 보내게 Secure 를 붙인다
+const isTls = (req: IncomingMessage) => 'encrypted' in req.socket && !!req.socket.encrypted;
 const sessionCookie = (req: IncomingMessage, sid: string) =>
-  `${cookieNameOf(req)}=${sid}; HttpOnly; SameSite=Strict; Path=/${tabOf(req) ? '' : `; Max-Age=${7 * 24 * 60 * 60}`}`;
+  `${cookieNameOf(req)}=${sid}; HttpOnly; SameSite=Strict; Path=/${tabOf(req) ? '' : `; Max-Age=${7 * 24 * 60 * 60}`}${isTls(req) ? '; Secure' : ''}`;
 const clearCookieNamed = (name: string) => `${name}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
 const clearCookie = (req: IncomingMessage) => clearCookieNamed(cookieNameOf(req));
 
+
+const IP_WINDOW_MS = 15 * 60 * 1000;
+const IP_MAX_FAILS = 10;
 
 const isLoopback = (addr: string | undefined) => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 
@@ -107,20 +114,22 @@ export function lanAddresses(): string[] {
 
 // 보안 입구. 이 출입구의 주소로 온 요청만, 그리고 API는 전용 헤더가 있고 같은 주소의 화면에서 보냈을 때만 받는다.
 // 마스터 출입구는 127.0.0.1만, 회원 출입구는 이 PC의 IP·PC 이름·127.0.0.1만 받는다 (다른 이름으로 오면 DNS 리바인딩)
-function checkGate(req: IncomingMessage, lan: boolean) {
+// 회원 출입구가 HTTPS 면 인증서에 든 이름(공인 IP·도메인 등)도 받는다 (certHosts, docs/plan-https.md)
+function checkGate(req: IncomingMessage, lan: boolean, certHosts: string[] = []) {
   const port = req.socket.localPort;
-  const names = lan ? ['127.0.0.1', 'localhost', ...lanAddresses(), hostname()] : ['127.0.0.1', 'localhost'];
+  const scheme = isTls(req) ? 'https' : 'http';
+  const names = lan ? ['127.0.0.1', 'localhost', ...lanAddresses(), hostname(), ...certHosts] : ['127.0.0.1', 'localhost'];
   const allowed = names.map((n) => `${n}:${port}`.toLowerCase());
   if (!allowed.includes((req.headers.host ?? '').toLowerCase())) {
     // 어느 주소로 들어왔고 어느 주소로 들어와야 하는지 함께 알린다(사용자 질문 2026-12-01: 원인을 알 수 없었다)
-    const use = lan ? `http://${lanAddresses()[0] ?? hostname()}:${port}` : `http://127.0.0.1:${port}`;
-    throw new HttpError(403, 'BAD_HOST', `허용되지 않는 주소(${req.headers.host ?? '없음'})로 들어온 요청입니다. ${lan ? `이 PC의 IP 주소나 PC 이름(${hostname()})으로 들어오세요. 예: ${use}` : `마스터는 이 PC에서 ${use} 로 들어오세요.`} 도메인 이름·포트 포워딩·다른 서버를 거쳐 들어오면 막힙니다.`);
+    const use = lan ? `${scheme}://${lanAddresses()[0] ?? hostname()}:${port}` : `http://127.0.0.1:${port}`;
+    throw new HttpError(403, 'BAD_HOST', `허용되지 않는 주소(${req.headers.host ?? '없음'})로 들어온 요청입니다. ${lan ? `이 PC의 IP 주소나 PC 이름(${hostname()})으로 들어오세요. 예: ${use}` : `마스터는 이 PC에서 ${use} 로 들어오세요.`} ${lan && certHosts.length ? '바깥 주소(공인 IP·도메인)는 HTTPS 인증서에 넣은 것만 받습니다(시작 메뉴 › hwpRo › HTTPS 인증서).' : '도메인 이름·포트 포워딩·다른 서버를 거쳐 들어오면 막힙니다.'}`);
   }
   const url = req.url ?? '/';
   if (!url.startsWith('/api/') || url === '/api/health') return;
   if (req.headers['x-hwpro'] !== '1') throw new HttpError(403, 'MISSING_HEADER', 'hwpRo 앱에서 보낸 요청이 아닙니다.');
   const origin = req.headers.origin?.toLowerCase();
-  if (origin && !allowed.some((a) => origin === `http://${a}`)) {
+  if (origin && !allowed.some((a) => origin === `${scheme}://${a}`)) {
     throw new HttpError(403, 'BAD_ORIGIN', '다른 사이트에서 보낸 요청입니다.');
   }
 }
@@ -211,6 +220,20 @@ export async function startServer(config: Config, store = new DocStore(config), 
   await store.init();
   await auth.init();
   await mkdir(join(config.docsRoot, config.sharedDir), { recursive: true });
+  // 회원 출입구 HTTPS (작업 폴더\cert 에 인증서가 있으면). 인증서에 든 이름도 회원 출입구 주소로 받는다
+  const tls = config.lanPort !== null ? loadTls(config.certDir) : null;
+  const certHosts = tls ? ((await certNames(tls.pfx, tls.passphrase)) ?? []).filter((n) => n !== '127.0.0.1' && n !== 'localhost') : [];
+  // 회원 출입구의 IP별 로그인 실패 제한(인터넷에 열 때 대비): 한 IP 가 15분 안에 10번 틀리면 그 IP 를 15분 막는다.
+  // 비밀번호를 확인하기 전에 거절하므로 막힌 동안은 계정 잠금(5번)도 늘지 않는다
+  const ipFails = new Map<string, { at: number[]; until: number }>();
+  const noteIpFail = (ip: string) => {
+    const now = Date.now();
+    for (const [k, v] of ipFails) if (v.until <= now && v.at.every((t) => t <= now - IP_WINDOW_MS)) ipFails.delete(k);
+    const rec = ipFails.get(ip) ?? { at: [], until: 0 };
+    rec.at = [...rec.at.filter((t) => t > now - IP_WINDOW_MS), now];
+    if (rec.at.length >= IP_MAX_FAILS) rec.until = now + IP_WINDOW_MS;
+    ipFails.set(ip, rec);
+  };
 
   // 로그인·첫 설정·비밀번호 변경·회원 관리. 처리했으면 true
   // 회원 출입구(lan)에서는 마스터 첫 설정과 마스터 로그인을 받지 않는다
@@ -244,7 +267,14 @@ export async function startServer(config: Config, store = new DocStore(config), 
       // 바깥에서 마스터 계정을 일부러 틀려 잠그지 못하도록 비밀번호를 확인하기 전에 거절한다
       if (lan && isMasterId(body.id)) throw MASTER_LOCAL_ONLY();
       const from = lan ? (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '') : 'local';
-      const login = await auth.login(String(body.id ?? ''), String(body.password ?? ''), from);
+      if (lan && (ipFails.get(from)?.until ?? 0) > Date.now()) {
+        throw new HttpError(429, 'IP_LOCKED', '이 곳에서 로그인 실패가 많아 15분 동안 막았습니다. 잠시 뒤에 다시 시도하세요.');
+      }
+      const login = await auth.login(String(body.id ?? ''), String(body.password ?? ''), from).catch((e: unknown) => {
+        if (lan && e instanceof HttpError && e.code === 'INVALID_LOGIN') noteIpFail(from);
+        throw e;
+      });
+      if (lan) ipFails.delete(from);
       json(res, 200, { user: login.user }, { 'set-cookie': sessionCookie(req, login.sid) });
       return true;
     }
@@ -368,7 +398,7 @@ export async function startServer(config: Config, store = new DocStore(config), 
   const handler = (lan: boolean) => async (req: IncomingMessage, res: ServerResponse) => {
     try {
       for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
-      checkGate(req, lan);
+      checkGate(req, lan, lan ? certHosts : []);
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       const path = url.searchParams.get('path') ?? '';
 
@@ -397,7 +427,12 @@ export async function startServer(config: Config, store = new DocStore(config), 
       if (url.pathname === '/api/server-info' && req.method === 'GET') {
         masterOnly(user!);
         const port = lanServer ? (lanServer.address() as AddressInfo).port : null;
-        return json(res, 200, { lanUrls: port ? lanAddresses().map((ip) => `http://${ip}:${port}/`) : [] });
+        const ips = port ? lanAddresses() : [];
+        // HTTPS 면 회원이 처음 한 번 사내 인증서를 넣는 주소(/ca, 같은 포트의 평문)도 알린다
+        return json(res, 200, {
+          lanUrls: ips.map((ip) => `${tls ? 'https' : 'http'}://${ip}:${port}/`),
+          caUrls: tls ? ips.map((ip) => `http://${ip}:${port}/ca`) : [],
+        });
       }
       if (url.pathname === '/api/users' && user) {
         masterOnly(user);
@@ -560,7 +595,8 @@ export async function startServer(config: Config, store = new DocStore(config), 
       await serveStatic(config, url.pathname, res);
     } catch (e) {
       const err = e instanceof HttpError ? e : new HttpError(500, 'INTERNAL', `서버 오류: ${(e as Error).message}`);
-      if (err.status === 500) console.error(e);
+      // 받는 도중 브라우저가 연결을 끊은 것(탭 닫기 등, HTTPS 에서 잦다)은 서버 오류가 아니라 기록하지 않는다
+      if (err.status === 500 && (e as NodeJS.ErrnoException).code !== 'ECONNRESET') console.error(e);
       // 브라우저가 화면(문서 주소)을 열다 막히면 읽을 수 있는 안내 쪽으로. 전에는 JSON 글자가 그대로 보였다(BAD_HOST 등, 2026-12-02)
       const wantsPage = req.method === 'GET' && !(req.url ?? '').startsWith('/api/') && String(req.headers.accept ?? '').includes('text/html');
       if (!res.headersSent && wantsPage) errorPage(res, err);
@@ -578,7 +614,11 @@ export async function startServer(config: Config, store = new DocStore(config), 
   let lanServer: Server | null = null;
   await listen(server, config.port, '127.0.0.1');
   if (config.lanPort !== null) {
-    lanServer = createServer(handler(true));
+    if (tls) {
+      lanServer = createHttpsServer({ pfx: tls.pfx, passphrase: tls.passphrase }, handler(true));
+      // 같은 포트로 온 평문 http(옛 즐겨찾기)는 /ca 말고 https 로 돌려보낸다. 포트·방화벽 규칙을 새로 열지 않는다
+      splitPlainHttp(lanServer, plainHandler({ caFile: tls.caFile }));
+    } else lanServer = createServer(handler(true));
     await listen(lanServer, config.lanPort, '0.0.0.0').catch((e) => {
       server.close();
       throw e;
@@ -587,7 +627,7 @@ export async function startServer(config: Config, store = new DocStore(config), 
   }
   const stopWatch = watchDocs();
   server.on('close', stopWatch);
-  return Object.assign(server, { lan: lanServer });
+  return Object.assign(server, { lan: lanServer, lanTls: !!tls });
 }
 
 // 서버를 켜고 주소를 알린다. npm run server(아래)와 설치판 exe(entry.ts --serve)가 함께 쓴다
@@ -605,8 +645,9 @@ export async function runServer() {
   console.log(`hwpRo 실행 중 → http://127.0.0.1:${port}`);
   if (server.lan) {
     const lanPort = (server.lan.address() as AddressInfo).port;
-    const urls = lanAddresses().map((ip) => `http://${ip}:${lanPort}`);
+    const urls = lanAddresses().map((ip) => `${server.lanTls ? 'https' : 'http'}://${ip}:${lanPort}`);
     console.log(`회원 접속 주소(같은 네트워크) → ${urls.join('  ') || '(네트워크 주소를 찾지 못했습니다)'}`);
+    if (server.lanTls) console.log(`회원이 처음 한 번 사내 인증서를 넣는 곳 → http://${lanAddresses()[0] ?? hostname()}:${lanPort}/ca`);
   }
   console.log(`문서 폴더 → ${config.docsRoot}`);
   console.log(`백업 폴더 → ${config.backupDir}`);
