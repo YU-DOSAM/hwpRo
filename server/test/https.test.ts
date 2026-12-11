@@ -156,7 +156,7 @@ describe.skipIf(!HAS_OPENSSL)('HTTPS 회원 출입구', () => {
   it('Windows 「인증서 넣기」 파일: 인증 기관을 그대로 담고, cmd 로 돌리면 인증서 파일을 제대로 만든다', async () => {
     const res = await raw(lan, { path: '/ca/windows.cmd' });
     expect(res.status).toBe(200);
-    expect(String(res.headers['content-disposition'])).toContain('hwpRo-cert.cmd');
+    expect(String(res.headers['content-disposition'])).toBe('attachment; filename="hwpRo-root.cmd"');
     const cmd = res.body.toString();
     const der = readFileSync(join(config.certDir, 'src', 'root.cer'));
     const b64 = [...cmd.matchAll(/^>> "%F%" echo ([A-Za-z0-9+/=]+)\r$/gm)].map((m) => m[1]).join('');

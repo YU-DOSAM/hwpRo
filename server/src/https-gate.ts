@@ -117,7 +117,7 @@ export function plainHandler(o: { caFile: string | null }) {
         return void res.writeHead(200, { 'content-type': 'application/x-x509-ca-cert', 'content-disposition': `attachment; filename="${caName}"`, 'cache-control': 'no-store' }).end(readFileSync(o.caFile));
       }
       if (path === '/ca/windows.cmd') {
-        return void res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="hwpRo-cert.cmd"; filename*=UTF-8''${encodeURIComponent('hwpRo-인증서-넣기.cmd')}`, 'cache-control': 'no-store' }).end(windowsCmd(readFileSync(o.caFile)));
+        return void res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="hwpRo-root.cmd"', 'cache-control': 'no-store' }).end(windowsCmd(readFileSync(o.caFile)));
       }
       return void html('ca', `https://${host}/`);
     }

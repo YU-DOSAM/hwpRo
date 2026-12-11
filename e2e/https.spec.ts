@@ -80,7 +80,7 @@ test('http 첫 주소: 인증서가 없는 기기는 그 기기(Windows)의 넣�
   await expect(guide.locator(':scope > section h2')).toHaveText('PC(Windows)');
   await expect(page.locator('#others section')).toHaveCount(2);
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: '① 「인증서 넣기」 파일 받기' }).click()]);
-  expect(download.suggestedFilename()).toBe('hwpRo-인증서-넣기.cmd');
+  expect(download.suggestedFilename()).toBe('hwpRo-root.cmd');
   // 아직 안 넣었으니 다시 확인해도 그대로
   await page.getByRole('button', { name: '② 다 했으면 다시 확인' }).click();
   await expect(page.locator('#status')).toHaveAttribute('data-state', 'fail');
