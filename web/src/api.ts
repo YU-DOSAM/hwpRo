@@ -94,7 +94,8 @@ export async function readDoc(path: string) {
     bytes: new Uint8Array(await res.arrayBuffer()),
     etag: res.headers.get('etag') ?? '',
     suspect: suspect ? (JSON.parse(suspect) as Suspect) : null,
-    tracked: res.headers.get('x-hwpro-tracked') === '1', // 한/글 변경 추적이 켜진 문서 → 보기만
+    tracked: res.headers.get('x-hwpro-tracked') === '1', // 한/글 변경 기록이 든 문서 → 보기만
+    trackingOn: res.headers.get('x-hwpro-tracking-on') === '1', // 변경 추적만 켜 두고 기록은 없는 문서 → 고칠 수 있고 알리기만
   };
 }
 

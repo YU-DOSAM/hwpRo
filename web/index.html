@@ -157,7 +157,17 @@
 
       /* ── 편집 화면 ── */
       main { position: relative; min-width: 0; background: var(--bg); }
-      #editor { position: absolute; inset: 0; }
+      #editor { position: absolute; inset: 0; top: var(--band, 0px); }
+      /* 문서 위 안내 띠(변경 추적 문서). 왼쪽 문서 카드는 높이가 고정이라 긴 안내가 스크롤 뒤로 숨었다 (사용자 결정 2026-12-11).
+         편집 화면은 띠 높이(--band)만큼 아래에서 시작한다 */
+      #doc-band { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px 9px 14px;
+        font-size: 13px; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); background: var(--accent-soft); color: var(--text); }
+      #doc-band[data-kind="warn"] { background: var(--warn-soft); }
+      #doc-band .ico { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--accent); }
+      #doc-band[data-kind="warn"] .ico { color: var(--warn); }
+      #doc-band .ico svg { width: 18px; height: 18px; }
+      #doc-band-text { flex: 1; min-width: 0; }
+      #doc-band .icon-btn { flex: none; margin: -4px -4px -4px 0; }
       /* 편집기 iframe을 글자처럼 두면 아래에 글자 기준선 여백(약 4px)이 생겨 화면 전체에 스크롤바가 생겼다 (사용자 보고 2026-11-04) */
       #editor iframe { display: block; }
       /* 문서를 열기 전 빈 화면 */
@@ -320,6 +330,7 @@
     </div>
     <div id="drop-hint" hidden><div class="box"><span data-icon="upload"></span>여기에 놓으면 문서 폴더로 가져옵니다<small>.hwp · .hwpx 문서 하나</small></div></div>
     <main>
+      <div id="doc-band" role="status" hidden><span class="ico"></span><span id="doc-band-text"></span><button id="btn-band-close" class="icon-btn" type="button" title="안내 닫기" aria-label="안내 닫기" data-icon="close"></button></div>
       <div id="editor"></div>
       <div id="placeholder">
         <div class="empty">

@@ -32,7 +32,7 @@ const ui = {
   whoAv: $('who-av'), menuBtn: $<HTMLButtonElement>('btn-menu'), menu: $('account-menu'),
   newBtn: $<HTMLButtonElement>('btn-new'), importBtn: $<HTMLButtonElement>('btn-import'), importFile: $<HTMLInputElement>('import-file'), importBar: $('import-bar'),
   who: $('who'), adminLink: $('admin-link'), passwordBtn: $<HTMLButtonElement>('btn-password'), logoutBtn: $<HTMLButtonElement>('btn-logout'),
-  presence: $('presence'),
+  presence: $('presence'), band: $('doc-band'), bandText: $('doc-band-text'), bandClose: $<HTMLButtonElement>('btn-band-close'),
 };
 
 const LABEL: Record<SaveState, string> = {
@@ -75,6 +75,19 @@ function say(text: string, kind: ToastKind = 'info') {
   ui.message.textContent = text;
   toast(text, kind);
 }
+
+// 문서 위 안내 띠. 열린 문서에 딸린 안내라 다른 문서를 열거나 닫으면 걷는다. 편집 화면은 띠 높이만큼 내려 띠가 문서를 가리지 않는다
+const main = document.querySelector('main')!;
+const fitBand = () => main.style.setProperty('--band', ui.band.hidden ? '0px' : `${ui.band.offsetHeight}px`);
+new ResizeObserver(fitBand).observe(ui.band);
+function band(text: string | null, kind: 'info' | 'warn' = 'info') {
+  ui.band.hidden = !text;
+  ui.band.dataset.kind = kind;
+  ui.bandText.textContent = text ?? '';
+  ui.band.querySelector('.ico')!.innerHTML = ICON[kind === 'warn' ? 'alert' : 'info'];
+  fitBand();
+}
+ui.bandClose.addEventListener('click', () => band(null));
 
 // 저장 상태가 손써야 하는 상태(실패·충돌·확인 필요)로 바뀌면 알림도 띄운다 (같은 상태·같은 글이면 한 번)
 let lastStateToast = '';
@@ -496,6 +509,8 @@ interface OpenDoc {
 let doc: OpenDoc | null = null;
 
 const TRACKED_NOTICE = '변경 추적이 켜진 문서라 보기만 됩니다. hwpRo 화면에는 지운 글도 함께 보입니다. 한/글에서 변경 추적을 끄고(변경 내용 적용) 저장한 뒤 다시 가져오세요.';
+// 변경 추적만 켜 두고 기록은 없는 문서: 막지 않고 알리기만 한다 (사용자 결정 2026-12-11)
+const TRACKING_ON_NOTICE = '한/글에서 변경 추적을 켜 둔 문서입니다. hwpRo에서 고친 내용은 변경 기록으로 남지 않고 바로 반영됩니다.';
 const HML_NOTICE = '이 문서는 한컴 XML(HML) 형식입니다. 고치면 HWP 형식으로 저장합니다. 저장 전 원본은 백업 폴더에 남습니다.';
 const exportAs = (editor: RhwpEditor, format: OpenDoc['format']) =>
   format === 'hwpx' ? editor.exportHwpx() : format === 'hml' ? editor.exportHml() : editor.exportHwp();
@@ -532,6 +547,7 @@ async function closeDoc(question: string): Promise<boolean> {
   rememberDoc();
   ui.docName.textContent = '';
   ui.message.textContent = '';
+  band(null);
   markCurrent('');
   ui.placeholderText.textContent = '왼쪽 목록에서 문서를 고르거나, 새 문서·가져오기로 시작하세요.';
   ui.placeholder.hidden = false;
@@ -592,6 +608,7 @@ async function openDocNow(path: string) {
   if (!(await leaveDoc('저장하지 못한 변경이 있습니다. 그래도 다른 문서를 열까요?'))) return;
   const seq = ++openSeq;
   markCurrent(path); // 누른 문서는 다 열리기 전부터 음영으로 보인다 (사용자 보고 2026-11-04)
+  band(null);
   header.classList.add('opening');
   ui.presence.hidden = !presenceShown;
   ui.docName.textContent = path.split('/').pop()!;
@@ -618,7 +635,8 @@ async function openDocNow(path: string) {
     currentPath = path;
     ui.docName.textContent = name;
     showDocCard(d);
-    if (d.tracked) say(TRACKED_NOTICE, 'warn');
+    if (d.tracked) band(TRACKED_NOTICE, 'warn');
+    else if (file.trackingOn) band(TRACKING_ON_NOTICE);
     ui.closeDoc.hidden = false;
     ui.placeholder.hidden = true;
     const live = new LiveSession(path, {

@@ -891,12 +891,50 @@ for (const [name, sample] of [['변경추적.hwp', 'issue5169_viewtext_changetra
     await expect(status(page)).toHaveAttribute('data-state', 'readonly');
     await expect(status(page)).toHaveText('읽기 전용');
     await expect(status(page)).toHaveAttribute('title', /한\/글에서 변경 추적을 끄고/);
-    await expect(page.getByText('변경 추적이 켜진 문서라 보기만 됩니다.').first()).toBeVisible();
+    // 안내는 문서 위 띠에 다 보이고, 띠가 편집 화면을 가리지 않으며, 왼쪽 문서 카드는 넘치지 않는다 (사용자 결정 2026-12-11)
+    const band = page.locator('#doc-band');
+    await expect(band).toBeVisible();
+    await expect(band).toHaveAttribute('data-kind', 'warn');
+    await expect(band).toContainText('변경 추적이 켜진 문서라 보기만 됩니다.');
+    expect(await page.evaluate(() => {
+      const b = document.getElementById('doc-band')!, e = document.getElementById('editor')!, c = document.getElementById('doc-info')!;
+      return { below: e.getBoundingClientRect().top >= b.getBoundingClientRect().bottom - 0.5, fits: c.scrollHeight <= c.clientHeight + 1, msg: document.getElementById('message')!.textContent };
+    })).toEqual({ below: true, fits: true, msg: '' });
     await type(page, '가나다');
     await page.waitForTimeout(4_000); // 자동 저장(2초)이 돌 만큼
     expect(disk(name)).toEqual(before);
     expect(backups(name)).toEqual([]);
     await expect(status(page)).toHaveAttribute('data-state', 'readonly');
+  } finally {
+    rmSync(join(E2E_DOCS, name), { force: true });
+  }
+});
+
+// 변경 추적만 켜 두고 기록은 없는 문서: 막지 않고 문서 위 띠로 알리기만 한다. 띠를 닫으면 편집 화면이 위로 붙고, 다른 문서를 열면 걷힌다 (사용자 결정 2026-12-11)
+test('변경 추적만 켜진 문서는 고칠 수 있고, 문서 위 띠로 알린다', async ({ page }) => {
+  const name = '추적켜짐.hwpx';
+  copyFileSync(new URL('../fixtures/samples/trackchange-on-norecord.hwpx', import.meta.url), join(E2E_DOCS, name));
+  try {
+    const before = disk(name);
+    await page.reload();
+    await open(page, name);
+    const band = page.locator('#doc-band');
+    await expect(band).toBeVisible();
+    await expect(band).toHaveAttribute('data-kind', 'info');
+    await expect(band).toContainText('변경 기록으로 남지 않고');
+    await type(page, '가나다');
+    await expect.poll(() => Buffer.compare(disk(name), before), { timeout: 20_000 }).not.toBe(0); // 막지 않고 저장했다
+    await expect(status(page)).toHaveAttribute('data-state', 'saved');
+    const top = () => page.evaluate(() => document.getElementById('editor')!.getBoundingClientRect().top - document.querySelector('main')!.getBoundingClientRect().top);
+    expect(await top()).toBeGreaterThan(20);
+    await page.locator('#btn-band-close').click();
+    await expect(band).toBeHidden();
+    expect(await top()).toBe(0);
+    await page.reload();
+    await open(page, name);
+    await expect(band).toBeVisible();
+    await open(page, 'footnote-01.hwp');
+    await expect(band).toBeHidden();
   } finally {
     rmSync(join(E2E_DOCS, name), { force: true });
   }
