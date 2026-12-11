@@ -101,10 +101,10 @@ describe.skipIf(!HAS_OPENSSL)('HTTPS 회원 출입구', () => {
     const kc = String((first.headers['set-cookie'] as string[])[0]).split(';')[0];
     const ch = await sraw(lan, { method: 'POST', path: '/api/auth/password', headers: { ...H, cookie: kc }, body: JSON.stringify({ current: temp, next: 'kim-pass-12' }) });
     expect(ch.status).toBe(200);
-    // 회원 안내문: https 주소와 /ca
+    // 회원 안내문: http 주소 하나(첫 쪽이 인증서를 확인해 https 로 넘긴다)
     const info = JSON.parse((await raw(local, { path: '/api/server-info', headers: { ...H, cookie } })).body.toString());
-    expect(info.lanUrls.every((u: string) => u.startsWith('https://'))).toBe(true);
-    expect(info.caUrls.every((u: string) => u.startsWith('http://') && u.endsWith('/ca'))).toBe(true);
+    expect(info.lanUrls.every((u: string) => u.startsWith('http://'))).toBe(true);
+    expect(info.certGuide).toBe(true);
   });
   afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
@@ -132,19 +132,42 @@ describe.skipIf(!HAS_OPENSSL)('HTTPS 회원 출입구', () => {
     expect(JSON.parse(http.body.toString()).error).toBe('BAD_ORIGIN');
   });
 
-  it('같은 포트로 온 평문 http 는 https 로 돌려보내고, /ca 는 인증서 받기 안내와 인증 기관 파일을 내준다', async () => {
+  it('같은 포트로 온 평문 http: 쪽을 열면 인증서 확인 첫 쪽, API·파일은 https 로 돌려보내고, /ca 는 안내와 인증 기관 파일을 내준다', async () => {
+    const first = await raw(lan, { path: '/open?path=a.hwp', headers: { accept: 'text/html,application/xhtml+xml' } });
+    expect(first.status).toBe(200);
+    expect(first.body.toString()).toContain('"https://127.0.0.1:' + lan + '/open?path=a.hwp"');
+    expect(first.body.toString()).toContain("MODE = \"auto\"");
     const r = await raw(lan, { path: '/open?path=a.hwp' });
     expect(r.status).toBe(301);
     expect(r.headers.location).toBe(`https://127.0.0.1:${lan}/open?path=a.hwp`);
     const page = await raw(lan, { path: '/ca' });
     expect(page.status).toBe(200);
-    expect(page.body.toString()).toContain('hwpRo 사내 인증서 받기');
+    expect(page.body.toString()).toContain('사내 인증서');
+    expect(page.body.toString()).toContain("MODE = \"ca\"");
+    expect((await raw(lan, { path: '/api/auth/status', headers: { accept: 'text/html' } })).status).toBe(301);
     const cer = await raw(lan, { path: '/ca.cer' });
     expect(cer.headers['content-type']).toBe('application/x-x509-ca-cert');
     expect(cer.body.equals(readFileSync(join(config.certDir, 'src', 'root.cer')))).toBe(true);
     // server.pfx 는 평문으로도 https 로도 내주지 않는다
     expect((await raw(lan, { path: '/src/server.pfx' })).status).toBe(301);
     expect((await sraw(lan, { path: '/src/server.pfx' })).body.includes(readFileSync(join(config.certDir, 'src', 'server.pfx')))).toBe(false);
+  });
+
+  it('Windows 「인증서 넣기」 파일: 인증 기관을 그대로 담고, cmd 로 돌리면 인증서 파일을 제대로 만든다', async () => {
+    const res = await raw(lan, { path: '/ca/windows.cmd' });
+    expect(res.status).toBe(200);
+    expect(String(res.headers['content-disposition'])).toContain('hwpRo-cert.cmd');
+    const cmd = res.body.toString();
+    const der = readFileSync(join(config.certDir, 'src', 'root.cer'));
+    const b64 = [...cmd.matchAll(/^>> "%F%" echo ([A-Za-z0-9+/=]+)\r$/gm)].map((m) => m[1]).join('');
+    expect(Buffer.from(b64, 'base64').equals(der)).toBe(true);
+    if (process.platform !== 'win32') return;
+    // 진짜로 넣지는 않는다: 넣는 줄을 읽기(-dump)로 바꾸고 멈춤을 빼서 돌린다
+    const dir = mkdtempSync(join(tmpdir(), 'hwpro-cmd-'));
+    const f = join(dir, 'try.cmd');
+    writeFileSync(f, cmd.replace('certutil -user -addstore Root "%F%" >nul', 'certutil -dump "%F%" >nul').replace('\r\npause\r\n', '\r\n'));
+    const out = execFileSync('cmd.exe', ['/d', '/c', f], { encoding: 'utf8' });
+    expect(out).toContain('넣었습니다');
   });
 
   it('한 IP 가 10번 틀리면 그 IP 를 막는다(맞는 비밀번호도). 계정 잠금은 늘지 않고, 마스터 출입구는 그대로', async () => {

@@ -24,6 +24,9 @@ async function addMember(page: Page, id: string, name: string, role: '편집자'
   expect(text).toContain(`아이디: ${id}`);
   // 안내문 주소는 회원 출입구 주소다 (이 PC의 네트워크 IP와 회원 출입구 포트)
   expect(text).toContain(`접속 주소: http://${lanAddresses()[0]}:${E2E_LAN_PORT}/`);
+  // 인증서가 없는 회원 출입구(http)라 인증서 줄은 없다. 폰으로 찍을 QR 이 함께 나온다
+  expect(text).not.toContain('사내 인증서');
+  await expect(page.locator('#issued-qr svg')).toBeVisible();
   return /임시 비밀번호: (\S+)/.exec(text!)![1];
 }
 

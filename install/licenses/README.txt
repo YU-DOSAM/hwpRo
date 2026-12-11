@@ -34,7 +34,10 @@ hwpRo
 5. @noble/hashes
    라이선스: MIT                          → noble-hashes-LICENSE.txt
 
-6. 글꼴 (화면 표시용, dist\studio\fonts)
+6. qrcode-generator (회원 안내의 QR, Kazuhiko Arase)
+   라이선스: MIT                          → qrcode-generator-LICENSE.txt
+
+7. 글꼴 (화면 표시용, dist\studio\fonts)
    Pretendard, Noto Sans KR, Noto Serif KR, 나눔명조, 나눔고딕, 나눔고딕코딩,
    고운바탕, 고운돋움, D2Coding, Spoqa Han Sans, Source Han Serif K(옛한글 일부)
    라이선스: SIL Open Font License 1.1    → OFL-1.1.txt, SourceHanSerifK-OFL.txt

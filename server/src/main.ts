@@ -428,11 +428,8 @@ export async function startServer(config: Config, store = new DocStore(config), 
         masterOnly(user!);
         const port = lanServer ? (lanServer.address() as AddressInfo).port : null;
         const ips = port ? lanAddresses() : [];
-        // HTTPS 면 회원이 처음 한 번 사내 인증서를 넣는 주소(/ca, 같은 포트의 평문)도 알린다
-        return json(res, 200, {
-          lanUrls: ips.map((ip) => `${tls ? 'https' : 'http'}://${ip}:${port}/`),
-          caUrls: tls ? ips.map((ip) => `http://${ip}:${port}/ca`) : [],
-        });
+        // HTTPS 여도 회원에게는 http 주소 하나를 준다: 그 첫 쪽이 이 기기의 인증서를 확인해 https 로 넘기거나 넣는 차례를 보인다
+        return json(res, 200, { lanUrls: ips.map((ip) => `http://${ip}:${port}/`), certGuide: !!tls });
       }
       if (url.pathname === '/api/users' && user) {
         masterOnly(user);

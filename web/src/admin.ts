@@ -1,5 +1,6 @@
 // 회원 관리 화면(마스터만). 회원 추가·수정·사용 중지·비밀번호 초기화·삭제와 임시 비밀번호 안내문
 import { authStatus, createUser, deleteUser, listUsers, onUnauthorized, resetUser, ROLE_LABEL, serverInfo, updateUser, type Role, type User } from './api.ts';
+import qrcode from 'qrcode-generator';
 import { watchSession } from './session-watch.ts';
 import { ICON, avatar } from './icons.ts';
 import './theme.ts';
@@ -12,7 +13,7 @@ for (const el of document.querySelectorAll<HTMLElement>('[data-icon]')) {
 const ui = {
   who: $('who'), denied: $('denied'), add: $('add'), list: $('list'), users: $('users'),
   addForm: $<HTMLFormElement>('form-add'), addError: $('add-error'), listError: $('list-error'),
-  issued: $('issued'), issuedTitle: $('issued-title'), issuedText: $('issued-text'), issuedLocal: $('issued-local'), issuedOthers: $('issued-others'),
+  issued: $('issued'), issuedTitle: $('issued-title'), issuedText: $('issued-text'), issuedLocal: $('issued-local'), issuedOthers: $('issued-others'), issuedQr: $('issued-qr'),
   copy: $<HTMLButtonElement>('btn-copy'), issuedClose: $<HTMLButtonElement>('btn-issued-close'),
   edit: $<HTMLDialogElement>('edit'), editForm: $<HTMLFormElement>('form-edit'), editTitle: $('edit-title'),
 };
@@ -29,8 +30,16 @@ function stateOf(u: User): [string, string] {
 
 // 회원 출입구 주소 (같은 네트워크의 다른 PC에서 여는 주소). 회원 출입구가 꺼져 있으면 빈 목록
 let lanUrls: string[] = [];
-// 회원 출입구가 HTTPS 면 처음 한 번 사내 인증서를 넣는 주소(/ca). http 면 빈 목록
-let caUrls: string[] = [];
+// 회원 출입구가 HTTPS 면 처음 열 때 사내 인증서를 넣는 차례가 나온다고 알린다
+let certGuide = false;
+
+// 접속 주소 QR(SVG). 주소는 서버가 준 것이라 그대로 넣어도 된다
+function qrSvg(text: string): string {
+  const q = qrcode(0, 'M');
+  q.addData(text);
+  q.make();
+  return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+}
 
 // 임시 비밀번호는 서버가 이번 응답에서만 알려 준다. 회원에게 그대로 보낼 수 있는 안내문으로 보여 준다
 function showIssued(title: string, user: User, tempPassword: string) {
@@ -38,11 +47,14 @@ function showIssued(title: string, user: User, tempPassword: string) {
   ui.issuedText.textContent = [
     'hwpRo 접속 안내',
     `접속 주소: ${lanUrls[0] ?? `${location.origin}/`}`,
-    ...(caUrls[0] ? [`처음 한 번: ${caUrls[0]} 를 열어 사내 인증서를 넣으세요(PC·폰마다 한 번, 넣지 않으면 경고가 뜹니다).`] : []),
+    ...(certGuide ? ['처음 열면 사내 인증서를 넣는 차례가 나옵니다(PC·폰마다 한 번).'] : []),
     `아이디: ${user.id}`,
     `임시 비밀번호: ${tempPassword}`,
     `처음 로그인하면 비밀번호를 바꾸게 됩니다. 임시 비밀번호는 ${user.tempExpiresAt ? day(user.tempExpiresAt) : '7일 뒤'}까지 쓸 수 있습니다.`,
   ].join('\n');
+  // 폰은 주소를 치지 않고 찍어서 연다
+  ui.issuedQr.hidden = !lanUrls[0];
+  if (lanUrls[0]) ui.issuedQr.querySelector('div')!.innerHTML = qrSvg(lanUrls[0]);
   ui.issuedLocal.hidden = lanUrls.length > 0;
   ui.issuedOthers.hidden = lanUrls.length < 2;
   ui.issuedOthers.textContent = `이 PC의 주소가 여러 개입니다(${lanUrls.join(', ')}). 회원 PC에서 열리지 않으면 다른 주소로 바꿔 알려 주세요.`;
@@ -249,7 +261,7 @@ if (!user || user.mustChange) {
   } else {
     ui.add.hidden = ui.list.hidden = false;
     $('head').hidden = $('stats').hidden = false;
-    ({ lanUrls, caUrls } = await serverInfo().catch(() => ({ lanUrls: [], caUrls: [] })));
+    ({ lanUrls, certGuide } = await serverInfo().catch(() => ({ lanUrls: [], certGuide: false })));
     await refresh().catch((e) => { ui.listError.textContent = (e as Error).message; });
     document.body.dataset.ready = 'true';
   }

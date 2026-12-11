@@ -57,7 +57,7 @@ export const updateUser = (id: string, patch: Partial<Pick<User, 'name' | 'role'
 export const resetUser = (id: string) => call<{ user: User; tempPassword: string }>('POST', `${userUrl(id)}/reset`);
 export const deleteUser = (id: string) => call<{ ok: true }>('DELETE', userUrl(id));
 // 회원 안내문에 쓸 회원 출입구 주소. 회원 출입구를 열지 않았으면 빈 목록
-export const serverInfo = () => call<{ lanUrls: string[]; caUrls: string[] }>('GET', '/api/server-info');
+export const serverInfo = () => call<{ lanUrls: string[]; certGuide: boolean }>('GET', '/api/server-info');
 
 export async function listDir(dir: string): Promise<{ root: string; entries: Entry[] }> {
   const res = await fetch(`/api/files?dir=${encodeURIComponent(dir)}`, { headers: APP });

@@ -1,4 +1,4 @@
-// HTTPS 회원 출입구(사설 인증서): 옛 http 주소는 https 로 넘어가고 /ca 안내가 열리며, 회원이 https 로 들어와 문서를 고치고 저장한다.
+// HTTPS 회원 출입구(사설 인증서): http 첫 주소가 기기의 인증서를 확인해 https 로 넘기거나 넣는 차례를 보이고, 회원이 https 로 들어와 문서를 고치고 저장한다.
 // 다른 시험은 http 회원 출입구(인증서 없음)를 그대로 쓰므로, 이 시험은 인증서를 넣은 서버를 따로 띄운다 (docs/plan-https.md)
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -56,15 +56,34 @@ test.afterAll(() => new Promise<void>((resolve) => (server ? server.close(() => 
 
 const ready = (page: Page) => expect(page.locator('body')).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
 
-test('옛 http 주소는 https 로 넘어가고, /ca 는 http 그대로 인증서 받기 안내를 연다', async ({ browser }) => {
+test('http 첫 주소: 인증서를 믿는 기기는 바로 https 로 넘어가고, /ca 는 「이미 들어 있음」을 보인다', async ({ browser }) => {
+  // ignoreHTTPSErrors = 사내 인증서를 넣은 기기와 같다(https 를 경고 없이 연다)
   const context = await browser.newContext({ ignoreHTTPSErrors: true, storageState: { cookies: [], origins: [] } });
   const page = await context.newPage();
   await page.goto(`http://${IP}:${LAN_PORT}/`);
   await expect(page).toHaveURL(`https://${IP}:${LAN_PORT}/`);
   await expect(page.locator('#form-login')).toBeVisible();
   await page.goto(`http://${IP}:${LAN_PORT}/ca`);
-  await expect(page.locator('h1')).toHaveText('hwpRo 사내 인증서 받기');
-  await expect(page.getByRole('link', { name: '② 다 했으면 hwpRo 열기' })).toHaveAttribute('href', `https://${IP}:${LAN_PORT}/`);
+  await expect(page.locator('#status')).toHaveAttribute('data-state', 'ok');
+  await expect(page.getByRole('link', { name: 'hwpRo 열기' })).toHaveAttribute('href', `https://${IP}:${LAN_PORT}/`);
+  await context.close();
+});
+
+test('http 첫 주소: 인증서가 없는 기기는 그 기기(Windows)의 넣는 차례를 먼저 보이고, 「인증서 넣기」 파일을 받는다', async ({ browser }) => {
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const page = await context.newPage();
+  await page.goto(`http://${IP}:${LAN_PORT}/`);
+  await expect(page.locator('#status')).toHaveAttribute('data-state', 'fail');
+  await expect(page).toHaveURL(`http://${IP}:${LAN_PORT}/`);
+  const guide = page.locator('#guide');
+  await expect(guide.locator(':scope > section')).toHaveCount(1);
+  await expect(guide.locator(':scope > section h2')).toHaveText('PC(Windows)');
+  await expect(page.locator('#others section')).toHaveCount(2);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: '① 「인증서 넣기」 파일 받기' }).click()]);
+  expect(download.suggestedFilename()).toBe('hwpRo-인증서-넣기.cmd');
+  // 아직 안 넣었으니 다시 확인해도 그대로
+  await page.getByRole('button', { name: '② 다 했으면 다시 확인' }).click();
+  await expect(page.locator('#status')).toHaveAttribute('data-state', 'fail');
   await context.close();
 });
 
