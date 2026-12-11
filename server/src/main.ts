@@ -490,6 +490,7 @@ export async function startServer(config: Config, store = new DocStore(config), 
           'x-hwpro-pages': String(doc.pages),
           ...(doc.suspect ? { 'x-hwpro-suspect': JSON.stringify(doc.suspect) } : {}),
           ...(doc.tracked ? { 'x-hwpro-tracked': '1' } : {}),
+          ...(doc.trackingOn ? { 'x-hwpro-tracking-on': '1' } : {}),
         });
         return res.end(doc.bytes);
       }

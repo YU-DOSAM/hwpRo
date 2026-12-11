@@ -1,7 +1,7 @@
 // HWP(CFB) 파일 끝 잘림 판단이 온전한 파일은 통과시키고 잘린 파일은 잡는지 확인한다 (체크리스트 [75])
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { cfbTruncated, hwpFileFlags, hwpTracksChanges } from '../src/cfb.ts';
+import { cfbTruncated, hwpFileFlags, hwpTrackingOn, hwpTracksChanges } from '../src/cfb.ts';
 import { loadEngine } from '../src/engine.ts';
 import { fixtureUrl } from './helpers.ts';
 
@@ -56,5 +56,30 @@ describe('HWP 파일 머리 속성 비트', () => {
     expect(hwpFileFlags(new Uint8Array(0))).toBeNull();
     const [[, bytes]] = list('samples', /^footnote-01\.hwp$/);
     expect(hwpFileFlags(bytes.slice(0, 1024))).toBeNull();
+  });
+});
+
+// 변경 추적 「켜짐」은 DocInfo 변경 추적 설정 레코드 비트 0 (꺼짐 56 · 켜짐 57, 2026-12-11). DocInfo 를 통째로 읽어야 한다
+describe('HWP 변경 추적 켜짐 판별', () => {
+  it('켜짐만 있고 기록(파일 머리 비트 14)은 없는 문서', () => {
+    const [[, bytes]] = list('samples', /^trackchange-on-norecord\.hwp$/);
+    expect(hwpTrackingOn(bytes)).toBe(true);
+    expect(hwpTracksChanges(bytes)).toBe(false);
+  });
+  it.each(hwp5.filter(([f]) => f !== 'trackchange-on-norecord.hwp'))('%s: 꺼짐', (_f, bytes) => {
+    expect(hwpTrackingOn(bytes)).toBe(false);
+  });
+  it('hwpRo 가 고쳐 저장해도 켜짐이 남는다(엔진이 설정 레코드를 그대로 둔다)', () => {
+    const [[, bytes]] = list('samples', /^trackchange-on-norecord\.hwp$/);
+    const doc = new rhwp.HwpDocument(bytes);
+    doc.insertText(0, 0, 0, '가');
+    const saved = doc.exportHwp();
+    expect(hwpTrackingOn(saved)).toBe(true);
+    expect(hwpTracksChanges(saved)).toBe(false);
+  });
+  it('HWP5 가 아니거나 잘린 파일은 꺼짐', () => {
+    for (const [, bytes] of list('samples', /^(SO-SUEOP\.hwp|SO-SUEOP\.hwpx|broken\.hwp)$/)) expect(hwpTrackingOn(bytes)).toBe(false);
+    const [[, bytes]] = list('samples', /^trackchange-on-norecord\.hwp$/);
+    expect(hwpTrackingOn(bytes.slice(0, 4096))).toBe(false);
   });
 });

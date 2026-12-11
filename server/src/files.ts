@@ -3,9 +3,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative } from 'node:path';
 import type { Config } from './config.ts';
-import { cfbTruncated, hwpTracksChanges } from './cfb.ts';
+import { cfbTruncated, hwpTrackingOn, hwpTracksChanges } from './cfb.ts';
 import { loadEngine } from './engine.ts';
-import { hwpxTracksChanges } from './hwpx.ts';
+import { hwpxTrackingOn, hwpxTracksChanges } from './hwpx.ts';
 import { HttpError, isDocName, resolveInRoot } from './paths.ts';
 
 // size·mtime: 문서의 크기(바이트)와 고친 때(ms). 목록에 '3일 전'으로 보인다
@@ -15,6 +15,8 @@ interface Known { size: number; pages: number }
 const TRACKED_MESSAGE = '변경 추적이 켜진 문서라 보기만 됩니다. hwpRo 화면에는 지운 글도 함께 보입니다. 한/글에서 변경 추적을 끄고(변경 내용 적용) 저장한 뒤 다시 가져오세요.';
 // 한/글 변경 추적 문서: HWP 는 저장본을 한/글이 열다 멈추고, HWPX 는 변경 기록이 사라지며 지운 글이 되살아난다 → 보기만
 const tracksChanges = (bytes: Uint8Array) => hwpTracksChanges(bytes) || hwpxTracksChanges(bytes);
+// 변경 추적만 켜 두고 기록은 없는 문서: 고칠 수 있지만 hwpRo 에서 고친 것은 변경 기록으로 남지 않는다고 알린다 (사용자 결정 2026-12-11)
+const trackingOn = (bytes: Uint8Array) => hwpTrackingOn(bytes) || hwpxTrackingOn(bytes);
 
 export const etagOf = (bytes: Uint8Array) => `"${createHash('sha256').update(bytes).digest('hex')}"`;
 
@@ -164,7 +166,8 @@ export class DocStore {
       ? { before: before ?? null, now: { size: bytes.length, pages }, ...(cut ? { cut: true } : {}) }
       : null;
     if (!suspect) await this.remember(real, { size: bytes.length, pages });
-    return { bytes, etag: etagOf(bytes), pages, suspect, tracked: tracksChanges(bytes) };
+    const tracked = tracksChanges(bytes);
+    return { bytes, etag: etagOf(bytes), pages, suspect, tracked, trackingOn: !tracked && trackingOn(bytes) };
   }
 
   async write(path: string, bytes: Uint8Array, opts: { ifMatch?: string; force?: boolean; confirm?: boolean }) {

@@ -1,4 +1,6 @@
-// HWP(복합 문서, CFB) 파일의 끝이 잘렸는지 파일 안 목차·할당표만으로 판단한다. 지난번 기록이 없는 첫 열기에서도 쓴다
+// HWP(복합 문서, CFB) 파일의 끝이 잘렸는지 파일 안 목차·할당표만으로 판단하고(지난번 기록이 없는 첫 열기에서도 쓴다), 파일 머리 속성과 변경 추적 설정을 읽는다
+import { inflateRawSync } from 'node:zlib';
+
 const SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const MAX_REGSECT = 0xfffffffa;
 
@@ -65,9 +67,8 @@ export function cfbTruncated(bytes: Uint8Array): boolean {
   }
 }
 
-// HWP 파일 머리(FileHeader 스트림)의 속성 비트를 읽는다. HWP(CFB)가 아니거나 머리를 찾지 못하면 null
-// (비트 2 배포용, 비트 14 변경 추적). 앞 40바이트만 쓰므로 스트림 첫 섹터만 찾아간다
-export function hwpFileFlags(bytes: Uint8Array): number | null {
+/** CFB 안 스트림 하나를 통째로 읽는다(큰 섹터·작은 섹터 모두). CFB 가 아니거나 없거나 깨졌으면 null */
+function cfbStream(bytes: Uint8Array, want: string): Uint8Array | null {
   if (bytes.length < 512 || SIGNATURE.some((b, i) => bytes[i] !== b)) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   try {
@@ -81,15 +82,19 @@ export function hwpFileFlags(bytes: Uint8Array): number | null {
       for (let i = 0; i < per - 1 && fat.length < fatCount; i++) fat.push(view.getUint32(base + i * 4, true));
       d = view.getUint32(base + size - 4, true);
     }
+    const next = (id: number) => {
+      const f = fat[Math.floor(id / per)];
+      return f === undefined ? MAX_REGSECT + 1 : view.getUint32((f + 1) * size + (id % per) * 4, true);
+    };
     const chain = (start: number) => {
       const ids: number[] = [];
-      for (let id = start; id <= MAX_REGSECT && ids.length <= fat.length * per; ) {
-        ids.push(id);
-        const f = fat[Math.floor(id / per)];
-        if (f === undefined) return ids;
-        id = view.getUint32((f + 1) * size + (id % per) * 4, true);
-      }
+      for (let id = start; id <= MAX_REGSECT && ids.length <= fat.length * per; id = next(id)) ids.push(id);
       return ids;
+    };
+    const join = (ids: number[], len: number) => {
+      const out = new Uint8Array(Math.min(len, ids.length * size));
+      ids.forEach((id, k) => { if (k * size < out.length) out.set(bytes.subarray((id + 1) * size, (id + 1) * size + Math.min(size, out.length - k * size)), k * size); });
+      return out;
     };
     const dir = chain(view.getUint32(0x30, true));
     const entry = (i: number) => (dir[Math.floor((i * 128) / size)] + 1) * size + ((i * 128) % size);
@@ -98,18 +103,25 @@ export function hwpFileFlags(bytes: Uint8Array): number | null {
       if (bytes[o + 0x42] !== 2) continue;
       let name = '';
       for (let k = 0; k < view.getUint16(o + 0x40, true) - 2; k += 2) name += String.fromCharCode(view.getUint16(o + k, true));
-      if (name !== 'FileHeader') continue;
+      if (name !== want) continue;
       const start = view.getUint32(o + 0x74, true);
-      let at = (start + 1) * size;
-      // 기준 크기보다 작은 스트림은 뿌리(0번 항목)의 큰 사슬 안 작은 섹터에 들어 있다
-      if (view.getUint32(o + 0x78, true) < view.getUint32(0x38, true)) {
-        const off = start * (1 << view.getUint16(0x20, true));
-        const sect = chain(view.getUint32(entry(0) + 0x74, true))[Math.floor(off / size)];
+      const len = view.getUint32(o + 0x78, true);
+      if (len >= view.getUint32(0x38, true)) return join(chain(start), len);
+      // 기준 크기보다 작은 스트림은 뿌리(0번 항목)의 큰 사슬(작은 섹터 저장소) 안에 작은 섹터 사슬로 들어 있다
+      const mini = 1 << view.getUint16(0x20, true);
+      const store = chain(view.getUint32(entry(0) + 0x74, true));
+      const miniFat = join(chain(view.getUint32(0x3c, true)), view.getUint32(0x40, true) * size);
+      const mf = new DataView(miniFat.buffer, miniFat.byteOffset, miniFat.byteLength);
+      const out = new Uint8Array(len);
+      for (let id = start, at = 0; at < len && id <= MAX_REGSECT; id = (id + 1) * 4 <= mf.byteLength ? mf.getUint32(id * 4, true) : MAX_REGSECT + 1) {
+        const off = id * mini;
+        const sect = store[Math.floor(off / size)];
         if (sect === undefined) return null;
-        at = (sect + 1) * size + (off % size);
+        const from = (sect + 1) * size + (off % size);
+        out.set(bytes.subarray(from, from + Math.min(mini, len - at)), at);
+        at += mini;
       }
-      if (new TextDecoder().decode(bytes.subarray(at, at + 17)) !== 'HWP Document File') return null;
-      return view.getUint32(at + 36, true);
+      return out;
     }
     return null;
   } catch (e) {
@@ -118,5 +130,44 @@ export function hwpFileFlags(bytes: Uint8Array): number | null {
   }
 }
 
-/** 한/글에서 변경 추적이 켜진 HWP 문서인가 (파일 머리 비트 14) */
+// HWP 파일 머리(FileHeader 스트림)의 속성 비트를 읽는다. HWP(CFB)가 아니거나 머리를 찾지 못하면 null
+// (비트 0 압축, 비트 1 암호, 비트 2 배포용, 비트 14 변경 추적 문서)
+export function hwpFileFlags(bytes: Uint8Array): number | null {
+  const head = cfbStream(bytes, 'FileHeader');
+  if (!head || head.length < 40 || new TextDecoder().decode(head.subarray(0, 17)) !== 'HWP Document File') return null;
+  return new DataView(head.buffer, head.byteOffset, head.byteLength).getUint32(36, true);
+}
+
+/** 한/글에서 변경 기록이 든 HWP 문서인가 (파일 머리 비트 14) */
 export const hwpTracksChanges = (bytes: Uint8Array) => ((hwpFileFlags(bytes) ?? 0) & 0x4000) !== 0;
+
+const HWPTAG_TRACKCHANGE = 0x10 + 16;
+/**
+ * 한/글에서 「변경 추적」을 켜 둔 HWP 인가(기록이 있든 없든). DocInfo 의 변경 추적 설정 레코드 첫 4바이트의 비트 0.
+ * 꺼 둔 문서는 56, 켜고 저장한 문서는 57 이었다(2026-12-11, 사용자 견본·문서 858건). 암호 문서·못 읽으면 false
+ */
+export function hwpTrackingOn(bytes: Uint8Array): boolean {
+  const flags = hwpFileFlags(bytes);
+  if (flags === null || flags & 0x2) return false;
+  let info = cfbStream(bytes, 'DocInfo');
+  if (!info) return false;
+  try {
+    if (flags & 0x1) info = new Uint8Array(inflateRawSync(info));
+  } catch {
+    return false;
+  }
+  const view = new DataView(info.buffer, info.byteOffset, info.byteLength);
+  for (let at = 0; at + 4 <= info.length; ) {
+    const h = view.getUint32(at, true);
+    let len = h >>> 20;
+    at += 4;
+    if (len === 0xfff) {
+      if (at + 4 > info.length) return false;
+      len = view.getUint32(at, true);
+      at += 4;
+    }
+    if ((h & 0x3ff) === HWPTAG_TRACKCHANGE && len >= 4 && at + 4 <= info.length) return (view.getUint32(at, true) & 1) !== 0;
+    at += len;
+  }
+  return false;
+}

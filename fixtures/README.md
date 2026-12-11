@@ -24,4 +24,7 @@
 | `issue5169_changetracking.hwpx` | 18 | 위 문서의 사본을 한/글 2024 로 HWPX 저장한 것(변경 기록 229개, 넣기·지우기 표시). HWPX 변경 기록 판별·읽기 전용 시험(`hwpx.test.ts`·`files.test.ts`·E2E). 한/글은 6쪽으로 보인다(지운 글 숨김) |
 | `eq-002.hwp` | 1 | 구역 첫 문단이 구역·단 정의 뒤 자동번호로 시작한다. 고쳐 저장해도 번호 뒤 공백이 늘지 않는지 시험(엔진 패치 0038). 원본 rhwp 저장소 `samples/eq-002.hwp` |
 
+| `trackchange-on-norecord.hwp` | 1 | `eq-002.hwp`의 DocInfo 변경 추적 설정을 56→57(켜짐)로 바꾼 것. 변경 기록은 없다. 다시 압축해 뒤를 0으로 채워 스트림 길이를 맞췄다. 켜짐 판별·알림 시험(`cfb.test.ts`·`files.test.ts`) |
+| `trackchange-on-norecord.hwpx` | 24 | `HWP5-nopassword-123456.hwpx` 머리의 `trackchageConfig flags`를 56→57로 바꾼 것. 켜짐 판별·알림 시험(`hwpx.test.ts`·`files.test.ts`·E2E) |
+
 실제 기관 문서는 여기에 넣지 않는다.

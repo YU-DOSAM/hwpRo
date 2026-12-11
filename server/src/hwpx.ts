@@ -1,4 +1,4 @@
-// HWPX(zip) 안 Contents/header.xml 을 꺼내 한/글 변경 기록이 있는지 본다
+// HWPX(zip) 안 Contents/header.xml 을 꺼내 한/글 변경 기록이 있는지, 변경 추적을 켜 두었는지 본다
 import { inflateRawSync } from 'node:zlib';
 
 /** zip 에서 한 항목을 꺼낸다. zip 이 아니거나 없으면 null (ZIP64 는 다루지 않는다) */
@@ -32,13 +32,22 @@ function zipEntry(bytes: Uint8Array, name: string): Uint8Array | null {
   return null;
 }
 
-/** 한/글 변경 기록(넣기·지우기)이 든 HWPX 인가. 엔진이 저장하면 기록이 사라지고 지운 글이 보통 글로 되살아난다 (2026-12-04 확인) */
-export function hwpxTracksChanges(bytes: Uint8Array): boolean {
-  if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) return false;
+/** HWPX 머리(Contents/header.xml) 글. zip 이 아니거나 깨졌으면 null(깨진 zip 은 엔진이 열 때 따로 막는다) */
+function headerXml(bytes: Uint8Array): string | null {
+  if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) return null;
   try {
     const header = zipEntry(bytes, 'Contents/header.xml');
-    return !!header && /<hh:trackChange\s/.test(new TextDecoder().decode(header));
+    return header ? new TextDecoder().decode(header) : null;
   } catch {
-    return false; // 깨진 zip 은 엔진이 열 때 따로 막는다
+    return null;
   }
+}
+
+/** 한/글 변경 기록(넣기·지우기)이 든 HWPX 인가. 엔진이 저장하면 기록이 사라지고 지운 글이 보통 글로 되살아난다 (2026-12-04 확인) */
+export const hwpxTracksChanges = (bytes: Uint8Array) => /<hh:trackChange\s/.test(headerXml(bytes) ?? '');
+
+/** 한/글에서 「변경 추적」을 켜 둔 HWPX 인가(기록이 있든 없든). <hh:trackchageConfig flags> 의 비트 0 (꺼 둔 문서 56, 켜 둔 문서 57 — 2026-12-11) */
+export function hwpxTrackingOn(bytes: Uint8Array): boolean {
+  const m = /<hh:trackchageConfig\s+flags="(\d+)"/.exec(headerXml(bytes) ?? '');
+  return !!m && (Number(m[1]) & 1) === 1;
 }

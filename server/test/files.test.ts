@@ -109,6 +109,16 @@ describe('읽기', () => {
     }
     expect((await store.read(FILE)).tracked).toBe(false);
   });
+  // 변경 추적만 켜 두고 기록은 없는 문서는 막지 않고 알리기만 한다 (사용자 결정 2026-12-11)
+  it('변경 추적만 켜진 문서(HWP·HWPX)는 trackingOn, 기록이 든 문서·보통 문서는 아니다', async () => {
+    for (const name of ['trackchange-on-norecord.hwp', 'trackchange-on-norecord.hwpx']) {
+      writeFileSync(join(config.docsRoot, name), readFileSync(fixture(name)));
+      expect(await store.read(name)).toMatchObject({ tracked: false, trackingOn: true });
+    }
+    writeFileSync(join(config.docsRoot, TRACKED_X), readFileSync(fixture(TRACKED_X)));
+    expect(await store.read(TRACKED_X)).toMatchObject({ tracked: true, trackingOn: false });
+    expect((await store.read(FILE)).trackingOn).toBe(false);
+  });
   it('온전한 파일을 처음 열면 의심하지 않는다', async () => {
     expect((await store.read(FILE)).suspect).toBeNull();
   });
