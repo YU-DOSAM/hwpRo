@@ -2,7 +2,7 @@
 ;
 ; 만드는 법: npm run setup (install\build-setup.mjs 가 꾸러미를 만들고 판 번호(package.json)를 넘겨 이 파일을 만든다) → release\hwpRo-setup-<판>.exe
 ;
-; 새로 깔 때: 설치 폴더·작업 폴더·포트(마스터 8787, 회원 8788)·다른 PC 허용(방화벽, 개인·도메인 네트워크만)
+; 새로 깔 때: 설치 폴더·작업 폴더·포트(마스터 8787, 회원 8788)·다른 PC 허용(방화벽, 모든 네트워크)
 ; 새 판을 올릴 때(settings.json 이 이미 있으면): 묻지 않고 서버를 끄고 프로그램 파일만 바꾼 뒤 다시 켠다. 작업 폴더(문서·회원·백업)는 그대로
 ; 지울 때: 서버를 끄고 프로그램 파일·방화벽 규칙만 지운다. 작업 폴더는 남긴다
 ; 서버는 로그인한 사람의 권한으로 돈다(시작 프로그램 · 바탕화면 아이콘). 설치 끝의 [hwpRo 켜고 열기]도 설치한 사람(관리자 권한 아님)으로 띄운다 (사용자 결정 2026-11-27)
@@ -82,7 +82,7 @@ Filename: "{app}\hwpRo.exe"; Parameters: "--stop"; Flags: runhidden; RunOnceId: 
 Filename: "taskkill.exe"; Parameters: "/F /IM hwpRo.exe"; Flags: runhidden; RunOnceId: "KillServer"
 Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""hwpRo 회원 출입구"""; Flags: runhidden; RunOnceId: "DelFw"
 Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""hwpRo 공용 네트워크 막음"""; Flags: runhidden; RunOnceId: "DelFwBlock"
-; Windows 가 묻기 창에서 만든 이 프로그램의 규칙(hwpro.exe TCP·UDP)도 지운다
+; 옛 판(1.0.10까지)의 '공용 네트워크 막음'과 Windows 가 묻기 창에서 만든 이 프로그램의 규칙(hwpro.exe TCP·UDP)도 지운다
 Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=all program=""{app}\hwpRo.exe"""; Flags: runhidden; RunOnceId: "DelFwProg"
 
 [Code]
@@ -132,7 +132,7 @@ begin
   PortPage.Values[1] := '8788';
 
   LanPage := CreateInputOptionPage(PortPage.ID, '회원 접속', '사무실의 다른 PC 에서도 들어오게 할까요?',
-    '켜면 Windows 방화벽에 회원 포트를 엽니다(개인·도메인 네트워크만, 공용 네트워크는 열지 않습니다). 끄면 이 PC 에서만 씁니다.' + #13#10 +
+    '켜면 Windows 방화벽에 회원 포트를 엽니다(개인·공용 네트워크 모두). 끄면 이 PC 에서만 씁니다.' + #13#10 +
     'hwpRo 는 HTTP 로 주고받으므로 모르는 사람이 함께 쓰는 네트워크(손님용 와이파이 등)에서는 끄십시오.', False, False);
   LanPage.Add('다른 PC 에서도 들어오게 한다');
   LanPage.Values[0] := True;
@@ -206,9 +206,10 @@ begin
   if J > I then Result := Copy(S, I, J - I);
 end;
 
-{ 방화벽: 이 프로그램의 규칙을 모두 지우고(Windows 가 묻기 창에서 만든 'hwpro.exe' TCP·UDP 허용 포함) 두 개만 둔다.
-  개인·도메인 네트워크는 회원 포트만 허용, 공용 네트워크는 막음. 막는 규칙이 있으면 Windows 가 공용 네트워크에서 '액세스 허용'을 묻지 않아
-  설치 뒤 규칙이 3개(우리 것 + Windows 의 TCP·UDP)로 늘던 것이 없어진다 (사용자 보고 2026-12-02) }
+{ 방화벽: 이 프로그램의 규칙을 모두 지우고(Windows 가 묻기 창에서 만든 'hwpro.exe' TCP·UDP 허용, 옛 판의 '공용 네트워크 막음' 포함)
+  회원 포트 허용 하나만 둔다. 모든 네트워크(개인·도메인·공용)에서 연다: 서버 PC 의 네트워크가 '공용'이면 인터넷(포트 포워딩)으로도
+  사내에서도 못 들어오던 것을 없앤다(사용자 결정 2026-12-11, bujaRo 와 같은 방식). 공용 네트워크까지 덮는 규칙이 있으면
+  Windows 가 '액세스 허용'을 묻지 않아 규칙이 3개로 늘지 않는다(2026-12-02 보고) }
 procedure OpenFirewall(Port: String);
 var
   Code: Integer;
@@ -219,10 +220,8 @@ begin
   Exec('netsh.exe', 'advfirewall firewall delete rule name="hwpRo 회원 출입구"', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec('netsh.exe', 'advfirewall firewall delete rule name="hwpRo 공용 네트워크 막음"', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec('netsh.exe', 'advfirewall firewall add rule name="hwpRo 회원 출입구" dir=in action=allow program="' + Prog +
-    '" protocol=TCP localport=' + Port + ' profile=private,domain', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    '" protocol=TCP localport=' + Port + ' profile=any', '', SW_HIDE, ewWaitUntilTerminated, Code);
   if Code <> 0 then MsgBox('방화벽에 회원 포트를 열지 못했습니다(' + IntToStr(Code) + '). 사용 설명서 9-1 을 보십시오.', mbError, MB_OK);
-  Exec('netsh.exe', 'advfirewall firewall add rule name="hwpRo 공용 네트워크 막음" dir=in action=block program="' + Prog +
-    '" profile=public', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
