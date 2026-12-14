@@ -26,5 +26,6 @@
 
 | `trackchange-on-norecord.hwp` | 1 | `eq-002.hwp`의 DocInfo 변경 추적 설정을 56→57(켜짐)로 바꾼 것. 변경 기록은 없다. 다시 압축해 뒤를 0으로 채워 스트림 길이를 맞췄다. 켜짐 판별·알림 시험(`cfb.test.ts`·`files.test.ts`) |
 | `trackchange-on-norecord.hwpx` | 24 | `HWP5-nopassword-123456.hwpx` 머리의 `trackchageConfig flags`를 56→57로 바꾼 것. 켜짐 판별·알림 시험(`hwpx.test.ts`·`files.test.ts`·E2E) |
+| `topbottom-pile.hwpx` | 2 | `HWP5-nopassword-123456.hwpx`의 그림 하나로 만든 문서. 한 문단에 겹치지 않기 위아래 어울림 그림 120장(한 줄 3장 × 40줄, 줄 첫 그림 세로 위치 0, 나머지 -그림 높이). 한/글 2024 는 1쪽 25줄·2쪽 15줄로 놓는다. 엔진 패치 0040 회귀(`topbottom-pile.test.ts`) |
 
 실제 기관 문서는 여기에 넣지 않는다.
