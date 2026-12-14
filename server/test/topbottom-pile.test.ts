@@ -1,4 +1,4 @@
-// 한 문단에 겹치지 않기 위아래 어울림 그림이 여럿 있는 더미를 한/글처럼 줄지어 놓는지 확인한다 (engine/patches/0040 회귀 테스트)
+// 한 문단에 겹치지 않기 위아래 어울림 그림이 여럿 있는 더미를 한/글처럼 줄지어 놓고, 글 줄을 더미 아래에 두는지 확인한다 (engine/patches/0040 회귀 테스트)
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { loadEngine } from '../src/engine.ts';
@@ -33,6 +33,25 @@ describe('겹치지 않기 위아래 어울림 그림 더미', () => {
       // 두 쪽 모두 같은 높이(본문 맨 위)에서 시작한다
       const top = (p: number) => Math.min(...pilePictures(String(doc.renderPageSvg(p))).map((q) => q.y));
       expect(top(1)).toBeCloseTo(top(0), 1);
+    } finally {
+      doc.free();
+    }
+  });
+
+  it('문단 글 줄은 한/글처럼 첫 쪽의 더미 바로 아래에 온다', () => {
+    const doc = new rhwp.HwpDocument(new Uint8Array(readFileSync(DOC)));
+    try {
+      doc.insertText(0, 0, 0, '가');
+      // 한/글 2024 도 같은 사본에서 '가' 를 1쪽 더미 아래(2쪽 아님)에 그린다
+      expect(doc.pageCount()).toBe(2);
+      type Run = { text: string; paraIdx: number; y: number; cellIdx?: number };
+      const runs = (p: number) => (JSON.parse(doc.getPageTextLayout(p)).runs as Run[]).filter((r) => r.cellIdx === undefined && r.text.includes('가'));
+      expect(runs(1)).toHaveLength(0);
+      const [line] = runs(0);
+      const pics = pilePictures(String(doc.renderPageSvg(0)));
+      const pileBottom = Math.max(...pics.map((q) => q.y + q.h));
+      expect(line.y).toBeGreaterThanOrEqual(pileBottom - 0.5);
+      expect(line.y).toBeLessThan(pileBottom + 5);
     } finally {
       doc.free();
     }
