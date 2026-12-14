@@ -18,6 +18,10 @@ import { watchEditors } from './presence.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
+// 판 번호(빌드 때 package.json 에서). 계정 메뉴 맨 아래와 로그인 화면에 보인다 (사용자 요청 2026-12-14)
+declare const __HWPRO_VERSION__: string;
+for (const el of document.querySelectorAll<HTMLElement>('#menu-version, .app-version')) el.textContent = `hwpRo ${__HWPRO_VERSION__}`;
+
 // 아이콘 자리(data-icon)에 SVG 를 넣는다
 for (const el of document.querySelectorAll<HTMLElement>('[data-icon]')) {
   const svg = ICON[el.dataset.icon as keyof typeof ICON];

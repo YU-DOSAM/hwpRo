@@ -1,6 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 
+// 판 번호는 package.json 에서 읽어 화면에 넣는다(계정 메뉴·로그인 화면). 설치 파일과 같은 번호다 (사용자 요청 2026-12-14)
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+
 export default defineConfig({
+  define: { __HWPRO_VERSION__: JSON.stringify(version) },
   server: {
     // vendor/의 SDK가 web/ 바깥에 있어서 개발 서버가 상위 폴더를 읽도록 허용한다
     fs: { allow: ['..'] },

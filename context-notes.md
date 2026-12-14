@@ -889,3 +889,8 @@
 - HWP 판별을 위해 cfb.ts 에 스트림 통째 읽기(cfbStream, 작은 섹터 포함)를 두고 hwpFileFlags 도 그것으로 바꿨다. 옛 구현과 HWP 1,468건 모두 같은 값.
 - 시험 문서 trackchange-on-norecord.hwp(eq-002 의 DocInfo 설정 56→57, 다시 압축하고 뒤를 0으로 채워 길이를 맞춤)·.hwpx(HWP5-nopassword-123456.hwpx 의 flags 56→57). 엔진이 고쳐 저장해도 켜짐이 남는다(cfb.test).
 
+## 2026-12-14 · 사용자 견본 3건, 판 번호 표시 (H17·H19·H20)
+- 변경 추적 견본(사용자, D:\work_hwpRo\ref). 켜고 수정 없이 저장 = trackchageConfig 57·기록 0, 켜고 수정 = 57·기록 1(본문 insertBegin 1), 끄고 저장 = 56. 비트 0 = 켜짐이 맞다. 12-11 견본(샘플_변경추적.hwpx)은 사용자가 지웠다.
+- '내용 깨짐' 견본은 '수정 없음'과 header 의 flags(57→56)·content.hpf 저장 시각만 다르다. 파일이 깨진 것이 아니라 hwpRo 화면이 깨진다. 본문은 한 문단(글 없음)에 그림 138장, 모두 treatAsChar=0·vertRelTo=PARA·horzRelTo=COLUMN·textWrap=TOP_AND_BOTTOM·allowOverlap=0·flowWithText=1. 첫 그림은 세로 0, 다음부터 세로 4294959181(= -8115, 그림 높이)·가로는 앞 그림들 폭의 합. 한/글은 위아래 어울림 그림을 놓을 때마다 기준 줄을 그림 아래로 밀어, 다음 그림이 -높이로 올라와 옆에 붙어 줄을 이룬다(7쪽). hwpRo 엔진은 밀기를 하지 않아 그림이 맨 위에 겹치고 쪽 밖으로 나간다. 파서는 음수를 제대로 읽는다(parse_i32_wrapping). → 엔진 배치 고침은 사용자와 정한다(H20).
+- 사용자 요청: 판 번호 표시. 계정 메뉴(⋯) 맨 아래와 로그인 화면 안내 줄 끝에 'hwpRo 1.0.12'. 빌드 때 package.json 의 version 을 vite define(__HWPRO_VERSION__)으로 넣는다. 서버와 화면은 한 설치 파일이라 번호가 같다.
+

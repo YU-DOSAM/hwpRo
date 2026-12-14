@@ -939,3 +939,12 @@ test('변경 추적만 켜진 문서는 고칠 수 있고, 문서 위 띠로 알
     rmSync(join(E2E_DOCS, name), { force: true });
   }
 });
+
+// 판 번호가 계정 메뉴 맨 아래와 로그인 화면에 보인다. package.json 과 같은 번호 (사용자 요청 2026-12-14)
+test('판 번호를 계정 메뉴와 로그인 화면에 보인다', async ({ page }) => {
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+  await page.locator('#btn-menu').click();
+  await expect(page.locator('#menu-version')).toBeVisible();
+  await expect(page.locator('#menu-version')).toHaveText(`hwpRo ${version}`);
+  await expect(page.locator('#form-login .app-version')).toHaveText(`hwpRo ${version}`);
+});
