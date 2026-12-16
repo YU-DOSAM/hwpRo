@@ -7,12 +7,17 @@ function makeId() {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+// 홈 화면에 설치한 앱으로 열렸는지(안드로이드·PC 는 display-mode, 아이폰은 navigator.standalone).
+// 앱은 열 때마다 새 창이라 탭 번호를 localStorage 에 두어, 닫았다 열어도 로그인이 남게 한다(사용자 요청 2026-12-16 '폰을 앱처럼')
+export const IS_APP = matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+
 function resolveTabId(): string {
   const fromHash = /(?:^#|&)tab=([A-Za-z0-9_-]{8,64})/.exec(location.hash)?.[1];
   if (fromHash) history.replaceState(null, '', location.pathname + location.search);
   try {
-    const id = fromHash ?? sessionStorage.getItem(KEY) ?? makeId();
-    sessionStorage.setItem(KEY, id);
+    const store = IS_APP ? localStorage : sessionStorage;
+    const id = fromHash ?? store.getItem(KEY) ?? makeId();
+    store.setItem(KEY, id);
     return id;
   } catch {
     return fromHash ?? makeId(); // 저장소를 못 쓰면 이 화면에서만 (새로 고치면 다시 로그인)
@@ -20,5 +25,5 @@ function resolveTabId(): string {
 }
 
 export const TAB_ID = resolveTabId();
-// 보안 입구가 요구하는 전용 머리 + 이 탭의 번호
-export const APP = { 'x-hwpro': '1', 'x-hwpro-tab': TAB_ID };
+// 보안 입구가 요구하는 전용 머리 + 이 탭의 번호. 앱이면 서버가 로그인 쿠키를 7일 남긴다
+export const APP: Record<string, string> = { 'x-hwpro': '1', 'x-hwpro-tab': TAB_ID, ...(IS_APP ? { 'x-hwpro-app': '1' } : {}) };

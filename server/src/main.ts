@@ -84,10 +84,12 @@ function sessionIdOf(req: IncomingMessage): string | undefined {
 }
 
 // 세션 쿠키. 스크립트가 읽을 수 없고(HttpOnly) 다른 사이트에서 온 요청에는 붙지 않는다(SameSite=Strict).
-// 탭 쿠키는 브라우저를 닫으면 사라진다(탭 번호도 탭과 함께 사라지므로). HTTPS 로 받았으면 https 로만 보내게 Secure 를 붙인다
+// 탭 쿠키는 브라우저를 닫으면 사라진다(탭 번호도 탭과 함께 사라지므로). 홈 화면에 설치한 앱(x-hwpro-app)은 탭 번호를 남기므로 쿠키도 7일 남긴다.
+// HTTPS 로 받았으면 https 로만 보내게 Secure 를 붙인다
 const isTls = (req: IncomingMessage) => 'encrypted' in req.socket && !!req.socket.encrypted;
+const keepCookie = (req: IncomingMessage) => !tabOf(req) || req.headers['x-hwpro-app'] === '1';
 const sessionCookie = (req: IncomingMessage, sid: string) =>
-  `${cookieNameOf(req)}=${sid}; HttpOnly; SameSite=Strict; Path=/${tabOf(req) ? '' : `; Max-Age=${7 * 24 * 60 * 60}`}${isTls(req) ? '; Secure' : ''}`;
+  `${cookieNameOf(req)}=${sid}; HttpOnly; SameSite=Strict; Path=/${keepCookie(req) ? `; Max-Age=${7 * 24 * 60 * 60}` : ''}${isTls(req) ? '; Secure' : ''}`;
 const clearCookieNamed = (name: string) => `${name}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
 const clearCookie = (req: IncomingMessage) => clearCookieNamed(cookieNameOf(req));
 

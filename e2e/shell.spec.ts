@@ -948,3 +948,26 @@ test('판 번호를 계정 메뉴와 로그인 화면에 보인다', async ({ pa
   await expect(page.locator('#menu-version')).toHaveText(`hwpRo ${version}`);
   await expect(page.locator('#form-login .app-version')).toHaveText(`hwpRo ${version}`);
 });
+
+test('폰을 앱처럼: 홈 화면 설치용 manifest·아이콘을 주고, 앱으로 열리면 탭 번호를 남겨 로그인을 이어 간다', async ({ page, browser, baseURL }) => {
+  const href = await page.locator('link[rel=manifest]').getAttribute('href');
+  const manifest = await (await page.request.get(href!)).json();
+  expect(manifest).toMatchObject({ name: 'hwpRo', display: 'standalone', start_url: '/' });
+  for (const icon of manifest.icons) {
+    const res = await page.request.get(icon.src);
+    expect(res.headers()['content-type'], icon.src).toBe('image/png');
+  }
+  expect((await page.request.get(await page.locator('link[rel=apple-touch-icon]').getAttribute('href') ?? '')).ok()).toBe(true);
+  // 앱으로 열린 창(display-mode: standalone)은 탭 번호를 localStorage 에 둔다. 브라우저 탭은 sessionStorage 그대로
+  expect(await page.evaluate(() => localStorage.getItem('hwpro-tab'))).toBeNull();
+  const context = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
+  const app = await context.newPage();
+  await app.addInitScript(() => {
+    const real = window.matchMedia.bind(window);
+    window.matchMedia = (q: string) => (q === '(display-mode: standalone)' ? { ...real(q), matches: true } : real(q));
+  });
+  await app.goto('/');
+  await expect(app.locator('#form-login')).toBeVisible();
+  expect(await app.evaluate(() => localStorage.getItem('hwpro-tab'))).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+  await context.close();
+});

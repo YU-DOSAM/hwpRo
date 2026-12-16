@@ -117,3 +117,17 @@ describe('탭별 로그인', () => {
     expect((await status('tab-eeeeeeee')).user.id).toBe('u002');
   });
 });
+
+// 같은 아이디로 로그인하면 앞 탭이 끊기므로 맨 뒤에 둔다
+describe('홈 화면 앱', () => {
+  it('홈 화면에 설치한 앱(x-hwpro-app)은 닫았다 열어도 로그인이 남게 쿠키를 7일 둔다', async () => {
+    const res = await raw(port, {
+      method: 'POST', path: '/api/auth/login',
+      headers: { ...tab('app_cccccccc'), 'x-hwpro-app': '1', 'content-type': 'application/json' },
+      body: new TextEncoder().encode(JSON.stringify({ id: 'u001', password: 'u001-pass-123' })),
+    });
+    const line = String((res.headers['set-cookie'] as string[])[0]);
+    expect(line).toMatch(/^hwpro_sid_app_cccccccc=/);
+    expect(line).toMatch(/Max-Age=604800/);
+  });
+});
