@@ -1,6 +1,7 @@
 // 작업 폴더의 문서 목록·읽기·안전한 쓰기(검증 → 백업 → 임시 파일 교체)를 맡는다
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { copyFile, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative } from 'node:path';
 import type { Config } from './config.ts';
 import { cfbTruncated, hwpTrackingOn, hwpTracksChanges } from './cfb.ts';
@@ -142,7 +143,15 @@ export class DocStore {
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       const target = join(this.config.trashDir, `${stamp} ${basename(real)}`);
       try {
-        await rename(real, target);
+        await rename(real, target).catch(async (e: NodeJS.ErrnoException) => {
+          // 문서 폴더가 다른 드라이브(설정에서 고른 구글 드라이브 G: 등)면 이름 바꾸기로 못 옮긴다(EXDEV). 복사한 뒤 원본을 지운다
+          if (e.code !== 'EXDEV') throw e;
+          await copyFile(real, target, constants.COPYFILE_EXCL);
+          await unlink(real).catch(async (err) => {
+            await rm(target, { force: true }); // 원본을 못 지웠으면 복사본을 치우고 그대로 둔다
+            throw err;
+          });
+        });
       } catch (e) {
         throw new HttpError(409, 'TRASH_FAILED', `휴지통으로 옮기지 못했습니다. 다른 프로그램(한컴오피스 등)이 파일을 열고 있는지 확인하세요. (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`);
       }
