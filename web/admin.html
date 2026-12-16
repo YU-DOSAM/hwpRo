@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>hwpRo 회원 관리</title>
+    <title>hwpRo 관리</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <script>try { var t = localStorage.getItem('hwpro.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}</script>
     <link rel="stylesheet" href="./theme.css" />
@@ -65,6 +65,23 @@
       dialog form { display: grid; gap: 14px; padding: 22px; }
       dialog .buttons { display: flex; gap: 8px; justify-content: flex-end; }
       #denied { text-align: center; }
+      /* 위 띠의 화면 고르기: 회원 관리 · 설정 */
+      .views { display: flex; gap: 4px; }
+      .views a { padding: 6px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 600; color: var(--muted); text-decoration: none; }
+      .views a:hover { background: var(--hover); }
+      .views a[aria-current=page] { color: var(--text); background: var(--chip); }
+      /* 설정 */
+      .setting-now { display: grid; grid-template-columns: 110px 1fr; gap: 8px 12px; font-size: 13.5px; align-items: baseline; }
+      .setting-now dt { color: var(--muted); font-size: 12.5px; font-weight: 600; }
+      .setting-now dd { margin: 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; word-break: break-all; }
+      .setting-now code { font-family: inherit; font-weight: 600; }
+      .setting-form { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+      .setting-form label { flex: 1 1 360px; }
+      .setting-form .btn { height: 38px; }
+      .note-warn { color: var(--warn); background: var(--warn-soft); padding: 8px 10px; border-radius: 8px; }
+      .note-warn:empty { display: none; }
+      #settings-busy { color: var(--accent); font-weight: 600; }
+      #cert-on:not([hidden]) { display: grid; gap: 14px; }
       @media (max-width: 860px) {
         #form-add { grid-template-columns: 1fr 1fr; }
         #stats { grid-template-columns: repeat(2, 1fr); }
@@ -73,13 +90,14 @@
   </head>
   <body>
     <div class="topbar">
-      <div class="brand"><span class="logo" data-icon="logo"></span>hwpRo <span class="crumb">/</span> 회원 관리</div>
+      <div class="brand"><span class="logo" data-icon="logo"></span>hwpRo</div>
+      <nav class="views" id="views" aria-label="관리 화면" hidden><a href="#members" data-view="members">회원 관리</a><a href="#settings" data-view="settings">설정</a></nav>
       <a class="btn sm back" href="/"><span data-icon="back"></span>문서로 돌아가기</a>
       <span class="me" id="who"></span>
     </div>
     <main>
       <section id="denied" class="card" hidden>
-        <p>회원 관리는 마스터만 들어올 수 있습니다. <a href="/">문서로 돌아가기</a></p>
+        <p>회원 관리와 설정은 마스터만 들어올 수 있습니다. <a href="/">문서로 돌아가기</a></p>
       </section>
       <div class="page-head" id="head" hidden>
         <div>
@@ -109,6 +127,41 @@
         <p id="issued-others" hidden></p>
         <div class="buttons"><button type="button" class="btn primary" id="btn-copy">복사</button><button type="button" class="btn" id="btn-issued-close">닫기</button></div>
       </section>
+      <section id="set-docs" class="card" hidden>
+        <h2><span data-icon="folder"></span>문서 폴더</h2>
+        <p>hwpRo 가 문서를 열고 저장하는 폴더입니다. 회원은 이 안의 <b>공유</b> 폴더만 봅니다. 회원 정보·저장 전 백업·휴지통은 작업 폴더에 그대로 남습니다.</p>
+        <dl class="setting-now">
+          <dt>지금 문서 폴더</dt><dd><code id="docs-now"></code><span id="docs-state" class="chip"></span></dd>
+          <dt>작업 폴더</dt><dd id="work-now"></dd>
+        </dl>
+        <p class="note-warn" id="docs-missing"></p>
+        <form class="setting-form" id="form-docs">
+          <label>새 문서 폴더 <input name="path" required autocomplete="off" spellcheck="false" placeholder="예: G:\내 드라이브\hwpRo 문서" /></label>
+          <button type="button" class="btn" id="btn-pick">폴더 고르기…</button>
+          <button type="submit" class="btn primary">바꾸기</button>
+          <button type="button" class="btn" id="btn-docs-reset">기본 폴더로</button>
+        </form>
+        <p>바꾸면 서버가 다시 켜지며 문서를 연 사람의 연결이 잠깐 끊깁니다. 옛 폴더의 문서는 옮기지 않으니, 필요하면 탐색기로 옮기세요.</p>
+        <p class="error" id="docs-error" role="alert"></p>
+      </section>
+      <section id="set-cert" class="card" hidden>
+        <h2><span data-icon="shield"></span>HTTPS 인증서 (회원 출입구)</h2>
+        <p id="cert-off" hidden>회원 출입구가 꺼져 있어 HTTPS 를 쓰지 않습니다. 설치 파일을 다시 실행해 '다른 PC에서도 들어오게'를 켜면 인증서도 함께 만듭니다.</p>
+        <div id="cert-on" hidden>
+          <dl class="setting-now">
+            <dt>든 이름·주소</dt><dd id="cert-names"></dd>
+            <dt>만료일</dt><dd id="cert-valid"></dd>
+          </dl>
+          <p class="note-warn" id="cert-warn"></p>
+          <form class="setting-form" id="form-cert">
+            <label>바깥 주소 (공인 IP·도메인, 쉼표로 여러 개) <input name="extra" autocomplete="off" spellcheck="false" placeholder="예: 203.0.113.10, hwpro.example.com" /></label>
+            <button type="submit" class="btn primary">다시 만들기</button>
+          </form>
+          <p>이 PC 의 이름과 사내 IP 는 저절로 넣습니다. 다시 만들면 <b>회원 PC·폰마다 인증서를 다시 넣어야</b> 합니다(처음 주소에서 안내가 나옵니다).</p>
+        </div>
+        <p class="error" id="cert-error" role="alert"></p>
+      </section>
+      <p id="settings-busy" hidden role="status"></p>
       <section id="list" class="card" hidden>
         <h2><span data-icon="users"></span>회원 목록</h2>
         <p class="error" id="list-error" role="alert"></p>

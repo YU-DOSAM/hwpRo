@@ -283,6 +283,11 @@ export class LiveRooms {
   }
 
   // 문서 목록의 얼굴: 지금 그 문서를 고치고 있는(커서가 있는) 편집자 이름들
+  /** 문서를 열어 둔 사람 이름(겹침 없이). 설정에서 서버를 다시 켜기 전에 끊길 사람을 알린다 */
+  openers(): string[] {
+    return [...new Set([...this.rooms.values()].flatMap((r) => [...r.clients.values()].filter((c) => c.send).map((c) => c.user.name)))];
+  }
+
   editorsOf(path: string): string[] {
     const room = this.rooms.get(path);
     if (!room) return [];

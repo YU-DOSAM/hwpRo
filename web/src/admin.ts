@@ -1,5 +1,5 @@
-// 회원 관리 화면(마스터만). 회원 추가·수정·사용 중지·비밀번호 초기화·삭제와 임시 비밀번호 안내문
-import { authStatus, createUser, deleteUser, listUsers, onUnauthorized, resetUser, ROLE_LABEL, serverInfo, updateUser, type Role, type User } from './api.ts';
+// 회원 관리 화면(마스터만). 회원 추가·수정·사용 중지·비밀번호 초기화·삭제와 임시 비밀번호 안내문, 그리고 '설정'(#settings: 문서 폴더·HTTPS 인증서)
+import { authStatus, createUser, deleteUser, getSettings, listUsers, onUnauthorized, pickDocsDir, remakeCert, resetUser, ROLE_LABEL, serverInfo, setDocsDir, updateUser, type Role, type Settings, type User } from './api.ts';
 import qrcode from 'qrcode-generator';
 import { watchSession } from './session-watch.ts';
 import { ICON, avatar } from './icons.ts';
@@ -244,6 +244,132 @@ ui.addForm.onsubmit = async (e) => {
   }
 };
 
+// ── 설정 (#settings) ──
+const set = {
+  docs: $('set-docs'), cert: $('set-cert'), busy: $('settings-busy'),
+  docsNow: $('docs-now'), docsState: $('docs-state'), workNow: $('work-now'), docsMissing: $('docs-missing'), docsError: $('docs-error'),
+  docsForm: $<HTMLFormElement>('form-docs'), pick: $<HTMLButtonElement>('btn-pick'), docsReset: $<HTMLButtonElement>('btn-docs-reset'),
+  certOff: $('cert-off'), certOn: $('cert-on'), certNames: $('cert-names'), certValid: $('cert-valid'), certWarn: $('cert-warn'), certError: $('cert-error'),
+  certForm: $<HTMLFormElement>('form-cert'),
+};
+let settings: Settings | null = null;
+
+function chip(text: string, cls = '') {
+  const c = document.createElement('span');
+  c.className = `chip ${cls}`.trim();
+  c.textContent = text;
+  return c;
+}
+
+function renderSettings(s: Settings) {
+  settings = s;
+  set.docsNow.textContent = s.docsDir;
+  set.workNow.textContent = s.workDir;
+  set.docsState.className = `chip ${!s.docsReady ? 'bad' : s.docsCustom ? 'accent' : ''}`.trim();
+  set.docsState.textContent = !s.docsReady ? '찾지 못함' : s.docsCustom ? '따로 고른 폴더' : '기본 폴더';
+  set.docsMissing.textContent = s.docsReady ? '' : '이 폴더를 찾지 못해 문서를 열 수 없습니다. 드라이브(구글 드라이브·USB·네트워크)가 연결되면 저절로 다시 씁니다. 그대로 두려면 다른 폴더를 고르거나 기본 폴더로 되돌리세요.';
+  set.docsReset.disabled = !s.docsCustom;
+  set.certOff.hidden = s.lanPort !== null;
+  set.certOn.hidden = s.lanPort === null;
+  if (s.lanPort === null) return;
+  const names = s.cert?.names ?? [];
+  set.certNames.replaceChildren(...(names.length ? names.map((n) => chip(n)) : [chip('인증서가 없습니다', 'bad')]));
+  const until = s.cert?.validTo ? new Date(s.cert.validTo) : null;
+  set.certValid.textContent = until ? `${day(until.getTime())}${until.getTime() < Date.now() + 30 * 86_400_000 ? ' (곧 만료됩니다)' : ''}` : '-';
+  // 이 PC 의 이름·사내 IP 가 바뀌어 인증서에 없으면 회원 PC 에서 경고가 뜬다
+  const lost = s.localNames.filter((n) => !names.some((m) => m.toLowerCase() === n.toLowerCase()));
+  set.certWarn.textContent = !s.cert ? '인증서가 없어 회원 출입구가 http 로 열려 있습니다. [다시 만들기]로 만드세요.'
+    : lost.length ? `이 PC 의 이름·주소 중 인증서에 없는 것이 있습니다(${lost.join(', ')}). 이 주소로 들어오는 회원은 경고를 봅니다. [다시 만들기]로 고치세요.` : '';
+  const local = new Set(s.localNames.map((n) => n.toLowerCase()));
+  (set.certForm.elements.namedItem('extra') as HTMLInputElement).value = names.filter((n) => !local.has(n.toLowerCase()) && n !== 'localhost' && n !== '127.0.0.1').join(', ');
+}
+
+// 서버를 다시 켜기 전에 끊길 사람을 알린다
+function confirmRestart(what: string) {
+  const who = settings?.openers ?? [];
+  const cut = who.length ? `\n\n지금 문서를 연 사람 ${who.length}명(${who.slice(0, 5).join(', ')}${who.length > 5 ? ' 등' : ''})의 연결이 끊깁니다. 저장하지 않은 내용이 있으면 먼저 저장하게 하세요.` : '';
+  return confirm(`${what}\n서버가 다시 켜지며 연결이 몇 초 끊깁니다.${cut}`);
+}
+
+// 서버가 다시 켜질 때까지 기다렸다가 설정을 새로 읽는다
+async function waitRestart(done: string) {
+  set.busy.hidden = false;
+  set.busy.textContent = '서버를 다시 켜는 중입니다…';
+  await new Promise((r) => setTimeout(r, 1200));
+  for (let i = 0; i < 60; i++) {
+    const s = await getSettings().catch(() => null);
+    if (s) {
+      renderSettings(s);
+      set.busy.textContent = done;
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  set.busy.textContent = '서버가 다시 켜지지 않습니다. 시작 메뉴 › hwpRo 로 다시 켜 보세요.';
+}
+
+async function settingsAct(button: HTMLButtonElement, error: HTMLElement, run: () => Promise<boolean>, done: string) {
+  button.disabled = true;
+  error.textContent = '';
+  try {
+    if (await run()) await waitRestart(done);
+  } catch (e) {
+    error.textContent = (e as Error).message;
+  } finally {
+    button.disabled = false;
+    if (settings) set.docsReset.disabled = !settings.docsCustom;
+  }
+}
+
+set.pick.onclick = async () => {
+  set.pick.disabled = true;
+  set.docsError.textContent = '';
+  try {
+    // 창은 이 PC 화면에 뜬다(다른 창 뒤에 숨으면 작업 표시줄을 보세요)
+    const { path } = await pickDocsDir();
+    if (path) (set.docsForm.elements.namedItem('path') as HTMLInputElement).value = path;
+  } catch (e) {
+    set.docsError.textContent = (e as Error).message;
+  } finally {
+    set.pick.disabled = false;
+  }
+};
+set.docsForm.onsubmit = (e) => {
+  e.preventDefault();
+  const path = String(new FormData(set.docsForm).get('path')).trim();
+  if (!confirmRestart(`문서 폴더를 「${path}」(으)로 바꿀까요?`)) return;
+  const submit = set.docsForm.querySelector('button[type=submit]') as HTMLButtonElement;
+  void settingsAct(submit, set.docsError, async () => (await setDocsDir({ path })).restarting, '문서 폴더를 바꿨습니다.').then(() => set.docsForm.reset());
+};
+set.docsReset.onclick = () => {
+  if (!settings || !confirmRestart(`문서 폴더를 기본 폴더(${settings.defaultDocsDir})로 되돌릴까요?`)) return;
+  void settingsAct(set.docsReset, set.docsError, async () => (await setDocsDir({ reset: true })).restarting, '기본 문서 폴더로 되돌렸습니다.');
+};
+set.certForm.onsubmit = (e) => {
+  e.preventDefault();
+  const extra = String(new FormData(set.certForm).get('extra')).split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
+  if (!confirmRestart('HTTPS 인증서를 다시 만들까요?\n회원 PC·폰마다 인증서를 다시 넣어야 합니다.')) return;
+  const submit = set.certForm.querySelector('button[type=submit]') as HTMLButtonElement;
+  void settingsAct(submit, set.certError, async () => (await remakeCert(extra)).restarting, '인증서를 다시 만들었습니다. 회원에게 처음 주소로 들어가 인증서를 다시 넣으라고 알려 주세요.');
+};
+
+// 위 띠의 회원 관리 · 설정 (주소 #settings 로 설정을 연다)
+function showView() {
+  const view = location.hash === '#settings' ? 'settings' : 'members';
+  for (const a of document.querySelectorAll<HTMLAnchorElement>('#views a')) {
+    if (a.dataset.view === view) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  }
+  document.title = view === 'settings' ? 'hwpRo 설정' : 'hwpRo 회원 관리';
+  ui.add.hidden = ui.list.hidden = $('head').hidden = $('stats').hidden = view !== 'members';
+  if (view !== 'members') ui.issued.hidden = true;
+  set.docs.hidden = set.cert.hidden = view !== 'settings';
+  if (view === 'settings') {
+    set.busy.hidden = true;
+    getSettings().then(renderSettings, (e) => { set.docsError.textContent = (e as Error).message; });
+  }
+}
+
 // 로그인이 끊기면 첫 화면(로그인)으로 보낸다
 onUnauthorized(() => location.assign('/'));
 // 로그인이 끊기면(같은 아이디로 다른 곳에서 로그인 등) 바로 첫 화면(로그인 창과 이유 안내)으로 보낸다
@@ -259,8 +385,9 @@ if (!user || user.mustChange) {
   if (user.role !== 'master') {
     ui.denied.hidden = false;
   } else {
-    ui.add.hidden = ui.list.hidden = false;
-    $('head').hidden = $('stats').hidden = false;
+    $('views').hidden = false;
+    showView();
+    addEventListener('hashchange', showView);
     ({ lanUrls, certGuide } = await serverInfo().catch(() => ({ lanUrls: [], certGuide: false })));
     await refresh().catch((e) => { ui.listError.textContent = (e as Error).message; });
     document.body.dataset.ready = 'true';

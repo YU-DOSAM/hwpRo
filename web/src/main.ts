@@ -35,7 +35,7 @@ const ui = {
   placeholderQuick: $('placeholder-quick'), docType: $('doc-type'), docWhere: $('doc-where'), search: $<HTMLInputElement>('file-search'),
   whoAv: $('who-av'), menuBtn: $<HTMLButtonElement>('btn-menu'), menu: $('account-menu'),
   newBtn: $<HTMLButtonElement>('btn-new'), importBtn: $<HTMLButtonElement>('btn-import'), importFile: $<HTMLInputElement>('import-file'), importBar: $('import-bar'),
-  who: $('who'), adminLink: $('admin-link'), passwordBtn: $<HTMLButtonElement>('btn-password'), logoutBtn: $<HTMLButtonElement>('btn-logout'),
+  who: $('who'), adminLink: $('admin-link'), settingsLink: $('settings-link'), passwordBtn: $<HTMLButtonElement>('btn-password'), logoutBtn: $<HTMLButtonElement>('btn-logout'),
   presence: $('presence'), band: $('doc-band'), bandText: $('doc-band-text'), bandClose: $<HTMLButtonElement>('btn-band-close'),
 };
 
@@ -65,6 +65,7 @@ const readOnly = me.role === 'viewer';
 }
 initAccountMenu();
 ui.adminLink.hidden = !isMaster;
+ui.settingsLink.hidden = !isMaster;
 ui.passwordBtn.hidden = ui.logoutBtn.hidden = false;
 ui.importBar.hidden = !isMaster;
 
@@ -1291,14 +1292,16 @@ onUnauthorized((notice) => {
 // 서버에 요청할 일이 없어도 로그인이 끊기면(같은 아이디로 다른 탭·PC에서 로그인 등) 바로 로그인 창을 띄운다
 watchSession((replaced) => reportUnauthorized(401, replaced ? { error: 'LOGGED_IN_ELSEWHERE', message: REPLACED_NOTICE } : { error: 'LOGIN_REQUIRED' }));
 
-// 회원 관리로 가기 전에 고친 내용을 저장한다. 돌아오면 이 문서를 다시 연다
-ui.adminLink.addEventListener('click', async (e) => {
-  e.preventDefault();
-  const sent = doc?.co ? await doc.co.flush().catch(() => false) : true;
-  if ((!sent || (saver && !(await saver.flush().catch(() => false)))) && !confirm('저장하지 못한 변경이 있습니다. 그래도 회원 관리로 갈까요?')) return;
-  await rememberDoc();
-  location.assign('/admin.html');
-});
+// 회원 관리·설정으로 가기 전에 고친 내용을 저장한다. 돌아오면 이 문서를 다시 연다
+for (const [link, to, name] of [[ui.adminLink, '/admin.html', '회원 관리'], [ui.settingsLink, '/admin.html#settings', '설정']] as const) {
+  link.addEventListener('click', async (e) => {
+    e.preventDefault();
+    const sent = doc?.co ? await doc.co.flush().catch(() => false) : true;
+    if ((!sent || (saver && !(await saver.flush().catch(() => false)))) && !confirm(`저장하지 못한 변경이 있습니다. 그래도 ${name}(으)로 갈까요?`)) return;
+    await rememberDoc();
+    location.assign(to);
+  });
+}
 
 // 진단 화면은 새 탭으로 열리므로 이 탭의 번호를 넘겨 같은 로그인으로 보게 한다
 

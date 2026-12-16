@@ -1,5 +1,5 @@
 // 작업 폴더(D:\work_hwpRo) 백업과 정리. backup.bat·clean.bat이 부른다 (사용자 요청 2026-11-04, deepRFP backup.bat 방식)
-import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 
@@ -10,13 +10,26 @@ export const workDirOf = (env = process.env) =>
 // 설치 파일 결과물(install/release-dir.mjs), 실문서 시험 자료(server/test/helpers.ts), 이 정리를 부르는 clean-work.bat. 이 밖의 것은 hwpRo가 만든 것이 아니다
 // (2026-12-02: release·fixtures-private·logs 가 빠져 있어 정리하면 휴지통 폴더로 옮겨질 뻔했다)
 export const KNOWN = ['hwpRo-docs', 'backups', 'trash', 'hwpRoBackup', 'engine-src', 'ms-playwright', 'state.json', 'users.json', 'sessions.json', 'audit.log',
+  // 마스터 화면 '설정'이 쓰는 문서 폴더 설정(server/src/config.ts)과 인증서(cert)
+  'config.json', 'cert',
   'logs', 'release', 'fixtures-private', 'clean-work.bat',
   // 사내 소개서(pptx)와 그 화면 그림·생성 스크립트(e2e/deck-shots.spec.ts). 회사 샘플 문서가 들어 있어 공개 저장소 밖에 둔다
   'deck'];
 // 공개 전환 때 뜬 옛 저장소 전체 이력 백업(GitHub 에는 더 없다). 남긴다
 const isKnown = (name) => KNOWN.includes(name) || /^hwpRo-full-history-\d{8}\.bundle$/.test(name);
 // 백업에 담는 것: 문서와 회원·기록. 로그인 세션·저장 전 백업·휴지통은 담지 않는다
-const BACKUP_ITEMS = ['hwpRo-docs', 'users.json', 'audit.log', 'state.json'];
+const BACKUP_ITEMS = ['hwpRo-docs', 'users.json', 'audit.log', 'state.json', 'config.json'];
+
+/** 문서 폴더: 마스터 화면 '설정'에서 고른 곳(작업 폴더 config.json 의 docsDir), 없으면 작업 폴더\hwpRo-docs */
+export function docsDirOf(work) {
+  try {
+    const c = JSON.parse(readFileSync(join(work, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
+    if (typeof c.docsDir === 'string' && c.docsDir) return c.docsDir;
+  } catch {
+    // 설정이 없다
+  }
+  return join(work, 'hwpRo-docs');
+}
 export const KEEP_DAYS = 3;
 export const KEEP_MIN = 3; // 아무리 오래돼도 최근 세 벌은 남긴다 (deepRFP와 같은 규칙)
 export const TRASH_DAYS = 30;
@@ -49,7 +62,8 @@ export function backupWorkDir(work, now = new Date()) {
   const out = join(root, `hwpRo-${stamp(now)}`);
   mkdirSync(out, { recursive: true });
   for (const item of BACKUP_ITEMS) {
-    const from = join(work, item);
+    // 문서 폴더가 작업 폴더 밖이어도 백업 안에는 늘 hwpRo-docs 로 담는다
+    const from = item === 'hwpRo-docs' ? docsDirOf(work) : join(work, item);
     // 문서는 다른 이름으로 다 쓴 뒤 바꿔 넣으므로(원자적 쓰기) 서버가 켜져 있어도 반쯤 쓰인 문서는 복사되지 않는다
     if (existsSync(from)) cpSync(from, join(out, item), { recursive: true, filter: (src) => !isTemp(basename(src)) });
   }

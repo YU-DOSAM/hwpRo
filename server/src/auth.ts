@@ -140,7 +140,8 @@ export class Auth {
     return writeJsonAtomic(this.config.sessionsFile, Object.fromEntries(this.sessions));
   }
 
-  private async audit(actor: string, action: string, detail: Record<string, unknown> = {}) {
+  /** 기록 한 줄 (로그인·회원 관리, 설정 바꾸기도 여기에 남긴다) */
+  async audit(actor: string, action: string, detail: Record<string, unknown> = {}) {
     const line = JSON.stringify({ at: new Date(this.now()).toISOString(), actor, action, ...detail });
     await mkdir(dirname(this.config.auditFile), { recursive: true });
     await appendFile(this.config.auditFile, `${line}\n`);

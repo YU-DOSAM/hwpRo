@@ -305,6 +305,25 @@ test('사용 설명서 그림', async ({ page, browser }) => {
     await shot(page, '21-admin');
     const row = page.locator('#users tr', { hasText: '김편집' });
     await shot(page, '22-admin-row', await box(row), 10);
+
+    // 설정(8-7). 시험 폴더 경로·인증서는 설치판의 보기 값으로 바꿔 찍는다
+    await page.goto('/admin.html#settings');
+    await expect(page.locator('#docs-now')).not.toBeEmpty();
+    await page.evaluate(() => {
+      document.getElementById('docs-now')!.textContent = 'C:\\work_hwpRo\\hwpRo-docs';
+      document.getElementById('work-now')!.textContent = 'C:\\work_hwpRo';
+      const chips = ['SERVER-PC', 'localhost', '127.0.0.1', '192.168.0.10', '203.0.113.10'].map((n) => Object.assign(document.createElement('span'), { className: 'chip', textContent: n }));
+      document.getElementById('cert-names')!.replaceChildren(...chips);
+      document.getElementById('cert-valid')!.textContent = '2031년 12월 16일';
+      document.getElementById('cert-warn')!.textContent = '';
+      (document.querySelector('#form-cert input[name=extra]') as HTMLInputElement).value = '203.0.113.10';
+    });
+    await mark(page, [
+      [await box(page.locator('#views')), 1],
+      [await box(page.locator('#set-docs')), 2],
+      [await box(page.locator('#set-cert')), 3],
+    ]);
+    await shot(page, '29-settings');
   });
 
   await test.step('회원 로그인·비밀번호 바꾸기', async () => {

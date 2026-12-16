@@ -63,7 +63,8 @@ export class DocStore {
   }
 
   async init() {
-    await mkdir(this.config.docsRoot, { recursive: true });
+    // 설정에서 고른 문서 폴더는 만들지 않는다(늦게 붙는 드라이브면 없는 자리에 엉뚱하게 생긴다). 기본 폴더만 만든다
+    if (!this.config.docsCustom) await mkdir(this.config.docsRoot, { recursive: true });
     await mkdir(this.config.backupDir, { recursive: true });
     try {
       const saved = JSON.parse(await readFile(this.config.stateFile, 'utf8')) as Record<string, Known>;

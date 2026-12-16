@@ -103,6 +103,7 @@ test('편집자: 임시 비밀번호로 들어와 비밀번호를 바꾸고, 공
   await expect(member.locator('#crumbs')).toHaveText('공유 폴더');
   await expect(member.locator('#files button.open')).toHaveText(['고시 그림.hwp', '고시 HML.hwp', '열람자용.hwp', '편집자용.hwp']);
   await expect(member.locator('#admin-link')).toBeHidden();
+  await expect(member.locator('#settings-link')).toBeHidden();
   await expect(member.locator('#import-bar')).toBeHidden();
   await expect(member.locator('#files button.del')).toHaveCount(0);
 
@@ -290,4 +291,27 @@ test('회원 출입구: 마스터는 로그인할 수 없고, 마스터 PC의 �
   await other.goto('/admin.html');
   await expect(other).toHaveURL(`${E2E_LAN_URL}/`);
   await other.context().close();
+});
+
+test('설정: 마스터는 문서 화면의 톱니 단추로 설정을 열어 문서 폴더·인증서를 보고, 회원에게는 단추가 없다', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('#settings-link').click();
+  await expect(page).toHaveURL(/\/admin\.html#settings$/);
+  await expect(page.locator('#set-docs')).toBeVisible();
+  await expect(page.locator('#docs-now')).toHaveText(E2E_DOCS);
+  await expect(page.locator('#docs-state')).toHaveText('기본 폴더');
+  await expect(page.locator('#btn-docs-reset')).toBeDisabled();
+  // E2E 회원 출입구는 http(인증서 없음)
+  await expect(page.locator('#cert-names')).toHaveText('인증서가 없습니다');
+  await expect(page.locator('#list')).toBeHidden();
+  // 잘못된 폴더는 서버가 까닭과 함께 거절하고 그대로 둔다
+  page.once('dialog', (d) => d.accept());
+  await page.locator('#form-docs').getByLabel('새 문서 폴더').fill('상대 경로');
+  await page.locator('#form-docs').getByRole('button', { name: '바꾸기' }).click();
+  await expect(page.locator('#docs-error')).toContainText('전체 경로');
+  await expect(page.locator('#docs-now')).toHaveText(E2E_DOCS);
+  // 위 띠에서 회원 관리로 돌아간다
+  await page.locator('#views').getByRole('link', { name: '회원 관리' }).click();
+  await expect(page.locator('#list')).toBeVisible();
+  await expect(page.locator('#set-docs')).toBeHidden();
 });

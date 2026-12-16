@@ -12,11 +12,12 @@ const settings: Settings = existsSync(settingsFile) ? JSON.parse(readFileSync(se
 if (settings.workDir) process.env.HWPRO_WORK_DIR ??= settings.workDir;
 if (settings.port) process.env.PORT ??= String(settings.port);
 if ('lanPort' in settings) process.env.HWPRO_LAN_PORT ??= settings.lanPort ? String(settings.lanPort) : 'off';
+process.env.HWPRO_CERT_SCRIPT ??= join(__hwproRoot, 'tools', 'make-cert.ps1');
 
 const { loadConfig } = await import('./config.ts');
 const config = loadConfig();
 const base = `http://127.0.0.1:${config.port}`;
-const workDir = join(config.docsRoot, '..');
+const workDir = config.workDir;
 const logFile = join(workDir, 'logs', 'server.log');
 
 const up = () => fetch(`${base}/api/health`, { signal: AbortSignal.timeout(1500) }).then((r) => r.ok, () => false);
@@ -90,7 +91,7 @@ switch (mode) {
   case '--cert-auto': {
     // 회원 출입구 HTTPS 인증서(시작 메뉴 › HTTPS 인증서 / 설치 때 자동). 바꿨고 서버가 켜져 있으면 다시 켜야 새 인증서를 쓴다
     const { autoCert, certTool } = await import('./cert-tool.ts');
-    const script = join(__hwproRoot, 'tools', 'make-cert.ps1');
+    const script = config.certScript;
     const changed = await (mode === '--cert' ? certTool(config, script) : autoCert(config, script)).catch((e: Error) => {
       console.error(e.message);
       if (mode === '--cert-auto') process.exit(0); // 설치는 막지 않는다(그 경우 http 로 켜진다)

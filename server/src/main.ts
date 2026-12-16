@@ -8,7 +8,7 @@ import { mkdir, readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Auth, MASTER_ID, type PublicUser } from './auth.ts';
-import { certNames, loadTls } from './cert.ts';
+import { certNames, checkNames, loadTls, makeCert } from './cert.ts';
 import { loadConfig, type Config } from './config.ts';
 import { loadEngine } from './engine.ts';
 import { DocStore } from './files.ts';
@@ -16,6 +16,8 @@ import { plainHandler, splitPlainHttp } from './https-gate.ts';
 import { LiveRooms, parseEffects, type LiveEvent } from './live.ts';
 import type { Op } from '../../web/src/collab-shift.ts';
 import { HttpError } from './paths.ts';
+import { localNames } from './cert-tool.ts';
+import { certInfo, checkDocsDir, docsDirReady, pickFolder, saveDocsDir } from './settings.ts';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -214,12 +216,25 @@ async function serveStatic(config: Config, pathname: string, res: ServerResponse
 }
 
 // onShutdown을 주면 POST /api/shutdown으로 서버를 끌 수 있다 (run.bat이 새 버전으로 다시 켤 때 쓴다).
+// onRestart 를 주면 마스터 화면 '설정'에서 문서 폴더·인증서를 바꾼 뒤 서버를 새 설정으로 다시 켠다(runServer 가 준다).
 // config.lanPort가 있으면 회원 출입구도 연다. 돌려주는 서버는 마스터 출입구이고, 회원 출입구는 그 lan이다(함께 닫힌다)
-export async function startServer(config: Config, store = new DocStore(config), onShutdown?: () => void, auth = new Auth(config), live = new LiveRooms(config.live)) {
+export async function startServer(config: Config, store = new DocStore(config), onShutdown?: () => void, auth = new Auth(config), live = new LiveRooms(config.live), onRestart?: () => void) {
   const engine = loadEngine();
   await store.init();
   await auth.init();
-  await mkdir(join(config.docsRoot, config.sharedDir), { recursive: true });
+  // 설정에서 고른 문서 폴더가 아직 없으면(늦게 붙는 드라이브) 기본 폴더로 바꾸지 않고 '찾지 못함'으로 알리며 몇 초마다 다시 본다
+  let docsReady = !config.docsCustom || await docsDirReady(config);
+  let stopWatch: () => void = () => {};
+  const docsWait = docsReady ? null : setInterval(async () => {
+    if (!(await docsDirReady(config))) return;
+    clearInterval(docsWait!);
+    await mkdir(join(config.docsRoot, config.sharedDir), { recursive: true }).catch(() => {});
+    docsReady = true;
+    stopWatch = watchDocs();
+    console.log(`문서 폴더를 찾았습니다 → ${config.docsRoot}`);
+  }, 3000);
+  if (docsReady) await mkdir(join(config.docsRoot, config.sharedDir), { recursive: true });
+  else console.error(`문서 폴더를 찾지 못했습니다 → ${config.docsRoot} (드라이브가 붙으면 그때부터 씁니다)`);
   // 회원 출입구 HTTPS (작업 폴더\cert 에 인증서가 있으면). 인증서에 든 이름도 회원 출입구 주소로 받는다
   const tls = config.lanPort !== null ? loadTls(config.certDir) : null;
   const certHosts = tls ? ((await certNames(tls.pfx, tls.passphrase)) ?? []).filter((n) => n !== '127.0.0.1' && n !== 'localhost') : [];
@@ -454,6 +469,48 @@ export async function startServer(config: Config, store = new DocStore(config), 
           return json(res, 200, { ok: true });
         }
       }
+      // 마스터 화면 '설정' (마스터 출입구에서만): 문서 폴더·HTTPS 인증서
+      if (url.pathname.startsWith('/api/settings')) {
+        masterOnly(user!);
+        if (lan) throw MASTER_LOCAL_ONLY();
+        const restart = () => {
+          if (onRestart) setTimeout(onRestart, 300);
+          return !!onRestart;
+        };
+        if (url.pathname === '/api/settings' && req.method === 'GET') {
+          const cert = config.lanPort !== null ? await certInfo(config) : null;
+          return json(res, 200, {
+            workDir: config.workDir, docsDir: config.docsRoot, defaultDocsDir: config.defaultDocsRoot, docsCustom: config.docsCustom, docsReady,
+            sharedDir: config.sharedDir, lanPort: config.lanPort, cert, localNames: config.lanPort !== null ? localNames() : [], openers: live.openers(),
+          });
+        }
+        if (url.pathname === '/api/settings/docs-dir' && req.method === 'POST') {
+          const body = await readJson(req);
+          const next = body.reset ? null : await checkDocsDir(config, String(body.path ?? ''));
+          await saveDocsDir(config, next);
+          await auth.audit(user!.id, 'settings-docs-dir', { from: config.docsRoot, to: next ?? config.defaultDocsRoot });
+          return json(res, 200, { docsDir: next ?? config.defaultDocsRoot, restarting: restart() });
+        }
+        if (url.pathname === '/api/settings/pick-folder' && req.method === 'POST') {
+          return json(res, 200, { path: await pickFolder(config.docsRoot) });
+        }
+        if (url.pathname === '/api/settings/cert' && req.method === 'POST') {
+          if (config.lanPort === null) throw new HttpError(409, 'LAN_OFF', '회원 출입구가 꺼져 있어 HTTPS 를 쓰지 않습니다.');
+          const body = await readJson(req);
+          const extra = Array.isArray(body.extra) ? body.extra.map((n) => String(n).trim()).filter(Boolean) : [];
+          const names = [...new Set([...localNames(), ...extra])];
+          const why = checkNames(names);
+          if (why) throw new HttpError(400, 'BAD_CERT_NAME', why);
+          await makeCert({ script: config.certScript, dir: config.certDir, names });
+          await auth.audit(user!.id, 'settings-cert', { names });
+          return json(res, 200, { names, restarting: restart() });
+        }
+        throw new HttpError(404, 'NOT_FOUND', '없는 설정입니다.');
+      }
+      // 고른 문서 폴더를 찾지 못한 동안은 문서를 다루지 않는다(엉뚱한 곳에 저장되지 않게)
+      if (!docsReady && url.pathname.startsWith('/api/') && url.pathname !== '/api/presence') {
+        throw new HttpError(503, 'DOCS_MISSING', `문서 폴더(${config.docsRoot})를 찾지 못했습니다. 드라이브가 연결됐는지 확인하세요. 연결되면 저절로 다시 씁니다.`);
+      }
       if (url.pathname === '/api/files' && req.method === 'GET') {
         const dir = url.searchParams.get('dir') ?? '';
         // 문서마다 지금 고치고 있는 사람 이름 (목록의 얼굴 동그라미)
@@ -623,18 +680,38 @@ export async function startServer(config: Config, store = new DocStore(config), 
     });
     server.on('close', () => lanServer!.close());
   }
-  const stopWatch = watchDocs();
-  server.on('close', stopWatch);
+  if (docsReady) stopWatch = watchDocs();
+  server.on('close', () => { stopWatch(); if (docsWait) clearInterval(docsWait); });
   return Object.assign(server, { lan: lanServer, lanTls: !!tls });
 }
 
-// 서버를 켜고 주소를 알린다. npm run server(아래)와 설치판 exe(entry.ts --serve)가 함께 쓴다
-export async function runServer() {
+/** 두 출입구를 닫고 열린 연결(알림 스트림 등)을 끊는다. 설정을 바꿔 다시 켤 때 쓴다 */
+async function closeServer(server: Server & { lan: Server | null }) {
+  const done = new Promise<void>((r) => server.once('close', () => r()));
+  server.close();
+  server.lan?.close();
+  server.closeAllConnections();
+  server.lan?.closeAllConnections();
+  await Promise.race([done, new Promise((r) => setTimeout(r, 3000))]);
+}
+
+// 서버를 켜고 주소를 알린다. npm run server(아래)와 설치판 exe(entry.ts --serve)가 함께 쓴다.
+// 마스터 화면 '설정'에서 문서 폴더·인증서를 바꾸면 같은 프로세스 안에서 두 출입구를 닫고 새 설정으로 다시 연다
+export async function runServer(): Promise<void> {
   const config = loadConfig();
-  const server = await startServer(config, undefined, () => {
+  let server: Awaited<ReturnType<typeof startServer>>;
+  const restart = async () => {
+    console.log('설정이 바뀌어 서버를 다시 켭니다.');
+    await closeServer(server);
+    await runServer();
+  };
+  server = await startServer(config, undefined, () => {
     console.log('종료 요청을 받아 서버를 끕니다.');
     process.exit(0);
-  }).catch((e: NodeJS.ErrnoException) => {
+  }, undefined, undefined, () => void restart().catch((e) => {
+    console.error('다시 켜지 못했습니다:', e);
+    process.exit(1);
+  })).catch((e: NodeJS.ErrnoException) => {
     if (e.code === 'EADDRINUSE') console.error(`포트 ${(e as { port?: number }).port ?? config.port}을(를) 이미 쓰고 있습니다. hwpRo 서버가 이미 켜져 있다면 그 창을 쓰거나 닫은 뒤 다시 실행하세요.`);
     else console.error(e);
     process.exit(1);
