@@ -1,4 +1,4 @@
-// 설치판 hwpRo.exe 의 들머리. 서버(--serve)·창 없이 켜기(--start)·켜고 열기(--open, 기본)·끄기(--stop)와 관리 명령(--backup·--clean·--reset-master·--cert)을 고른다
+// 설치판 hwpRo.exe 의 들머리. 서버(--serve)·창 없이 켜기(--start)·켜고 열기(--open, 기본: 주소창 없는 창)·끄기(--stop)와 관리 명령(--backup·--clean·--reset-master·--cert)을 고른다
 // 설정(작업 폴더·포트)은 exe 곁의 settings.json(설치 파일이 쓴다). 환경 변수가 있으면 그것이 먼저다. install/build-package.mjs 가 묶는다
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync } from 'node:fs';
@@ -71,7 +71,13 @@ switch (mode) {
     break;
   case '--open':
     if (!(await start())) { showLog(); process.exit(1); }
-    spawn('explorer.exe', [`${base}/`], { detached: true, stdio: 'ignore' }).unref();
+    {
+      // 크롬·엣지가 있으면 주소창 없는 창(--app)으로. 화면은 홈 화면 앱처럼 다뤄 로그인이 7일 남는다(H31). 없으면 기본 브라우저로
+      const { findAppBrowser } = await import('./app-window.ts');
+      const browser = findAppBrowser();
+      if (browser) spawn(browser, [`--app=${base}/`], { detached: true, stdio: 'ignore' }).unref();
+      else spawn('explorer.exe', [`${base}/`], { detached: true, stdio: 'ignore' }).unref();
+    }
     break;
   case '--stop':
     console.log((await stop()) ? 'hwpRo 를 껐습니다.' : 'hwpRo 가 꺼지지 않았습니다. 작업 관리자에서 hwpRo.exe 를 끝내십시오.');

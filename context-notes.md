@@ -950,3 +950,11 @@
 - **가져온 것**: ① `MinVersion=10.0` — 서버 exe 가 Node 26 SEA 라 bujaRo 와 같은 까닭(8.1 이하 미지원). ② 설치 화면 `WizardStyle=modern dynamic windows11`, `WizardImageFile`(배율별 PNG 4장, `install/icon/make-setup-images.py` 가 icon-512 에서 만든다, 로고 색 파랑→남색), `WizardSmallImageFile=`(오른쪽 위 그림 없음), `[Messages] BeveledLabel=hwpRo <판>`.
 - **가져오지 않은 것**: 배터리·72시간 조건은 hwpRo 가 작업 스케줄러가 아니라 시작 프로그램 바로가기로 켜서 해당 없음(앞서 확인). Firebird·UDF·바로 인쇄는 bujaRo 만의 일. 설정 도구 exe 는 hwpRo 는 마스터 화면 설정(8-7)과 시작 메뉴 도구로 이미 있다.
 - **판**: 설치 파일만 바뀌었지만 깔린 1.0.18 과 헷갈리지 않게 1.0.19. 설명서 그림 중 판 번호가 보이는 02-login·06-menu 만 다시 찍었다(06-menu 는 1.0.18 때 빠뜨려 1.0.17 이 남아 있었다).
+
+## 2026-12-17 · 마스터 PC 「hwpRo」 도 주소창 없는 창 (H31)
+
+- **사용자 요청**: 설치 파일 비교 끝에 제안한 것에 "그렇게 해 줘".
+- **어디서**: 바탕 화면·시작 메뉴의 「hwpRo」 는 `hwpRo.exe --open` 이고, entry.ts 가 서버를 켠 뒤 `explorer.exe 주소` 로 기본 브라우저를 열었다. 이제 `app-window.ts` 가 크롬(레지스트리 App Paths → 흔한 자리) 다음 엣지를 찾아 `--app=http://127.0.0.1:<포트>/` 로 연다. 둘 다 없으면 예전처럼 기본 브라우저.
+- **로그인**: --app 창은 display-mode standalone(H28 에서 실측) → 홈 화면 앱처럼 로그인 7일. 설치 파일(.iss)은 바꿀 것이 없다(바로가기는 그대로 exe --open).
+- **판**: 1.0.19 는 아직 깔지 않았으므로 판 번호를 올리지 않고 1.0.19 에 함께 담았다.
+- **확인**: 브라우저 찾기 단위 시험 2개(이 PC 에서 실제로 찾음). 설치판 exe 로 창을 띄워 보는 것은 사용자 화면에 창이 뜨므로 [수동]으로 남겼다.
