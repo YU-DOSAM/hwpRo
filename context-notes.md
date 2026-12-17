@@ -943,3 +943,10 @@
 - **고정 경로**: .gitignore 의 `fixtures/private/`·`engine/deeprfp-rowbreak.bundle`, .gitattributes 의 `vendor/** -text` 는 가운데 / 가 있어 저장소 맨 위 기준이다 → `app/` 을 붙였다.
 - **CI**: `defaults.run.working-directory: app`, npm 캐시는 `app/package-lock.json`, 실패 기록은 `app/test-results`.
 - **작업 폴더 사본**: `D:\work_hwpRo\clean-work.bat` 은 옛 저장소 판과 같았다(줄 끝만 다름). `HWPRO_REPO\app\scripts` 가 있으면 그쪽을 쓰게 고친 판으로 바꿔 두었다.
+
+## 2026-12-17 · 설치 파일을 bujaRo 처럼 (H30)
+
+- **사용자 요청**: "bujaRo 설치파일 참고해서 개선할 게 있으면 반영하자". 두 .iss 를 견줬다.
+- **가져온 것**: ① `MinVersion=10.0` — 서버 exe 가 Node 26 SEA 라 bujaRo 와 같은 까닭(8.1 이하 미지원). ② 설치 화면 `WizardStyle=modern dynamic windows11`, `WizardImageFile`(배율별 PNG 4장, `install/icon/make-setup-images.py` 가 icon-512 에서 만든다, 로고 색 파랑→남색), `WizardSmallImageFile=`(오른쪽 위 그림 없음), `[Messages] BeveledLabel=hwpRo <판>`.
+- **가져오지 않은 것**: 배터리·72시간 조건은 hwpRo 가 작업 스케줄러가 아니라 시작 프로그램 바로가기로 켜서 해당 없음(앞서 확인). Firebird·UDF·바로 인쇄는 bujaRo 만의 일. 설정 도구 exe 는 hwpRo 는 마스터 화면 설정(8-7)과 시작 메뉴 도구로 이미 있다.
+- **판**: 설치 파일만 바뀌었지만 깔린 1.0.18 과 헷갈리지 않게 1.0.19. 설명서 그림 중 판 번호가 보이는 02-login·06-menu 만 다시 찍었다(06-menu 는 1.0.18 때 빠뜨려 1.0.17 이 남아 있었다).

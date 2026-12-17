@@ -30,11 +30,17 @@ UsePreviousAppDir=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+; Windows 10 · Server 2016 이상만. 서버 exe 를 만드는 Node(26)가 8.1 이하를 지원하지 않는다. 낮으면 설치를 시작하지 않는다(bujaRo 와 같게, 2026-12-17)
+MinVersion=10.0
 OutputDir={#OutDir}
 OutputBaseFilename=hwpRo-setup-{#AppVer}
 Compression=lzma2/ultra64
 SolidCompression=yes
-WizardStyle=modern
+; 설치 화면(bujaRo 와 같게, 2026-12-17): Windows 11 모양(밝은/어두운 모드를 따른다), 마침 화면 왼쪽 그림(icon\make-setup-images.py), 왼쪽 아래 판 번호([Messages] BeveledLabel).
+; 오른쪽 위 작은 그림은 두지 않는다(bujaRo 에서 너무 오른쪽에 크게 보였다)
+WizardStyle=modern dynamic windows11
+WizardSmallImageFile=
+WizardImageFile=icon\setup\large-164.png,icon\setup\large-205.png,icon\setup\large-246.png,icon\setup\large-328.png
 CloseApplications=no
 UninstallDisplayName=hwpRo
 UninstallDisplayIcon={app}\hwpRo.exe
@@ -43,6 +49,9 @@ SetupIconFile=icon\hwpRo.ico
 
 [Languages]
 Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
+
+[Messages]
+BeveledLabel=hwpRo {#AppVer}
 
 [InstallDelete]
 ; 판을 올릴 때 옛 화면 파일이 쌓이지 않게(이름에 해시가 붙어 바뀐다)

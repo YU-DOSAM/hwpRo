@@ -613,4 +613,6 @@
   - [x] app 으로 옮김: server·web·e2e·engine·install·scripts·vendor·fixtures·package*.json·설정 3개·bat 3개 (git 이 569개 이름 바꿈으로 잡음). 맨 위엔 docs·manual·run.bat·README·LICENSE·checklist·context-notes
   - [x] 경로: run.bat(:main 에서 cd app), CI(working-directory app), .gitignore·.gitattributes 고정 경로, 설명서 빌드·그림·build-if-changed(../manual), clean-work.bat(+작업 폴더 사본), 로그인 안내 문구, README
   - [x] 시험: 타입·빌드·단위 472, E2E 전체 72 통과(4 건너뜀), 설치 파일(1.0.18 다시 만듦), run.bat(시험 작업 폴더로 app 에서 빌드 확인·샘플·서버 응답)
+- [x] [H30] 설치 파일을 bujaRo 처럼(사용자 요청 2026-12-17): Windows 10 미만이면 설치 안 함(MinVersion=10.0), 설치 화면 Windows 11 모양 + 왼쪽 그림 + 왼쪽 아래 판 번호 — 1.0.19
+  - [ ] [수동] 1.0.19 설치 화면 모양(그림·판 번호·밝은/어두운 모드) 확인. 관리자 권한 창을 거쳐야 떠서 눈으로는 사용자가 본다
 - [ ] [H10] [수동] 마스터 PC 에 1.0.10 을 올려 시작 메뉴 › HTTPS 인증서에 든 이름이 보이는지, 회원 PC 에서 http://IP:8788 첫 쪽 › 「인증서 넣기」 파일로, 폰에서 QR › 차례대로 넣은 뒤 [다시 확인]으로 https 로그인 화면으로 넘어가는지
