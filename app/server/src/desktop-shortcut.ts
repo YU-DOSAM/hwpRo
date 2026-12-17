@@ -36,7 +36,8 @@ try {
   $sh = New-Object -ComObject WScript.Shell
   $lnk = $sh.CreateShortcut((Join-Path $desktop 'hwpRo.lnk'))
   $lnk.TargetPath = $browser
-  $lnk.Arguments = "--app=$Url"
+  # 처음부터 화면 가득(크롬·엣지 모두 실측)
+  $lnk.Arguments = "--start-maximized --app=$Url"
   $lnk.WorkingDirectory = Split-Path -Parent $browser
   $lnk.IconLocation = "$ico,0"
   $lnk.Description = "hwpRo — $Url"

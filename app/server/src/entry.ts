@@ -75,7 +75,8 @@ switch (mode) {
       // 크롬·엣지가 있으면 주소창 없는 창(--app)으로. 화면은 홈 화면 앱처럼 다뤄 로그인이 7일 남는다(H31). 없으면 기본 브라우저로
       const { findAppBrowser } = await import('./app-window.ts');
       const browser = findAppBrowser();
-      if (browser) spawn(browser, [`--app=${base}/`], { detached: true, stdio: 'ignore' }).unref();
+      // 처음부터 화면 가득. 크롬은 --app 창 크기를 주소마다 기억한다지만 127.0.0.1 은 남지 않아 늘 반쪽으로 열렸다(2026-12-17 사용자 보고)
+      if (browser) spawn(browser, ['--start-maximized', `--app=${base}/`], { detached: true, stdio: 'ignore' }).unref();
       else spawn('explorer.exe', [`${base}/`], { detached: true, stdio: 'ignore' }).unref();
     }
     break;
