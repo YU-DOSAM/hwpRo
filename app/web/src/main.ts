@@ -9,7 +9,7 @@ import { anchorCovers, anchorsOverlap, type Anchor, type Op } from './collab-shi
 import { LiveSession, type Cursor, type RoomState } from './live.ts';
 import { REPLACED_NOTICE, watchSession } from './session-watch.ts';
 import { sha256Hex } from './sha256.ts';
-import { APP } from './tab.ts';
+import { APP, IS_APP } from './tab.ts';
 import { scrollPosition, setEditGuard, setWatching } from './watch-guard.ts';
 import { ICON, avatar, colorOf } from './icons.ts';
 import { onThemeChange, setTheme, themeChoice, type ThemeChoice } from './theme.ts';
@@ -21,6 +21,21 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 // 판 번호(빌드 때 package.json 에서). 계정 메뉴 맨 아래와 로그인 화면에 보인다 (사용자 요청 2026-12-14)
 declare const __HWPRO_VERSION__: string;
 for (const el of document.querySelectorAll<HTMLElement>('#menu-version, .app-version')) el.textContent = `hwpRo ${__HWPRO_VERSION__}`;
+
+// 주소창 없는 창(바탕 화면 hwpRo·홈 화면 앱)은 처음 열 때 화면을 채운다. 브라우저가 이미 켜져 있으면 --start-maximized 를
+// 무시하고 반쪽(945×1028)으로 열었다(2026-12-17 사용자 보고, 크롬·엣지 실측). 창마다 한 번만(sessionStorage) — 사용자가 줄이면 그대로 둔다. 폰에서는 아무 일 없다
+if (IS_APP && !sessionStorage.getItem('hwpro-fit')) {
+  sessionStorage.setItem('hwpro-fit', '1');
+  const s = screen as Screen & { availLeft?: number; availTop?: number };
+  if (outerWidth < s.availWidth - 8 || outerHeight < s.availHeight - 8) {
+    try {
+      moveTo(s.availLeft ?? 0, s.availTop ?? 0);
+      resizeTo(s.availWidth, s.availHeight);
+    } catch {
+      // 크기를 바꿀 수 없는 창
+    }
+  }
+}
 
 // 아이콘 자리(data-icon)에 SVG 를 넣는다
 for (const el of document.querySelectorAll<HTMLElement>('[data-icon]')) {
