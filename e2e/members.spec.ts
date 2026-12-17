@@ -78,6 +78,13 @@ test('로그인하지 않으면 로그인 창만 보이고, 틀린 비밀번호�
   const member = await stranger(browser);
   await member.goto('/');
   await expect(member.locator('#login-hint')).toHaveText('아이디나 비밀번호를 모르면 마스터에게 문의하세요.');
+  // 바탕 화면 아이콘 만들기(H28): 회원 출입구 Windows 탭에만 보이고, 받은 .cmd 에 들어온 주소가 담긴다. 마스터 PC 에는 없다
+  await expect(page.locator('#login-shortcut')).toBeHidden();
+  if (process.platform === 'win32') {
+    const [download] = await Promise.all([member.waitForEvent('download'), member.locator('#login-shortcut').click()]);
+    expect(download.suggestedFilename()).toBe('hwpRo-shortcut.cmd');
+    expect(readFileSync((await download.path())!, 'utf8')).toContain(`$Url = '${new URL(member.url()).origin}/'`);
+  }
   await member.context().close();
   await page.context().close();
 });

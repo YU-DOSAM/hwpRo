@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { Auth, MASTER_ID, type PublicUser } from './auth.ts';
 import { certNames, checkNames, loadTls, makeCert } from './cert.ts';
 import { loadConfig, type Config } from './config.ts';
+import { shortcutCmd, shortcutHostOk } from './desktop-shortcut.ts';
 import { loadEngine } from './engine.ts';
 import { DocStore } from './files.ts';
 import { plainHandler, splitPlainHttp } from './https-gate.ts';
@@ -649,6 +650,14 @@ export async function startServer(config: Config, store = new DocStore(config), 
       }
       if (url.pathname.startsWith('/api/')) throw new HttpError(404, 'NOT_FOUND', '없는 API입니다.');
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'METHOD', '허용되지 않는 요청입니다.');
+      // 로그인 화면의 「바탕 화면 아이콘 만들기」. 들어온 주소를 그대로 담는다(H28)
+      if (url.pathname === '/hwpRo-shortcut.cmd') {
+        const host = req.headers.host ?? '';
+        if (!shortcutHostOk(host)) throw new HttpError(400, 'BAD_HOST', '들어온 주소를 알 수 없어 만들 수 없습니다.');
+        const ico = await readFile(join(config.staticDir, 'web', 'app', 'hwpRo.ico'));
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="hwpRo-shortcut.cmd"', 'cache-control': 'no-store' });
+        return void res.end(shortcutCmd(`${isTls(req) ? 'https' : 'http'}://${host}/`, ico));
+      }
       await serveStatic(config, url.pathname, res);
     } catch (e) {
       const err = e instanceof HttpError ? e : new HttpError(500, 'INTERNAL', `서버 오류: ${(e as Error).message}`);

@@ -235,6 +235,7 @@
       #auth button[type=submit] { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 1px 2px rgba(37, 99, 235, .3), inset 0 1px 0 rgba(255, 255, 255, .15); }
       #auth button:disabled { opacity: 0.6; cursor: wait; }
       #auth .hint { font-size: 12px; color: var(--faint); text-align: center; }
+      #auth .hint.links { margin-top: -6px; }
 
       /* 화면 알림(토스트): 편집 화면 위 가운데, 편집기 도구 막대·눈금자 바로 아래. 오른쪽 아래는 눈에 잘 안 띄었다 (사용자 결정 2026-11-26).
          문서를 안 열었으면(도구 막대 없음) 맨 위 가까이 */
@@ -387,7 +388,8 @@
         <label>비밀번호 <input name="password" type="password" autocomplete="current-password" required /></label>
         <p class="error" role="alert"></p>
         <div class="buttons"><button type="submit">로그인</button></div>
-        <p class="hint"><span id="login-hint">아이디나 비밀번호를 모르면 마스터에게 문의하세요.</span> · <a id="login-manual" href="/manual.html" target="_blank" rel="noopener">사용 설명서</a> · <span class="app-version"></span></p>
+        <p class="hint" id="login-hint">아이디나 비밀번호를 모르면 마스터에게 문의하세요.</p>
+        <p class="hint links"><a id="login-manual" href="/manual.html" target="_blank" rel="noopener">사용 설명서</a><span id="login-shortcut-item" hidden> · <a id="login-shortcut" href="/hwpRo-shortcut.cmd" download title="이 PC 바탕 화면에 hwpRo 아이콘을 만드는 파일을 받습니다. 받은 파일을 실행하세요.">바탕 화면 아이콘 만들기</a></span> · <span class="app-version"></span></p>
       </form>
       <form id="form-change" hidden>
         <h2>비밀번호 바꾸기</h2>

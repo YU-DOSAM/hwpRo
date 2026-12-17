@@ -1,6 +1,7 @@
 // 로그인 창. 마스터 첫 설정, 아이디·비밀번호 로그인, 첫 접속 비밀번호 변경을 한 겹의 화면(#auth)에서 처리한다
 import { authStatus, changePassword, login, setupMaster, type User } from './api.ts';
 import { announceLogin, REPLACED_NOTICE } from './session-watch.ts';
+import { IS_APP } from './tab.ts';
 
 const overlay = document.getElementById('auth') as HTMLElement;
 const forms = {
@@ -93,6 +94,8 @@ export async function ensureSignedIn(notice = ''): Promise<User> {
     (document.getElementById('login-hint') as HTMLElement).textContent =
       '마스터 비밀번호를 잊었으면 이 PC의 시작 메뉴 › hwpRo › 마스터 비밀번호 재설정(run.bat 으로 쓰면 reset-master.bat)을 실행하세요. 회원은 마스터에게 문의하세요.';
   }
+  // 회원 PC(Windows 브라우저 탭)에만 「바탕 화면 아이콘 만들기」. 폰·앱 창·마스터 PC(설치 때 아이콘이 생긴다)에는 감춘다(H28)
+  (document.getElementById('login-shortcut-item') as HTMLElement).hidden = status.local || IS_APP || !/Windows/.test(navigator.userAgent);
   if (!user) ({ user, password } = await loginForm(notice));
   if (user!.mustChange) user = await changePasswordForm({ current: password, forced: true });
   return user!;

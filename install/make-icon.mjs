@@ -35,4 +35,6 @@ pngs.forEach((png, i) => {
   offset += png.length;
 });
 writeFileSync(`${dir}hwpRo.ico`, Buffer.concat([head, ...pngs]));
+// 회원 PC 바탕 화면 아이콘(/hwpRo-shortcut.cmd)이 서버에서 읽어 담는다
+writeFileSync(fileURLToPath(new URL('../web/public/app/hwpRo.ico', import.meta.url)), Buffer.concat([head, ...pngs]));
 console.log(`아이콘 → ${dir}hwpRo.ico (${SIZES.join('·')}px)`);
