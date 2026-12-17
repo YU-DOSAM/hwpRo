@@ -7,6 +7,6 @@ playwright-report/
 release/
 
 # 공개 저장소에 넣지 않는 것(이 PC 에만, 2026-12-01): 실제 기관 문서, deepRFP 자료
-fixtures/private/
+app/fixtures/private/
 reference/
-engine/deeprfp-rowbreak.bundle
+app/engine/deeprfp-rowbreak.bundle

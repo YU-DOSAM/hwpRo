@@ -9,12 +9,17 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # 코드는 app 폴더에 있다(2026-12-17 정리)
+    defaults:
+      run:
+        working-directory: app
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: app/package-lock.json
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
@@ -26,7 +31,7 @@ jobs:
         with:
           name: e2e-results
           path: |
-            test-results/
-            playwright-report/
+            app/test-results/
+            app/playwright-report/
           if-no-files-found: ignore
           retention-days: 7

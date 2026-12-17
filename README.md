@@ -1,10 +1,23 @@
 # hwpRo
 
-HWP/HWPX 문서를 브라우저에서 열고, 고치고, 사무실의 여러 사람이 함께 고치는 앱이다. 엔진은 deepRFP에서 버그를 고친 rhwp 수정본(`vendor/rhwp/pkg/`)이고, 편집기는 원본 rhwp-studio(`vendor/rhwp/rhwp-studio/`)에 최소한의 연결만 더한 것이다(`vendor/rhwp/VENDORED.md`).
+HWP/HWPX 문서를 브라우저에서 열고, 고치고, 사무실의 여러 사람이 함께 고치는 앱이다. 엔진은 deepRFP에서 버그를 고친 rhwp 수정본(`app/vendor/rhwp/pkg/`)이고, 편집기는 원본 rhwp-studio(`app/vendor/rhwp/rhwp-studio/`)에 최소한의 연결만 더한 것이다(`app/vendor/rhwp/VENDORED.md`).
 
 - **쓰는 법은 사용 설명서**(`manual/hwpRo-사용-설명서.md`)에 있다. 화면 왼쪽 아래 ⋯ 메뉴의 [사용 설명서], 로그인 화면, 설치한 PC의 시작 메뉴에서도 연다. 화면을 바꾸면 설명서도 함께 고친다.
 - 계획은 `docs/plan*.md`, 할 일과 한 일은 `checklist.md`, 결정과 근거는 `context-notes.md`에 있다.
 - 이 README는 저장소에서 바로 돌리는 사람(개발·시험)을 위한 것이다.
+
+## 폴더
+
+```
+app/        코드 전부 — server, web, e2e, engine(패치), install(설치 파일), scripts, vendor(rhwp), fixtures,
+            package.json·설정 파일, backup.bat·clean.bat·reset-master.bat
+docs/       계획
+manual/     사용 설명서(md)와 그림
+run.bat     저장소에서 바로 돌리기
+checklist.md · context-notes.md
+```
+
+- 아래 `npm` 명령은 모두 **`app` 폴더에서** 실행한다(`cd app`). 경로도 `app` 기준이다.
 
 ## 고객 PC에 깔기 (설치 파일)
 
@@ -32,7 +45,7 @@ npm run package  # 꾸러미만 (설치 파일 없이)
 - 작업 폴더는 `D:\work_hwpRo`(문서는 그 안의 `hwpRo-docs`)다. 다른 곳을 쓰려면 환경 변수 `HWPRO_WORK_DIR`. 문서 폴더가 비어 있으면 시험용 샘플 3개를 `samples`에 넣어 준다.
 - 회원 출입구(포트 8788)가 함께 열린다. 끄려면 환경 변수 `HWPRO_LAN_PORT=off`. 처음 켤 때 Windows 방화벽 창이 뜨면 "개인 네트워크"에 체크하고 [액세스 허용]을 누른다.
 - 켤 때마다 Node.js가 보안 결함이 고쳐진 판인지 확인한다. 낮으면 경고하고 키를 눌러야 이어 간다. 업데이트는 관리자 명령 창에서 `winget upgrade OpenJS.NodeJS.LTS`.
-- 관리 명령은 같은 폴더의 `backup.bat`(지금 백업)·`clean.bat`(작업 폴더 정리)·`reset-master.bat`(마스터 비밀번호 재설정)이다. 작업 폴더에서 바로 정리하려면 `scripts/clean-work.bat`을 작업 폴더(`D:\work_hwpRo`)에 복사해 두고 더블클릭한다(같은 정리 규칙, 저장소 위치가 다르면 환경 변수 `HWPRO_REPO`). 하는 일은 사용 설명서 8장과 같고, reset-master 뒤에는 run.bat으로 다시 켠다.
+- 관리 명령은 `app` 폴더의 `backup.bat`(지금 백업)·`clean.bat`(작업 폴더 정리)·`reset-master.bat`(마스터 비밀번호 재설정)이다. 작업 폴더에서 바로 정리하려면 `app/scripts/clean-work.bat`을 작업 폴더(`D:\work_hwpRo`)에 복사해 두고 더블클릭한다(같은 정리 규칙, 저장소 위치가 다르면 환경 변수 `HWPRO_REPO`). 하는 일은 사용 설명서 8장과 같고, reset-master 뒤에는 run.bat으로 다시 켠다.
 - 같은 PC에서 회원 화면을 시험하려면 크롬의 **다른 프로필**(또는 시크릿 창)로 `http://127.0.0.1:8788`을 연다. 같은 프로필이면 로그인 쿠키를 함께 써서 마스터 로그인이 풀린다.
 - 설치판과 run.bat을 한 PC에서 함께 켜면 포트(8787·8788)가 겹친다. 하나만 켜거나, 설치할 때 포트를 바꾼다.
 
@@ -54,7 +67,7 @@ npm run server   # 터미널 1: 서버 (8787)
 npm run dev      # 터미널 2: 웹 셸 개발 서버 (5173). 파일 API와 편집기는 8787에서 받는다
 ```
 
-- 사용 설명서는 `npm run build:web`이 `dist/web/manual.html` 한 장과 곁의 그림(`manual-img/`)으로 만든다(`scripts/build-manual.mjs`, `scripts/md-to-html.mjs`). 그림은 `npm run manual:shots`가 시험 서버로 찍어 `manual/images`에 둔다 — 화면을 바꾸면 다시 찍는다.
+- 사용 설명서는 `npm run build:web`이 `dist/web/manual.html` 한 장과 곁의 그림(`manual-img/`)으로 만든다(`scripts/build-manual.mjs`, `scripts/md-to-html.mjs`). 그림은 `npm run manual:shots`가 시험 서버로 찍어 맨 위 `manual/images`에 둔다 — 화면을 바꾸면 다시 찍는다.
 - 엔진 패치는 `engine/`과 `scripts/build-engine*.sh`, 편집기에 더한 것은 `vendor/rhwp/VENDORED.md`에 있다.
 
 ## 테스트

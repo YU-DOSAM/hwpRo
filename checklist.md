@@ -609,4 +609,8 @@
   - [x] 로그인 화면 아래를 두 줄로: 안내 / 사용 설명서 · 바탕 화면 아이콘 만들기 · 판 번호 (375px·1280px 확인)
   - [x] 시험·설명서(3-5)·설치 파일 — 단위 472, E2E members·shell·https 54 통과, 1.0.18
   - [ ] [수동] 회원 PC 에서 아이콘 만들기 → 바탕 화면 아이콘으로 주소창 없는 창, 닫았다 열어도 로그인 유지
+- [x] [H29] 폴더 정리(사용자 요청 2026-12-17, bujaRo 처럼): 코드는 app 폴더로
+  - [x] app 으로 옮김: server·web·e2e·engine·install·scripts·vendor·fixtures·package*.json·설정 3개·bat 3개 (git 이 569개 이름 바꿈으로 잡음). 맨 위엔 docs·manual·run.bat·README·LICENSE·checklist·context-notes
+  - [x] 경로: run.bat(:main 에서 cd app), CI(working-directory app), .gitignore·.gitattributes 고정 경로, 설명서 빌드·그림·build-if-changed(../manual), clean-work.bat(+작업 폴더 사본), 로그인 안내 문구, README
+  - [x] 시험: 타입·빌드·단위 472, E2E 전체 72 통과(4 건너뜀), 설치 파일(1.0.18 다시 만듦), run.bat(시험 작업 폴더로 app 에서 빌드 확인·샘플·서버 응답)
 - [ ] [H10] [수동] 마스터 PC 에 1.0.10 을 올려 시작 메뉴 › HTTPS 인증서에 든 이름이 보이는지, 회원 PC 에서 http://IP:8788 첫 쪽 › 「인증서 넣기」 파일로, 폰에서 QR › 차례대로 넣은 뒤 [다시 확인]으로 https 로그인 화면으로 넘어가는지

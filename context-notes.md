@@ -933,3 +933,13 @@
 - **보이는 곳**: 회원 출입구의 Windows 브라우저 탭만. 마스터 PC(마스터 출입구)는 설치 때 바탕 화면 아이콘이 있고, 폰은 홈 화면(3-4), 이미 앱 창이면 뜻이 없다.
 - **함정**: PowerShell 은 한글도 변수 이름 글자로 읽는다. `"$nl주소"` 가 `$nl주소` 변수가 돼 구문 오류가 났다 → `$($nl)` 로 감쌌다. JS 템플릿 안이라 `${env:…}` 와 역따옴표도 쓰지 않았다.
 - **로그인 화면 아래**: 한 줄에 안내 · 사용 설명서 · 판 번호를 이어 쓰던 것을 두 `<p>` 로 나눴다. 폰 375px 에서 두 줄 모두 한 줄에 들어간다.
+
+## 2026-12-17 · 폴더 정리: 코드는 app (H29)
+
+- **사용자 요청**: "hwpRo 폴더에 파일이 많은 데, bujaRo 처럼 정리가 가능할까?" → "app으로 정리해".
+- **나눔**: 코드와 그 설정·보조 bat 은 `app`, 사람이 읽는 것(docs·manual·README·LICENSE·checklist·context-notes)과 `run.bat` 은 맨 위. 설명서(manual)는 bujaRo 의 매뉴얼처럼 맨 위에 두고, 코드 쪽 세 곳(build-manual·build-if-changed·manual-shots)이 `../manual` 을 본다.
+- **옮긴 방법**: `mv` 뒤 `git add -A`. 내용이 같아 git 이 569개를 이름 바꿈으로 잡았다(기록 이어짐). node_modules·dist·test-results 도 함께 옮겨 다시 설치하지 않았다.
+- **run.bat**: 맨 위에 남긴다. 위쪽 git pull 블록은 저장소 맨 위에서, `:main` 부터 `cd /d "%~dp0app"`. 옛 run.bat 은 pull 뒤 새 run.bat 으로 다시 시작하므로 다른 PC 도 저절로 넘어간다. 그 PC 의 맨 위 node_modules·dist 는 쓰지 않는 채 남는다(무시 목록이라 git 에는 안 보임). app 에는 node_modules 가 없으니 첫 실행 때 한 번 설치한다.
+- **고정 경로**: .gitignore 의 `fixtures/private/`·`engine/deeprfp-rowbreak.bundle`, .gitattributes 의 `vendor/** -text` 는 가운데 / 가 있어 저장소 맨 위 기준이다 → `app/` 을 붙였다.
+- **CI**: `defaults.run.working-directory: app`, npm 캐시는 `app/package-lock.json`, 실패 기록은 `app/test-results`.
+- **작업 폴더 사본**: `D:\work_hwpRo\clean-work.bat` 은 옛 저장소 판과 같았다(줄 끝만 다름). `HWPRO_REPO\app\scripts` 가 있으면 그쪽을 쓰게 고친 판으로 바꿔 두었다.

@@ -6,8 +6,12 @@ rem hwpRo 실행 파일. 최신 코드를 받고, 필요하면 설치·빌드한
 rem setlocal을 쓰지 않는다. 새 run.bat으로 다시 시작할 때 OLD 값을 넘겨야 하기 때문이다
 
 if /i "%~1"=="--updated" goto :main
+rem 코드는 app 폴더에 있다(2026-12-17 정리). 여기부터는 app 에서 설치·빌드·실행한다
+cd /d "%~dp0app"
 where git >nul 2>nul
 if errorlevel 1 goto :main
+rem 코드는 app 폴더에 있다(2026-12-17 정리). 여기부터는 app 에서 설치·빌드·실행한다
+cd /d "%~dp0app"
 
 rem 최신 코드 받기와 다시 시작을 한 블록으로 묶는다. 블록은 실행 전에 통째로 읽히므로, git pull로 이 파일이 바뀌어도 안전하다
 (
@@ -21,6 +25,8 @@ rem 최신 코드 받기와 다시 시작을 한 블록으로 묶는다. 블록�
 )
 
 :main
+rem 코드는 app 폴더에 있다(2026-12-17 정리). 여기부터는 app 에서 설치·빌드·실행한다
+cd /d "%~dp0app"
 if not defined HWPRO_WORK_DIR set "HWPRO_WORK_DIR=D:\work_hwpRo"
 set "DOCS=%HWPRO_WORK_DIR%\hwpRo-docs"
 set "URL=http://127.0.0.1:8787/"

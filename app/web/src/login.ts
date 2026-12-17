@@ -92,7 +92,7 @@ export async function ensureSignedIn(notice = ''): Promise<User> {
   // 마스터 PC(마스터 출입구)에서는 마스터가 비밀번호를 잊었을 때 갈 길을 알린다
   if (status.local) {
     (document.getElementById('login-hint') as HTMLElement).textContent =
-      '마스터 비밀번호를 잊었으면 이 PC의 시작 메뉴 › hwpRo › 마스터 비밀번호 재설정(run.bat 으로 쓰면 reset-master.bat)을 실행하세요. 회원은 마스터에게 문의하세요.';
+      '마스터 비밀번호를 잊었으면 이 PC의 시작 메뉴 › hwpRo › 마스터 비밀번호 재설정(run.bat 으로 쓰면 app 폴더의 reset-master.bat)을 실행하세요. 회원은 마스터에게 문의하세요.';
   }
   // 회원 PC(Windows 브라우저 탭)에만 「바탕 화면 아이콘 만들기」. 폰·앱 창·마스터 PC(설치 때 아이콘이 생긴다)에는 감춘다(H28)
   (document.getElementById('login-shortcut-item') as HTMLElement).hidden = status.local || IS_APP || !/Windows/.test(navigator.userAgent);

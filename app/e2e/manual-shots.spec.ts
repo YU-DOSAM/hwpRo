@@ -10,7 +10,7 @@ import { E2E_LAN_URL } from './workdir.ts';
 
 test.skip(!process.env.HWPRO_MANUAL_SHOTS, '설명서 그림은 npm run manual:shots 로만 만든다');
 
-const OUT = fileURLToPath(new URL('../manual/images/', import.meta.url));
+const OUT = fileURLToPath(new URL('../../manual/images/', import.meta.url));
 const VIEW = { width: 1600, height: 900 };
 type Box = { x: number; y: number; width: number; height: number };
 

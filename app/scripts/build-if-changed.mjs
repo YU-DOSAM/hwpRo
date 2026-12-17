@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const stampFile = join(root, 'dist', '.build-stamp');
 // 웹 셸·studio·엔진·SDK, 그리고 빌드 방법을 정하는 파일
-const INPUTS = ['web', 'manual', 'scripts/md-to-html.mjs', 'scripts/build-manual.mjs', 'vendor/rhwp/rhwp-studio', 'vendor/rhwp/pkg', 'vendor/rhwp/npm', 'scripts/build-studio.mjs', 'package.json', 'package-lock.json', 'tsconfig.json'];
+const INPUTS = ['web', '../manual', 'scripts/md-to-html.mjs', 'scripts/build-manual.mjs', 'vendor/rhwp/rhwp-studio', 'vendor/rhwp/pkg', 'vendor/rhwp/npm', 'scripts/build-studio.mjs', 'package.json', 'package-lock.json', 'tsconfig.json'];
 const SKIP = new Set(['node_modules', 'dist', 'test-results', 'playwright-report']);
 
 function files(path) {

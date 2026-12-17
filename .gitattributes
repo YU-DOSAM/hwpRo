@@ -2,6 +2,6 @@
 *.wasm binary
 *.hwp binary
 *.hwpx binary
-vendor/** -text
+app/vendor/** -text
 *.bat text eol=crlf
 *.hml binary
