@@ -40,6 +40,6 @@ describe('바탕 화면 아이콘 만들기', () => {
   it('명령에 넣으면 안 되는 Host 는 받지 않는다', () => {
     for (const ok of ['192.168.0.10:8788', 'hwpro.example.test:8788', '[::1]:8787', 'pc-name']) expect(shortcutHostOk(ok)).toBe(true);
     for (const bad of ["a'b:1", 'a b', 'a";calc;"', 'x/y', '']) expect(shortcutHostOk(bad)).toBe(false);
-    expect(shortcutCmd('https://h:1/', ICO)).toContain("--start-maximized --app=$Url");
+    expect(shortcutCmd('https://h:1/', ICO)).toContain(`'--user-data-dir="' + $prof + '" --no-first-run --no-default-browser-check --start-maximized --app=' + $Url`);
   });
 });
