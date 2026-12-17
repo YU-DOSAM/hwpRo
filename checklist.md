@@ -608,7 +608,7 @@
   - [x] --app 창은 display-mode standalone 으로 잡혀(크롬·엣지 실측) 홈 화면 앱처럼 로그인 7일 유지
   - [x] 로그인 화면 아래를 두 줄로: 안내 / 사용 설명서 · 바탕 화면 아이콘 만들기 · 판 번호 (375px·1280px 확인)
   - [x] 시험·설명서(3-5)·설치 파일 — 단위 472, E2E members·shell·https 54 통과, 1.0.18
-  - [ ] [수동] 회원 PC 에서 아이콘 만들기 → 바탕 화면 아이콘으로 주소창 없는 창, 닫았다 열어도 로그인 유지
+  - [x] [수동] 회원 PC 에서 아이콘 만들기 → 바탕 화면 아이콘으로 주소창 없는 창, 닫았다 열어도 로그인 유지 — 사용자 확인 2026-12-17(1.0.18)
 - [x] [H29] 폴더 정리(사용자 요청 2026-12-17, bujaRo 처럼): 코드는 app 폴더로
   - [x] app 으로 옮김: server·web·e2e·engine·install·scripts·vendor·fixtures·package*.json·설정 3개·bat 3개 (git 이 569개 이름 바꿈으로 잡음). 맨 위엔 docs·manual·run.bat·README·LICENSE·checklist·context-notes
   - [x] 경로: run.bat(:main 에서 cd app), CI(working-directory app), .gitignore·.gitattributes 고정 경로, 설명서 빌드·그림·build-if-changed(../manual), clean-work.bat(+작업 폴더 사본), 로그인 안내 문구, README
