@@ -79,6 +79,20 @@ describe('설정 API', () => {
     });
   });
 
+  it('부팅 작업(시스템 계정)으로 돌면 폴더 고르기 창을 쓰지 않는다(H33)', async () => {
+    process.env.HWPRO_SERVICE = '1';
+    try {
+      expect(body(await raw(port, { path: '/api/settings', headers: MASTER })).canPick).toBe(false);
+      if (process.platform === 'win32') {
+        const res = await post(port, '/api/settings/pick-folder', {}, MASTER);
+        expect(body(res).error).toBe('NO_DESKTOP');
+      }
+    } finally {
+      delete process.env.HWPRO_SERVICE;
+    }
+    expect(body(await raw(port, { path: '/api/settings', headers: MASTER })).canPick).toBe(process.platform === 'win32');
+  });
+
   it('문서 폴더를 바꾸면 config.json 에 적고 공유 폴더를 만들고, 상태 파일을 비우고, 기록을 남기고, 다시 켠다', async () => {
     writeFileSync(config.stateFile, '{}');
     const bad = await post(port, '/api/settings/docs-dir', { path: 'relative' }, MASTER);

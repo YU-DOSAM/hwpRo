@@ -485,6 +485,7 @@ export async function startServer(config: Config, store = new DocStore(config), 
           return json(res, 200, {
             workDir: config.workDir, docsDir: config.docsRoot, defaultDocsDir: config.defaultDocsRoot, docsCustom: config.docsCustom, docsReady,
             sharedDir: config.sharedDir, lanPort: config.lanPort, cert, localNames: config.lanPort !== null ? localNames() : [], openers: live.openers(),
+            canPick: process.platform === 'win32' && !process.env.HWPRO_SERVICE,
           });
         }
         if (url.pathname === '/api/settings/docs-dir' && req.method === 'POST') {

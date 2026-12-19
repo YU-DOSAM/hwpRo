@@ -63,6 +63,7 @@ export const serverInfo = () => call<{ lanUrls: string[]; certGuide: boolean }>(
 export interface Settings {
   workDir: string; docsDir: string; defaultDocsDir: string; docsCustom: boolean; docsReady: boolean; sharedDir: string;
   lanPort: number | null; cert: { names: string[]; validTo: string | null } | null; localNames: string[]; openers: string[];
+  canPick: boolean;
 }
 export const getSettings = () => call<Settings>('GET', '/api/settings');
 export const setDocsDir = (input: { path: string } | { reset: true }) => call<{ docsDir: string; restarting: boolean }>('POST', '/api/settings/docs-dir', input);

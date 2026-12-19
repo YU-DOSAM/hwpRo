@@ -80,6 +80,8 @@ export const docsDirReady = (config: Config) => access(config.docsRoot, constant
  */
 export function pickFolder(initial: string): Promise<string | null> {
   if (process.platform !== 'win32') return Promise.reject(new HttpError(501, 'NOT_WINDOWS', '폴더 고르기 창은 Windows 에서만 됩니다. 경로를 직접 적으세요.'));
+  // 부팅 작업(시스템 계정)은 화면이 없어 창이 보이지 않은 채 걸린다(H33)
+  if (process.env.HWPRO_SERVICE) return Promise.reject(new HttpError(501, 'NO_DESKTOP', '서버가 부팅 작업으로 돌고 있어 폴더 고르기 창을 띄울 수 없습니다. 탐색기 주소 표시줄의 경로를 복사해 적으세요.'));
   const ps = [
     '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
     'Add-Type -AssemblyName System.Windows.Forms',

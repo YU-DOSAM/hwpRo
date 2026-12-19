@@ -76,17 +76,20 @@ Name: "{group}\사용 설명서"; Filename: "{app}\docs\사용-설명서.html"
 Name: "{group}\저작권과 오픈소스 고지"; Filename: "{app}\docs\licenses\README.txt"
 Name: "{group}\hwpRo 제거"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\hwpRo"; Filename: "{app}\hwpRo.exe"; Parameters: "--open"; Flags: runminimized
-; Windows 에 로그인하면 창 없이 켠다
-Name: "{commonstartup}\hwpRo"; Filename: "{app}\hwpRo.exe"; Parameters: "--start"; Flags: runminimized
+
+[InstallDelete]
+; 1.0.22 까지는 「시작 프로그램」으로 켰다(로그인해야 켜짐). 이제 부팅 작업으로 켜니 지운다(H33)
+Type: files; Name: "{commonstartup}\hwpRo.lnk"
 
 [Run]
 ; 회원 출입구가 켜져 있고 인증서가 없으면 HTTPS 인증서를 새로 만든다. 실패해도 http 로 켜진다 (docs/plan-https.md)
-Filename: "{app}\hwpRo.exe"; Parameters: "--cert-auto"; StatusMsg: "HTTPS 인증서를 준비하는 중..."; Flags: runasoriginaluser runhidden waituntilterminated
-Filename: "{app}\hwpRo.exe"; Parameters: "--open"; Description: "hwpRo 켜고 열기"; Flags: postinstall nowait runasoriginaluser runminimized skipifsilent
-; 조용히 판을 올릴 때(/SILENT)는 열지 않고 켜기만
-Filename: "{app}\hwpRo.exe"; Parameters: "--start"; Flags: nowait runasoriginaluser runminimized; Check: WizardSilent
+; 끝나면 서버를 부팅 작업(작업 스케줄러, 시스템 계정)으로 등록하고 켠다 — 재부팅 뒤 아무도 로그인하지 않아도 켜진다(H33, bujaRo 와 같은 방식)
+Filename: "{app}\hwpRo.exe"; Parameters: "--cert-auto"; StatusMsg: "HTTPS 인증서를 준비하는 중..."; Flags: runasoriginaluser runhidden waituntilterminated; AfterInstall: RegisterTask
+Filename: "{app}\hwpRo.exe"; Parameters: "--open"; Description: "hwpRo 열기"; Flags: postinstall nowait runasoriginaluser runminimized skipifsilent
 
 [UninstallRun]
+Filename: "schtasks.exe"; Parameters: "/End /TN hwpRo"; Flags: runhidden; RunOnceId: "EndTask"
+Filename: "schtasks.exe"; Parameters: "/Delete /TN hwpRo /F"; Flags: runhidden; RunOnceId: "DelTask"
 Filename: "{app}\hwpRo.exe"; Parameters: "--stop"; Flags: runhidden; RunOnceId: "StopServer"
 Filename: "taskkill.exe"; Parameters: "/F /IM hwpRo.exe"; Flags: runhidden; RunOnceId: "KillServer"
 Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""hwpRo 회원 출입구"""; Flags: runhidden; RunOnceId: "DelFw"
@@ -176,6 +179,7 @@ var
   Code: Integer;
 begin
   Result := '';
+  Exec('schtasks.exe', '/End /TN hwpRo', '', SW_HIDE, ewWaitUntilTerminated, Code);
   if FileExists(ExpandConstant('{app}\hwpRo.exe')) then
     Exec(ExpandConstant('{app}\hwpRo.exe'), '--stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec('taskkill.exe', '/F /IM hwpRo.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
@@ -231,6 +235,25 @@ begin
   Exec('netsh.exe', 'advfirewall firewall add rule name="hwpRo 회원 출입구" dir=in action=allow program="' + Prog +
     '" protocol=TCP localport=' + Port + ' profile=any', '', SW_HIDE, ewWaitUntilTerminated, Code);
   if Code <> 0 then MsgBox('방화벽에 회원 포트를 열지 못했습니다(' + IntToStr(Code) + '). 사용 설명서 9-1 을 보십시오.', mbError, MB_OK);
+end;
+
+{ 서버를 부팅 작업으로 등록하고 켠다(H33, bujaRo RegisterService 와 같은 방식). 시스템 계정이라 로그인 없이 켜진다 }
+procedure RegisterTask();
+var
+  Code: Integer;
+begin
+  WizardForm.StatusLabel.Caption := 'hwpRo 서버를 부팅 때 켜지게 등록하는 중...';
+  Exec('schtasks.exe', '/Create /TN hwpRo /SC ONSTART /RU SYSTEM /RL HIGHEST /TR "\"' + ExpandConstant('{app}\hwpRo.exe') + '\" --service" /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if Code <> 0 then
+  begin
+    MsgBox('서버를 부팅 작업으로 등록하지 못했습니다(' + IntToStr(Code) + '). 바탕 화면의 hwpRo 로 켤 수 있지만, 재부팅 뒤에는 다시 켜야 합니다. 사용 설명서 9장을 보십시오.', mbError, MB_OK);
+    Exit;
+  end;
+  { schtasks 기본값은 「배터리면 시작 안 함 · 배터리로 바뀌면 멈춤 · 72시간 뒤 멈춤」 — 셋 다 푼다 }
+  Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "try { $t = Get-ScheduledTask -TaskName hwpRo -ErrorAction Stop; $t.Settings.DisallowStartIfOnBatteries = $false; $t.Settings.StopIfGoingOnBatteries = $false; $t.Settings.ExecutionTimeLimit = ''PT0S''; Set-ScheduledTask -InputObject $t -ErrorAction Stop | Out-Null } catch { exit 1 }"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if Code <> 0 then MsgBox('서버 작업의 전원 · 실행 시간 조건을 풀지 못했습니다(' + IntToStr(Code) + '). 노트북을 배터리로 켜면 서버가 안 뜰 수 있습니다.', mbError, MB_OK);
+  Exec('schtasks.exe', '/Run /TN hwpRo', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(3000);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

@@ -269,6 +269,8 @@ function renderSettings(s: Settings) {
   set.docsState.textContent = !s.docsReady ? '찾지 못함' : s.docsCustom ? '따로 고른 폴더' : '기본 폴더';
   set.docsMissing.textContent = s.docsReady ? '' : '이 폴더를 찾지 못해 문서를 열 수 없습니다. 드라이브(구글 드라이브·USB·네트워크)가 연결되면 저절로 다시 씁니다. 그대로 두려면 다른 폴더를 고르거나 기본 폴더로 되돌리세요.';
   set.docsReset.disabled = !s.docsCustom;
+  // 부팅 작업(시스템 계정)으로 돌면 창을 띄울 수 없다 — 경로를 적는다(H33)
+  set.pick.hidden = !s.canPick;
   set.certOff.hidden = s.lanPort !== null;
   set.certOn.hidden = s.lanPort === null;
   if (s.lanPort === null) return;

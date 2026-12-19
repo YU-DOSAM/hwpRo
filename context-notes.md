@@ -970,3 +970,16 @@
 - **고침 3 (사용자 보고 "마스터는 되는데 회원은 크롬이 열린 상태에서 꽉 차지 않는다, bujaRo 는 꽉 찬다")**: 회원 .cmd 가 만드는 바로가기에 bujaRo 처럼 전용 프로필 `--user-data-dir=%LOCALAPPDATA%\hwpRo\browser` 와 `--no-first-run --no-default-browser-check` 를 더했다. 보통 크롬과 다른 프로필이면 새 브라우저 프로세스로 떠서 `--start-maximized` 가 먹는다 — 생성된 .cmd 를 시험 바탕 화면에 돌려 만든 바로가기 인수 그대로, 보통 크롬을 켜 둔 채 띄워 1920×1048·display-mode standalone 실측. 고침 2(앱 창이 스스로 resizeTo)가 그 회원 PC 에서 왜 안 먹었는지는 재현하지 못했다(이 PC 에선 됐다) — 전용 프로필은 bujaRo 에서 검증된 길이라 그쪽으로. 고침 2 는 마스터(사용자 확인됨)·홈 화면 앱에 남겨 둔다.
 - 대가: 전용 프로필이라 그 창에서 처음 한 번 로그인한다(사내 인증서는 Windows 저장소라 그대로). 1.0.21 이하 아이콘은 인수가 옛것이라 다시 만들어야 한다. 마스터 hwpRo.exe 는 사용자 확인으로 되므로 건드리지 않았다.
 - 시험 하네스 메모: 생성 .cmd 의 PS 부분을 따로 .ps1 로 떼어 Windows PowerShell 5.1 로 돌릴 땐 UTF-8 BOM 을 붙여야 한다(없으면 한글이 깨져 따옴표가 어긋난다). 실제 .cmd 는 자기 파일을 UTF-8 로 읽어 상관없다.
+
+## 2026-12-19 · 서버를 부팅 때 켜기 (H33)
+
+- **사용자 보고**: 서버 PC 가 재부팅된 뒤 공인 IP 로 bujaRo 는 되는데 hwpRo 는 안 됐다. 사용자 허락으로 한 번 접속해 보니 그때는 https 8788 이 정상(누군가 로그인한 뒤로 보임). 이 PC 는 서버가 아니다(8787·8788 대기 없음).
+- **까닭**: hwpRo 는 `{commonstartup}\hwpRo`(--start) — 로그인해야 켜진다. bujaRo 는 작업 스케줄러 ONSTART·SYSTEM.
+- **걸림돌을 먼저 물음**: 시스템 계정은 로그인 사용자의 구글 드라이브 G: 를 못 보고(드라이브 글자가 로그온 세션마다 따로, 앱도 로그인해야 켜짐), 폴더 고르기 창(FolderBrowserDialog)이 세션 0 에서 보이지 않은 채 10분 걸린다. 사용자 답: 서버 PC 문서 폴더는 로컬 폴더 → 진행. 구글 드라이브를 쓰려면 자동 로그인이 대안이었다.
+- **구조**:
+  - `hwpRo.exe --service`(entry.ts): HWPRO_SERVICE=1, stdout/stderr 를 작업 폴더 logs\server.log 로(10MB 돌림), 같은 프로세스에서 runServer. 설정 바꾸기의 다시 켜기는 원래 같은 프로세스 안이라 작업이 끝나지 않는다.
+  - start()(--open·--start·--cert 뒤 다시 켜기): 살아 있으면 끝 → 작업 「hwpRo」 가 있으면 /Run 하고 10초 기다림(표준 사용자는 못 돌려도 됨) → 그래도 없으면 예전처럼 이 사용자로 --serve(다음 부팅까지). 그래서 바탕 화면 hwpRo 는 보통 창만 연다.
+  - 설치 파일: [InstallDelete] 옛 시작 프로그램 바로가기, [Run] --cert-auto 의 AfterInstall: RegisterTask(만들기 → PowerShell 로 배터리·72시간 조건 풂 → /Run → 3초), postinstall 은 --open(이제 창만). 조용한 설치용 --start 줄은 뺐다(작업 /Run 이 켠다). PrepareToInstall·UninstallRun 에 schtasks /End(·/Delete).
+  - 설정: GET 에 canPick(Windows 이고 HWPRO_SERVICE 아님), 화면은 [폴더 고르기…] 를 숨긴다. pickFolder 도 서비스면 NO_DESKTOP 으로 바로 거절. 자리 표시 예시를 G:\ → D:\ 로.
+- **권한**: 작업 폴더·인증서는 설치 때 사용자/관리자가 만든다. C:\·D:\ 아래 폴더는 SYSTEM 전체 권한이 상속돼 읽고 쓸 수 있다고 봤다(실기 미확인 — 수동 확인 항목).
+- **못 본 것**: 작업 등록은 관리자 권한(UAC)이 필요해 이 PC 에서 실제 설치로 돌려 보지 않았다. --service 는 설치판 exe 를 이 사용자로 돌려 기록·health·canPick 을 확인했다.
