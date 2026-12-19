@@ -1,6 +1,6 @@
 // 회원 흐름: 마스터가 회원을 만들고, 회원은 회원 출입구(같은 네트워크)로 임시 비밀번호를 써서 들어와 비밀번호를 바꾸고 공유 폴더만 본다.
 // 권한·사용 중지·초기화가 바로 적용되고, 마스터는 회원 출입구에서 로그인할 수 없다
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Browser, Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
@@ -111,7 +111,8 @@ test('편집자: 임시 비밀번호로 들어와 비밀번호를 바꾸고, 공
   await expect(member.locator('#files button.open')).toHaveText(['고시 그림.hwp', '고시 HML.hwp', '열람자용.hwp', '편집자용.hwp']);
   await expect(member.locator('#admin-link')).toBeHidden();
   await expect(member.locator('#settings-link')).toBeHidden();
-  await expect(member.locator('#import-bar')).toBeHidden();
+  // 편집자도 공유 폴더에 새 문서·가져오기를 한다. 마스터가 넣은 문서는 지우지 못한다(H34)
+  await expect(member.locator('#import-bar')).toBeVisible();
   await expect(member.locator('#files button.del')).toHaveCount(0);
 
   const before = readFileSync(join(E2E_DOCS, '공유', '편집자용.hwp'));
@@ -123,6 +124,18 @@ test('편집자: 임시 비밀번호로 들어와 비밀번호를 바꾸고, 공
   await expect(member.locator('#status')).toHaveAttribute('data-state', 'dirty');
   await expect(member.locator('#status')).toHaveAttribute('data-state', 'saved', { timeout: 15_000 });
   expect(readFileSync(join(E2E_DOCS, '공유', '편집자용.hwp')).equals(before)).toBe(false);
+
+  // 편집자가 새로 만든 문서는 공유 폴더에 생기고, 그 편집자는 그 문서만 지울 수 있다(H34)
+  member.once('dialog', (d) => d.accept('김 새 문서'));
+  await member.locator('#btn-new').click();
+  await expect(member.locator('#files button.open', { hasText: '김 새 문서.hwp' })).toBeVisible();
+  expect(existsSync(join(E2E_DOCS, '공유', '김 새 문서.hwp'))).toBe(true);
+  await expect(member.locator('#files button.del')).toHaveCount(1);
+  member.once('dialog', (d) => d.accept());
+  await member.locator('#files li', { hasText: '김 새 문서.hwp' }).locator('.del').click();
+  await expect(member.locator('#files li', { hasText: '김 새 문서.hwp' })).toHaveCount(0);
+  await expect(member.locator('#message')).toContainText('목록에서 지웠습니다');
+  expect(existsSync(join(E2E_DOCS, '공유', '김 새 문서.hwp'))).toBe(false);
 
   // 회원 관리 화면은 마스터만
   await member.goto('/admin.html');
@@ -143,6 +156,7 @@ test('열람자: 문서는 읽기 전용으로 열리고, 고쳐도 저장되지
   await expect(member.locator('#status')).toHaveText('읽기 전용');
   await expect(member.locator('#presence .row.me .state')).toHaveText('읽기'); // 권한·상태로 충분해 안내 문구는 없앴다 (사용자 요청 2026-11-04)
   await expect(member.locator('#presence .row.me .role')).toHaveText('열람자');
+  await expect(member.locator('#import-bar')).toBeHidden(); // 열람자는 문서를 넣지 못한다(H34)
   await expect(member.locator('#message')).toHaveText('');
   const box = (await member.locator('#editor iframe').boundingBox())!;
   await member.mouse.click(box.x + box.width / 2, box.y + 392);

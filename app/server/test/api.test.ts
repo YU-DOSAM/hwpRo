@@ -248,13 +248,43 @@ describe('회원과 권한 (서버에서 강제)', () => {
     expect((await raw(port, { path: '/api/file?path=footnote-01.hwp', headers: editor })).status).toBe(404);
     expect((await raw(port, { path: '/api/file?path=..%2Ffootnote-01.hwp', headers: editor })).status).toBe(400);
   });
-  it('회원은 회원 관리·가져오기·지우기를 할 수 없다 (403)', async () => {
+  it('회원은 회원 관리를 할 수 없다, 열람자는 가져오기·새 문서·지우기를 할 수 없다 (403)', async () => {
     const editor = await member('editor2', 'editor');
+    const viewer = await member('viewer2', 'viewer');
     expect((await raw(port, { path: '/api/users', headers: editor })).status).toBe(403);
     expect((await post('/api/users', { id: 'x1', name: 'x', role: 'viewer' }, editor)).status).toBe(403);
-    expect((await raw(port, { method: 'POST', path: '/api/import?name=x.hwp', headers: editor, body: new Uint8Array(4) })).status).toBe(403);
-    expect((await raw(port, { method: 'POST', path: '/api/new?name=x', headers: editor })).status).toBe(403);
-    expect((await raw(port, { method: 'DELETE', path: `/api/file?path=${encodeURIComponent('공유 문서.hwp')}`, headers: editor })).status).toBe(403);
+    const hwp = readFileSync(join(config.docsRoot, '공유', '공유 문서.hwp'));
+    expect((await raw(port, { method: 'POST', path: '/api/import?name=x.hwp', headers: viewer, body: hwp })).status).toBe(403);
+    expect((await raw(port, { method: 'POST', path: '/api/new?name=x', headers: viewer })).status).toBe(403);
+    expect((await raw(port, { method: 'DELETE', path: `/api/file?path=${encodeURIComponent('공유 문서.hwp')}`, headers: viewer })).status).toBe(403);
+    // 마스터가 넣은 문서는 편집자도 못 지운다
+    expect(JSON.parse(String((await raw(port, { method: 'DELETE', path: `/api/file?path=${encodeURIComponent('공유 문서.hwp')}`, headers: editor })).body)).error).toBe('NOT_OWNER');
+  });
+  it('편집자는 공유 폴더에 가져오기·새 문서를 하고, 자기가 넣은 문서만 지운다 (H34)', async () => {
+    const kim = await member('editor-kim', 'editor');
+    const lee = await member('editor-lee', 'editor');
+    const json = (r: { body: unknown }) => JSON.parse(String(r.body));
+    const made = await raw(port, { method: 'POST', path: '/api/new?name=' + encodeURIComponent('김 새 문서'), headers: kim });
+    expect(made.status).toBe(201);
+    expect(json(made).path).toBe('김 새 문서.hwp');
+    expect(existsSync(join(config.docsRoot, '공유', '김 새 문서.hwp'))).toBe(true);
+    const hwp = readFileSync(join(config.docsRoot, '공유', '공유 문서.hwp'));
+    const up = await raw(port, { method: 'POST', path: '/api/import?name=' + encodeURIComponent('김 올림.hwp'), headers: kim, body: hwp });
+    expect(json(up).path).toBe('김 올림.hwp');
+    // 공유 폴더 밖으로는 못 넣는다
+    expect((await raw(port, { method: 'POST', path: '/api/new?name=x&dir=..', headers: kim })).status).toBe(400);
+    const mine = (h: Record<string, string>) => raw(port, { path: '/api/files', headers: h }).then((r) => json(r).entries.filter((e: { mine?: boolean }) => e.mine).map((e: { name: string }) => e.name).sort());
+    expect(await mine(kim)).toEqual(['김 새 문서.hwp', '김 올림.hwp']);
+    expect(await mine(lee)).toEqual([]);
+    const del = (name: string, h: Record<string, string>) => raw(port, { method: 'DELETE', path: `/api/file?path=${encodeURIComponent(name)}`, headers: h });
+    expect(json(await del('김 올림.hwp', lee)).error).toBe('NOT_OWNER');
+    const gone = await del('김 올림.hwp', kim);
+    expect(gone.status).toBe(200);
+    expect(json(gone).trashedTo).toBeNull();
+    expect(existsSync(join(config.docsRoot, '공유', '김 올림.hwp'))).toBe(false);
+    expect(await mine(kim)).toEqual(['김 새 문서.hwp']);
+    // 마스터도 지울 수 있다
+    expect((await del('공유/김 새 문서.hwp', APP)).status).toBe(200);
   });
   it('열람자가 저장하면 403이고 문서는 바뀌지 않는다, 편집자는 저장된다', async () => {
     const viewer = await member('viewer1', 'viewer');

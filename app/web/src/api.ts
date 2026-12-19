@@ -3,7 +3,7 @@ import type { PutResult } from './autosave.ts';
 import { APP } from './tab.ts';
 
 // editors: 지금 그 문서를 고치고 있는 사람 이름 (목록의 얼굴 동그라미)
-export interface Entry { name: string; path: string; kind: 'dir' | 'file'; editors?: string[]; size?: number; mtime?: number }
+export interface Entry { name: string; path: string; kind: 'dir' | 'file'; editors?: string[]; size?: number; mtime?: number; mine?: boolean }
 // before는 지난번 기록(없으면 null), cut은 HWP 안 목차가 가리키는 자리보다 파일이 짧다는 뜻
 export interface Suspect { before: { size: number; pages: number } | null; now: { size: number; pages: number }; cut?: boolean }
 
@@ -91,7 +91,7 @@ export async function newDoc(name: string, dir = ''): Promise<string> {
 }
 
 // 문서를 목록에서 지운다 (서버가 휴지통 폴더로 옮긴다). 옮겨 간 경로를 돌려준다
-export async function trashDoc(path: string): Promise<string> {
+export async function trashDoc(path: string): Promise<string | null> {
   const res = await fetch(`/api/file?path=${encodeURIComponent(path)}`, { method: 'DELETE', headers: APP });
   if (!res.ok) await fail(res);
   return (await res.json()).trashedTo;

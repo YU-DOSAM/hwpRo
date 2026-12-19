@@ -49,7 +49,7 @@ export async function checkDocsDir(config: Config, input: string): Promise<strin
 
 /**
  * 문서 폴더를 작업 폴더 config.json 에 적는다(null 이면 기본 폴더로). 공유 폴더를 만들고,
- * 옛 폴더 기준의 상태 파일(state.json, 잘린 파일 감지용)은 state.json.old 로 옮겨 비운다
+ * 옛 폴더 기준의 상태 파일(state.json, 잘린 파일 감지용)과 올린 사람 기록(owners.json)은 .old 로 옮겨 비운다
  */
 export async function saveDocsDir(config: Config, docsDir: string | null): Promise<void> {
   const target = docsDir ?? config.defaultDocsRoot;
@@ -68,6 +68,7 @@ export async function saveDocsDir(config: Config, docsDir: string | null): Promi
   await rename(tmp, config.configFile);
   if (resolve(target).toLowerCase() !== resolve(config.docsRoot).toLowerCase()) {
     await rename(config.stateFile, `${config.stateFile}.old`).catch(() => {});
+    await rename(config.ownersFile, `${config.ownersFile}.old`).catch(() => {});
   }
 }
 

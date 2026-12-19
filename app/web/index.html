@@ -253,7 +253,7 @@
       .toast .x:hover { background: var(--hover); color: var(--text); }
       .toast .x svg { width: 14px; height: 14px; }
       .toast.out { animation: toast-out .18s ease-in forwards; }
-      /* 문서를 끌어다 놓을 때 화면 전체를 덮는 안내 (마스터만, 사용자 요청 2026-11-26). 안쪽은 끌기 신호를 받지 않아 창을 벗어날 때만 닫힌다 */
+      /* 문서를 끌어다 놓을 때 화면 전체를 덮는 안내 (마스터·편집자, 사용자 요청 2026-11-26·2026-12-19). 안쪽은 끌기 신호를 받지 않아 창을 벗어날 때만 닫힌다 */
       #drop-hint { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 12%, transparent); backdrop-filter: blur(2px); }
       #drop-hint[hidden] { display: none; }
       #drop-hint * { pointer-events: none; }
@@ -339,7 +339,7 @@
       <button id="btn-show-side" class="icon-btn" type="button" title="왼쪽 패널 펼치기" aria-label="왼쪽 패널 펼치기" data-icon="panel"></button>
       <span class="dot" title="저장 상태"></span>
     </div>
-    <div id="drop-hint" hidden><div class="box"><span data-icon="upload"></span>여기에 놓으면 문서 폴더로 가져옵니다<small>.hwp · .hwpx 문서 하나</small></div></div>
+    <div id="drop-hint" hidden><div class="box"><span data-icon="upload"></span>여기에 놓으면 지금 보는 폴더로 가져옵니다<small>.hwp · .hwpx 문서 하나</small></div></div>
     <main>
       <div id="doc-band" role="status" hidden><span class="ico"></span><span id="doc-band-text"></span><button id="btn-band-close" class="icon-btn" type="button" title="안내 닫기" aria-label="안내 닫기" data-icon="close"></button></div>
       <div id="editor"></div>

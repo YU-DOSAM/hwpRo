@@ -82,7 +82,7 @@ initAccountMenu();
 ui.adminLink.hidden = !isMaster;
 ui.settingsLink.hidden = !isMaster;
 ui.passwordBtn.hidden = ui.logoutBtn.hidden = false;
-ui.importBar.hidden = !isMaster;
+ui.importBar.hidden = readOnly; // 편집자도 공유 폴더에 넣는다(H34)
 
 // 편집기(iframe)는 따로 준비되므로, 목록은 기다리지 않고 먼저 보여 준다
 const editorReady: Promise<RhwpEditor> = createEditor('#editor', { studioUrl: '/studio/' });
@@ -201,7 +201,8 @@ async function renderList(dir: string) {
         li.append(when);
       }
       if (e.kind === 'file') li.append(editorsView(e.path === currentPath ? openDocEditors() : e.editors ?? []));
-      if (e.kind === 'file' && isMaster) {
+      // 편집자는 자기가 올리거나 만든 문서(mine)만 지운다(H34)
+      if (e.kind === 'file' && (isMaster || e.mine)) {
         const del = document.createElement('button');
         del.className = 'del';
         del.innerHTML = ICON.trash;
@@ -216,8 +217,10 @@ async function renderList(dir: string) {
       const li = document.createElement('li');
       li.className = 'empty';
       const sep = root.includes('\\') ? '\\' : '/';
-      li.textContent = !isMaster
+      li.textContent = readOnly
         ? '이 폴더에 문서가 없습니다. 마스터에게 공유 폴더에 문서를 넣어 달라고 하세요.'
+        : !isMaster
+        ? '이 폴더에 문서가 없습니다. 위의 [새 문서]·[가져오기]로 넣을 수 있습니다.'
         : `이 폴더(${root}${dir ? sep + dir.split('/').join(sep) : ''})에 HWP·HWPX 문서가 없습니다. 위의 [가져오기]를 누르거나, 탐색기로 문서를 이 폴더에 복사하세요.`;
       ui.files.replaceChildren(li);
     }
@@ -490,7 +493,7 @@ async function removeDoc(path: string, name: string) {
   try {
     const to = await trashDoc(path);
     forgetRecent(path); // 휴지통으로 옮긴 문서는 최근 목록에서도 뺀다 (사용자 요청 2026-11-26)
-    say(`'${name}'을(를) 휴지통 폴더로 옮겼습니다. (${to})`, 'ok');
+    say(to ? `'${name}'을(를) 휴지통 폴더로 옮겼습니다. (${to})` : `'${name}'을(를) 목록에서 지웠습니다. 되살리려면 마스터에게 부탁하세요.`, 'ok');
   } catch (e) {
     say(`지우지 못했습니다. ${(e as Error).message}`, 'error');
   }
@@ -1373,19 +1376,19 @@ async function importFromPc(file: File) {
   }
 }
 
-// 탐색기에서 문서를 끌어다 놓으면 [가져오기]와 같이 넣는다(마스터만, 편집기 위에 놓아도). 사용자 요청 2026-11-26.
-// 마스터가 아니면 놓아도 아무 일 없게 막는다(브라우저가 그 파일로 넘어가 hwpRo 화면을 잃지 않게)
+// 탐색기에서 문서를 끌어다 놓으면 [가져오기]와 같이 넣는다(마스터·편집자, 편집기 위에 놓아도). 사용자 요청 2026-11-26, 편집자는 2026-12-19(H34).
+// 열람자면 놓아도 아무 일 없게 막는다(브라우저가 그 파일로 넘어가 hwpRo 화면을 잃지 않게)
 const dropHint = $('drop-hint');
 const draggingFiles = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
 function watchDrop(win: Window) {
-  win.addEventListener('dragenter', (e) => { if (isMaster && draggingFiles(e)) dropHint.hidden = false; }, true);
+  win.addEventListener('dragenter', (e) => { if (!readOnly && draggingFiles(e)) dropHint.hidden = false; }, true);
 }
 watchDrop(window);
 window.addEventListener('dragover', (e) => { if (draggingFiles(e)) e.preventDefault(); });
 window.addEventListener('drop', (e) => {
   if (!draggingFiles(e)) return;
   e.preventDefault();
-  if (!isMaster) say('문서 가져오기는 마스터만 할 수 있습니다.', 'warn');
+  if (readOnly) say('열람자는 문서를 가져올 수 없습니다.', 'warn');
 });
 dropHint.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer!.dropEffect = 'copy'; });
 dropHint.addEventListener('dragleave', () => { dropHint.hidden = true; });
@@ -1406,7 +1409,7 @@ await renderList('');
 try {
   const editor = await editorReady;
   editorReadyNow = editor;
-  if (isMaster && editor.element.contentWindow) watchDrop(editor.element.contentWindow); // 편집기 위로 끌고 들어와도 안내를 띄운다
+  if (!readOnly && editor.element.contentWindow) watchDrop(editor.element.contentWindow); // 편집기 위로 끌고 들어와도 안내를 띄운다
   if (editor.element.contentWindow) guardEditorFocus(editor.element.contentWindow);
   studioNow = await studio();
   // 편집기 둘레(도구 막대·바탕)도 hwpRo 화면 색을 따른다. 문서 종이는 늘 흰색 (화면 현대화 2026-11-26)
@@ -1443,7 +1446,7 @@ try {
     try { sessionStorage.removeItem(RESET_KEY); } catch { /* 저장소를 못 쓰는 환경 */ }
   }
   ui.placeholderText.textContent = engineInitError ? engineErrorHelp(engineInitError) : '왼쪽 목록에서 문서를 고르거나, 새 문서·가져오기로 시작하세요.';
-  ui.placeholderQuick.hidden = !!engineInitError || !isMaster;
+  ui.placeholderQuick.hidden = !!engineInitError || readOnly;
   document.body.dataset.ready = 'true';
   if (!engineInitError) await restoreLastDoc();
 } catch (e) {

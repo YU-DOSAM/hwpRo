@@ -55,6 +55,8 @@ const shrunk = (now: number, before: number) => now * 2 < before;
 export class DocStore {
   private config: Config;
   private known = new Map<string, Known>();
+  // 문서 키(문서 폴더 기준 경로) → 올리거나 새로 만든 편집자 아이디. 마스터가 넣은 문서는 없다(H34)
+  private owners = new Map<string, string>();
   private locks = new Map<string, Promise<unknown>>();
   // 테스트에서 "교체 직전 실패"를 흉내 내기 위한 자리
   beforeRename: (() => void) | null = null;
@@ -73,6 +75,29 @@ export class DocStore {
     } catch {
       // 처음 실행이거나 상태 파일이 깨졌으면 빈 상태로 시작한다
     }
+    try {
+      this.owners = new Map(Object.entries(JSON.parse(await readFile(this.config.ownersFile, 'utf8')) as Record<string, string>));
+    } catch {
+      // 아직 없다
+    }
+  }
+
+  /** 문서(문서 폴더 기준 경로)를 올리거나 만든 편집자. 마스터가 넣었거나 모르면 undefined */
+  ownerOf(key: string): string | undefined {
+    return this.owners.get(key);
+  }
+
+  /** 올린 사람을 적는다. null 이면 지운다(마스터가 넣은 문서) */
+  async setOwner(key: string, userId: string | null) {
+    if (userId) this.owners.set(key, userId);
+    else if (!this.owners.delete(key)) return;
+    await this.saveOwners();
+  }
+
+  private async saveOwners() {
+    const tmp = `${this.config.ownersFile}.tmp`;
+    await writeFile(tmp, JSON.stringify(Object.fromEntries(this.owners)));
+    await rename(tmp, this.config.ownersFile);
   }
 
   private async rel(real: string) {
@@ -155,7 +180,9 @@ export class DocStore {
       } catch (e) {
         throw new HttpError(409, 'TRASH_FAILED', `휴지통으로 옮기지 못했습니다. 다른 프로그램(한컴오피스 등)이 파일을 열고 있는지 확인하세요. (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`);
       }
-      if (this.known.delete(await this.rel(real))) await this.saveState();
+      const key = await this.rel(real);
+      if (this.known.delete(key)) await this.saveState();
+      if (this.owners.delete(key)) await this.saveOwners();
       return target;
     });
   }

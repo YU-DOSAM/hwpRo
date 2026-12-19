@@ -42,6 +42,7 @@ export function tempConfig(overrides: Partial<Config> = {}): Config {
     backupDir: join(work, 'backups'),
     trashDir: join(work, 'trash'),
     stateFile: join(work, 'state.json'),
+    ownersFile: join(work, 'owners.json'),
     usersFile: join(work, 'users.json'),
     sessionsFile: join(work, 'sessions.json'),
     auditFile: join(work, 'audit.log'),

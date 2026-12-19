@@ -520,25 +520,38 @@ export async function startServer(config: Config, store = new DocStore(config), 
         // 문서마다 지금 고치고 있는 사람 이름 (목록의 얼굴 동그라미)
         const withEditor = (e: { path: string; kind: string }) => ({ ...e, ...(e.kind === 'file' && live.editorsOf(e.path).length ? { editors: live.editorsOf(e.path) } : {}) });
         if (!member) return json(res, 200, { root: await store.rootPath(), entries: (await store.list(dir)).map(withEditor) });
-        const entries = (await store.list(inShared(config, dir))).map(withEditor).map((e) => ({ ...e, path: outOfShared(config, e.path) }));
+        // mine: 이 편집자가 올리거나 만든 문서(지울 수 있다, H34)
+        const entries = (await store.list(inShared(config, dir))).map(withEditor)
+          .map((e) => ({ ...e, path: outOfShared(config, e.path), ...(e.kind === 'file' && store.ownerOf(e.path) === user!.id ? { mine: true } : {}) }));
         return json(res, 200, { root: `${config.sharedDir} 폴더`, entries });
       }
+      // 가져오기·새 문서: 마스터와 편집자(공유 폴더 안에만). 편집자가 넣은 문서는 그 사람을 적어 두어 그 사람도 지울 수 있게 한다(사용자 요청 2026-12-19, H34)
+      const putIn = async (made: string, action: string) => {
+        await store.setOwner(made, member ? user!.id : null);
+        if (member) await auth.audit(user!.id, action, { path: made });
+        return json(res, 201, { path: member ? outOfShared(config, made) : made });
+      };
+      const intoDir = () => {
+        if (user!.role === 'viewer') throw new HttpError(403, 'READ_ONLY', '열람자는 문서를 넣을 수 없습니다.');
+        const dir = url.searchParams.get('dir') ?? '';
+        return member ? inShared(config, dir) : dir;
+      };
       if (url.pathname === '/api/import' && req.method === 'POST') {
-        masterOnly(user!);
+        const dir = intoDir();
         const bytes = await readBody(req, config.maxUploadBytes);
-        return json(res, 201, { path: await store.import(url.searchParams.get('name') ?? '', bytes, url.searchParams.get('dir') ?? '') });
+        return putIn(await store.import(url.searchParams.get('name') ?? '', bytes, dir), 'doc-import');
       }
       if (url.pathname === '/api/new' && req.method === 'POST') {
         // 새 문서: 엔진으로 빈 문서를 만들어 가져오기와 같은 길로 지금 보는 폴더(dir, 비면 맨 위)에 넣는다(같은 이름이 있으면 '(2)').
         // 사용자 요청 2026-11-10, 지금 폴더에는 2026-11-27(가져오기와 맞춤)
-        masterOnly(user!);
+        const dir = intoDir();
         const asked = (url.searchParams.get('name') ?? '').trim().replace(/^.*[\\/]/, '') || '새 문서';
         const name = /\.(hwp|hwpx)$/i.test(asked) ? asked : `${asked}.hwp`;
         const blank = engine.HwpDocument.createEmpty();
         try {
           blank.createBlankDocument();
           const bytes = name.toLowerCase().endsWith('.hwpx') ? blank.exportHwpx() : blank.exportHwp();
-          return json(res, 201, { path: await store.import(name, bytes, url.searchParams.get('dir') ?? '') });
+          return putIn(await store.import(name, bytes, dir), 'doc-new');
         } finally {
           blank.free();
         }
@@ -646,8 +659,14 @@ export async function startServer(config: Config, store = new DocStore(config), 
         }
       }
       if (url.pathname === '/api/file' && req.method === 'DELETE') {
-        masterOnly(user!);
-        return json(res, 200, { trashedTo: await store.trash(path) });
+        if (!member) return json(res, 200, { trashedTo: await store.trash(path) });
+        // 편집자는 자기가 올리거나 만든 문서만(H34). 휴지통 자리(작업 폴더 경로)는 알리지 않는다
+        if (user!.role === 'viewer' || store.ownerOf(await store.docKey(docPath)) !== user!.id) {
+          throw new HttpError(403, 'NOT_OWNER', '직접 올리거나 새로 만든 문서만 지울 수 있습니다. 다른 문서는 마스터에게 부탁하세요.');
+        }
+        await store.trash(docPath);
+        await auth.audit(user!.id, 'doc-trash', { path: docPath });
+        return json(res, 200, { trashedTo: null });
       }
       if (url.pathname.startsWith('/api/')) throw new HttpError(404, 'NOT_FOUND', '없는 API입니다.');
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'METHOD', '허용되지 않는 요청입니다.');

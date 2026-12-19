@@ -17,6 +17,7 @@ export interface Config {
   backupDir: string;    // 덮어쓰기 전 원본 백업
   trashDir: string;     // 목록에서 지운 문서를 옮겨 두는 곳 (되살릴 수 있게)
   stateFile: string;    // 파일별 마지막 크기·쪽 수 (잘린 파일 감지용)
+  ownersFile: string;   // 편집자가 올리거나 새로 만든 문서와 그 사람 아이디 (그 문서는 그 편집자도 지울 수 있다, H34)
   usersFile: string;    // 회원 (비밀번호는 해시로만)
   sessionsFile: string; // 로그인 세션 (세션 ID는 해시로만)
   auditFile: string;    // 로그인·회원 관리 기록 (한 줄에 한 사건)
@@ -58,6 +59,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     backupDir: join(workDir, 'backups'),
     trashDir: join(workDir, 'trash'),
     stateFile: join(workDir, 'state.json'),
+    ownersFile: join(workDir, 'owners.json'),
     usersFile: join(workDir, 'users.json'),
     sessionsFile: join(workDir, 'sessions.json'),
     auditFile: join(workDir, 'audit.log'),
