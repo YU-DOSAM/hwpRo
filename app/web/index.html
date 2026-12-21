@@ -268,6 +268,8 @@
         body, body.side-hidden { grid-template-columns: 1fr; grid-template-rows: auto 1fr; overflow: auto; }
         /* 좁은 창: 왼쪽 패널 전체가 한 덩어리로 스크롤한다(목록 칸만 줄이면 계정 줄이 목록 위에 겹쳤다) */
         #side { max-height: 45vh; border-bottom: 1px solid var(--line); overflow-y: auto; }
+        /* 계정 줄(⋯ 메뉴·로그아웃)은 목록 아래에 묻히지 않게 패널 바닥에 붙인다(2026-12-21 사용자 보고: 폰에서 로그아웃을 못 찾음) */
+        #account { position: sticky; bottom: 0; z-index: 2; background: var(--side); }
         aside { flex: none; }
         #files { overflow: visible; }
         #splitter { display: none; }
