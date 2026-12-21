@@ -62,13 +62,13 @@ export const serverInfo = () => call<{ lanUrls: string[]; certGuide: boolean }>(
 // 마스터 화면 '설정' (마스터 PC 에서만): 문서 폴더·HTTPS 인증서. 바꾸면 서버가 새 설정으로 다시 켜진다(restarting)
 export interface Settings {
   workDir: string; docsDir: string; defaultDocsDir: string; docsCustom: boolean; docsReady: boolean; sharedDir: string;
-  lanPort: number | null; cert: { names: string[]; validTo: string | null } | null; localNames: string[]; openers: string[];
+  lanPort: number | null; cert: { names: string[]; validTo: string | null; spanDays: number | null; rootKey: boolean } | null; localNames: string[]; openers: string[];
   canPick: boolean;
 }
 export const getSettings = () => call<Settings>('GET', '/api/settings');
 export const setDocsDir = (input: { path: string } | { reset: true }) => call<{ docsDir: string; restarting: boolean }>('POST', '/api/settings/docs-dir', input);
 export const pickDocsDir = () => call<{ path: string | null }>('POST', '/api/settings/pick-folder');
-export const remakeCert = (extra: string[]) => call<{ names: string[]; restarting: boolean }>('POST', '/api/settings/cert', { extra });
+export const remakeCert = (extra: string[]) => call<{ names: string[]; rootKept: boolean; restarting: boolean }>('POST', '/api/settings/cert', { extra });
 
 export async function listDir(dir: string): Promise<{ root: string; entries: Entry[] }> {
   const res = await fetch(`/api/files?dir=${encodeURIComponent(dir)}`, { headers: APP });

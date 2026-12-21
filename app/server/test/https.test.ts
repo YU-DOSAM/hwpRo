@@ -1,13 +1,13 @@
 // 회원 출입구 HTTPS: 인증서 읽기·만들기, 같은 포트 평문 → https·/ca, 인증서 이름 허용, Secure 쿠키, IP별 로그인 제한 (docs/plan-https.md)
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { certNames, loadTls, makeCert } from '../src/cert.ts';
+import { certNames, certSpanDays, hasRootKey, loadTls, makeCert } from '../src/cert.ts';
 import { startServer } from '../src/main.ts';
 import type { Config } from '../src/config.ts';
 import { raw, tempConfig, type RawResponse } from './helpers.ts';
@@ -55,21 +55,34 @@ describe('인증서 파일', () => {
     expect(() => loadTls(dir)).toThrow(/HTTPS 인증서.*읽지 못했습니다.*cert 폴더 이름을 바꿔/);
   });
 
-  it.skipIf(process.platform !== 'win32')('make-cert.ps1 로 인증서를 만들면 적은 이름이 모두 들어가고, 다시 만들면 이전 것은 「이전-…」 폴더로 옮긴다', async () => {
+  it.skipIf(process.platform !== 'win32')('make-cert.ps1 로 인증서를 만들면 적은 이름이 모두 들어가고(800일, 아이폰 825일 안), 다시 만들면 기관은 그대로·이전 것은 「이전-…」 폴더로 옮긴다', async () => {
     const dir = join(mkdtempSync(join(tmpdir(), 'hwpro-mk-')), 'cert');
     const script = fileURLToPath(new URL('../../install/make-cert.ps1', import.meta.url));
-    await makeCert({ script, dir, names: ['localhost', '127.0.0.1', '203.0.113.9'] });
+    expect((await makeCert({ script, dir, names: ['localhost', '127.0.0.1', '203.0.113.9'] })).rootKept).toBe(false);
     const tls = loadTls(dir)!;
     expect(existsSync(join(dir, 'hwpRo-root.cer'))).toBe(true);
+    expect(hasRootKey(dir)).toBe(true);
+    const span = (await certSpanDays(tls.pfx, tls.passphrase))!;
+    expect(span).toBeGreaterThanOrEqual(799);
+    expect(span).toBeLessThanOrEqual(825);
+    const root = readFileSync(join(dir, 'hwpRo-root.cer'));
     expect((await certNames(tls.pfx, tls.passphrase))?.sort()).toEqual(['127.0.0.1', '203.0.113.9', 'localhost']);
     expect(readdirSync(dir).some((f) => f.startsWith('만드는-중'))).toBe(false);
     await expect(makeCert({ script, dir, names: ['bad name'] })).rejects.toThrow(/쓸 수 없습니다/);
     const first = readFileSync(join(dir, 'server.pfx'));
-    await makeCert({ script, dir, names: ['localhost'] });
+    // 기관 열쇠가 있으면 같은 기관으로 서버 인증서만 — 회원 기기는 다시 넣지 않아도 된다
+    expect((await makeCert({ script, dir, names: ['localhost'] })).rootKept).toBe(true);
     const old = readdirSync(dir).filter((f) => f.startsWith('이전-'));
     expect(old).toHaveLength(1);
     expect(readFileSync(join(dir, old[0], 'server.pfx')).equals(first)).toBe(true);
+    expect(readFileSync(join(dir, 'hwpRo-root.cer')).equals(root)).toBe(true);
+    expect(hasRootKey(dir)).toBe(true);
     expect(await certNames(loadTls(dir)!.pfx, loadTls(dir)!.passphrase)).toEqual(['localhost']);
+    // 기관 열쇠가 없으면(1.0.24 까지 만든 인증서) 새 기관 — 그때 옛 기관 열쇠는 이전 폴더로
+    rmSync(join(dir, 'hwpRo-root.key'));
+    expect((await makeCert({ script, dir, names: ['localhost'] })).rootKept).toBe(false);
+    expect(readFileSync(join(dir, 'hwpRo-root.cer')).equals(root)).toBe(false);
+    expect(hasRootKey(dir)).toBe(true);
   }, 60_000);
 });
 

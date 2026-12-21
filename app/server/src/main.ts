@@ -505,9 +505,9 @@ export async function startServer(config: Config, store = new DocStore(config), 
           const names = [...new Set([...localNames(), ...extra])];
           const why = checkNames(names);
           if (why) throw new HttpError(400, 'BAD_CERT_NAME', why);
-          await makeCert({ script: config.certScript, dir: config.certDir, names });
-          await auth.audit(user!.id, 'settings-cert', { names });
-          return json(res, 200, { names, restarting: restart() });
+          const { rootKept } = await makeCert({ script: config.certScript, dir: config.certDir, names });
+          await auth.audit(user!.id, 'settings-cert', { names, rootKept });
+          return json(res, 200, { names, rootKept, restarting: restart() });
         }
         throw new HttpError(404, 'NOT_FOUND', '없는 설정입니다.');
       }

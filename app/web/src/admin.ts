@@ -249,7 +249,7 @@ const set = {
   docs: $('set-docs'), cert: $('set-cert'), busy: $('settings-busy'),
   docsNow: $('docs-now'), docsState: $('docs-state'), workNow: $('work-now'), docsMissing: $('docs-missing'), docsError: $('docs-error'),
   docsForm: $<HTMLFormElement>('form-docs'), pick: $<HTMLButtonElement>('btn-pick'), docsReset: $<HTMLButtonElement>('btn-docs-reset'),
-  certOff: $('cert-off'), certOn: $('cert-on'), certNames: $('cert-names'), certValid: $('cert-valid'), certWarn: $('cert-warn'), certError: $('cert-error'),
+  certOff: $('cert-off'), certOn: $('cert-on'), certNames: $('cert-names'), certValid: $('cert-valid'), certWarn: $('cert-warn'), certRootNote: $('cert-root-note'), certError: $('cert-error'),
   certForm: $<HTMLFormElement>('form-cert'),
 };
 let settings: Settings | null = null;
@@ -280,8 +280,11 @@ function renderSettings(s: Settings) {
   set.certValid.textContent = until ? `${day(until.getTime())}${until.getTime() < Date.now() + 30 * 86_400_000 ? ' (곧 만료됩니다)' : ''}` : '-';
   // 이 PC 의 이름·사내 IP 가 바뀌어 인증서에 없으면 회원 PC 에서 경고가 뜬다
   const lost = s.localNames.filter((n) => !names.some((m) => m.toLowerCase() === n.toLowerCase()));
+  // 아이폰(iOS 13~)은 825일 넘는 서버 인증서를 믿지 않는다 — 1.0.24 까지 만든 5년짜리(H36)
   set.certWarn.textContent = !s.cert ? '인증서가 없어 회원 출입구가 http 로 열려 있습니다. [다시 만들기]로 만드세요.'
-    : lost.length ? `이 PC 의 이름·주소 중 인증서에 없는 것이 있습니다(${lost.join(', ')}). 이 주소로 들어오는 회원은 경고를 봅니다. [다시 만들기]로 고치세요.` : '';
+    : lost.length ? `이 PC 의 이름·주소 중 인증서에 없는 것이 있습니다(${lost.join(', ')}). 이 주소로 들어오는 회원은 경고를 봅니다. [다시 만들기]로 고치세요.`
+    : (s.cert.spanDays ?? 0) > 825 ? '이 인증서는 기간이 길어(825일 넘음) 아이폰이 믿지 않습니다. [다시 만들기]로 새로 만드세요. 이번 한 번은 회원 PC·폰마다 인증서를 다시 넣어야 합니다.' : '';
+  set.certRootNote.textContent = s.cert?.rootKey ? '다시 만들어도 사내 인증 기관은 그대로라 회원 PC·폰은 다시 넣지 않아도 됩니다.' : '다시 만들면 회원 PC·폰마다 인증서를 다시 넣어야 합니다(처음 주소에서 안내가 나옵니다).';
   const local = new Set(s.localNames.map((n) => n.toLowerCase()));
   (set.certForm.elements.namedItem('extra') as HTMLInputElement).value = names.filter((n) => !local.has(n.toLowerCase()) && n !== 'localhost' && n !== '127.0.0.1').join(', ');
 }
@@ -310,11 +313,11 @@ async function waitRestart(done: string) {
   set.busy.textContent = '서버가 다시 켜지지 않습니다. 시작 메뉴 › hwpRo 로 다시 켜 보세요.';
 }
 
-async function settingsAct(button: HTMLButtonElement, error: HTMLElement, run: () => Promise<boolean>, done: string) {
+async function settingsAct(button: HTMLButtonElement, error: HTMLElement, run: () => Promise<boolean>, done: string | (() => string)) {
   button.disabled = true;
   error.textContent = '';
   try {
-    if (await run()) await waitRestart(done);
+    if (await run()) await waitRestart(typeof done === 'string' ? done : done());
   } catch (e) {
     error.textContent = (e as Error).message;
   } finally {
@@ -350,9 +353,14 @@ set.docsReset.onclick = () => {
 set.certForm.onsubmit = (e) => {
   e.preventDefault();
   const extra = String(new FormData(set.certForm).get('extra')).split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
-  if (!confirmRestart('HTTPS 인증서를 다시 만들까요?\n회원 PC·폰마다 인증서를 다시 넣어야 합니다.')) return;
+  if (!confirmRestart(`HTTPS 인증서를 다시 만들까요?\n${settings?.cert?.rootKey ? '사내 인증 기관은 그대로라 회원 PC·폰은 다시 넣지 않아도 됩니다.' : '회원 PC·폰마다 인증서를 다시 넣어야 합니다.'}`)) return;
   const submit = set.certForm.querySelector('button[type=submit]') as HTMLButtonElement;
-  void settingsAct(submit, set.certError, async () => (await remakeCert(extra)).restarting, '인증서를 다시 만들었습니다. 회원에게 처음 주소로 들어가 인증서를 다시 넣으라고 알려 주세요.');
+  let kept = false;
+  void settingsAct(submit, set.certError, async () => {
+    const r = await remakeCert(extra);
+    kept = r.rootKept;
+    return r.restarting;
+  }, () => (kept ? '인증서를 다시 만들었습니다. 사내 인증 기관은 그대로라 회원 PC·폰은 그대로 씁니다.' : '인증서를 다시 만들었습니다. 회원에게 처음 주소로 들어가 인증서를 다시 넣으라고 알려 주세요.'));
 };
 
 // 위 띠의 회원 관리 · 설정 (주소 #settings 로 설정을 연다)

@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { access, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { connect, createServer, type TLSSocket } from 'node:tls';
 import { isAbsolute, join, parse, relative, resolve } from 'node:path';
-import { certNames as _certNames, loadTls } from './cert.ts';
+import { certNames as _certNames, certSpanDays, hasRootKey, loadTls } from './cert.ts';
 import type { Config } from './config.ts';
 import { HttpError } from './paths.ts';
 
@@ -100,7 +100,8 @@ export function pickFolder(initial: string): Promise<string | null> {
   });
 }
 
-export interface CertInfo { names: string[]; validTo: string | null }
+/** spanDays: 서버 인증서가 덮는 날 수(아이폰은 825일 넘으면 거부, H36). rootKey: 기관 열쇠가 남아 다시 만들어도 회원 기기가 그대로인지 */
+export interface CertInfo { names: string[]; validTo: string | null; spanDays: number | null; rootKey: boolean }
 
 /** 회원 출입구 인증서에 든 이름과 만료일. 인증서가 없으면 null */
 export async function certInfo(config: Config): Promise<CertInfo | null> {
@@ -118,9 +119,9 @@ export async function certInfo(config: Config): Promise<CertInfo | null> {
       });
       s.once('error', fail);
     });
-    return { names: (await _certNames(tls.pfx, tls.passphrase)) ?? [], validTo: validTo ? new Date(validTo).toISOString() : null };
+    return { names: (await _certNames(tls.pfx, tls.passphrase)) ?? [], validTo: validTo ? new Date(validTo).toISOString() : null, spanDays: await certSpanDays(tls.pfx, tls.passphrase), rootKey: hasRootKey(config.certDir) };
   } catch {
-    return { names: [], validTo: null };
+    return { names: [], validTo: null, spanDays: null, rootKey: hasRootKey(config.certDir) };
   } finally {
     srv?.close();
   }
