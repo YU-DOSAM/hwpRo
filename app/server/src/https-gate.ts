@@ -110,7 +110,7 @@ export function plainHandler(o: { caFile: string | null }) {
     if (!host) return void res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' }).end('https:// 로 여세요.');
     const html = (mode: Mode, target: string) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(page(mode, target, o.caFile!.replace(/^.*[\\/]/, '')));
     if (path === '/ca' || path === '/ca.cer' || path === '/ca/windows.cmd') {
-      // 사내 인증 기관은 공개해도 되는 것이다(비밀 열쇠는 만든 뒤 지웠다). server.pfx 는 내주지 않는다
+      // 사내 인증 기관(.cer)은 공개해도 되는 것이다. 기관 열쇠(hwpRo-root.pfx·.key)와 server.pfx 는 내주지 않는다
       if (!o.caFile) return void res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('사내 인증서 파일이 없습니다. 마스터 PC 의 시작 메뉴 › hwpRo › HTTPS 인증서로 다시 만드세요.');
       const caName = o.caFile.replace(/^.*[\\/]/, '');
       if (path === '/ca.cer') {
