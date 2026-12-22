@@ -86,7 +86,8 @@ export function windowsCmd(der: Buffer): string {
     ...b64.map((l) => `>> "%F%" echo ${l}`),
     '>> "%F%" echo -----END CERTIFICATE-----',
     'certutil -user -addstore Root "%F%" >nul',
-    'if errorlevel 1 (',
+    // certutil 의 실패 코드는 음수라 「if errorlevel 1」 로는 못 잡는다
+    'if not "%errorlevel%"=="0" (',
     '  echo 넣지 못했습니다. [예]를 누르지 않았다면 다시 실행하세요.',
     ') else (',
     '  echo 넣었습니다. 브라우저를 모두 닫았다가 다시 열고 hwpRo 주소로 다시 가세요.',

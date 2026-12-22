@@ -1,5 +1,5 @@
 // 회원 출입구 HTTPS: 인증서 읽기·만들기, 같은 포트 평문 → https·/ca, 인증서 이름 허용, Secure 쿠키, IP별 로그인 제한 (docs/plan-https.md)
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
 import type { AddressInfo } from 'node:net';
@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { certNames, certSpanDays, hasRootKey, loadTls, makeCert } from '../src/cert.ts';
+import { windowsCmd } from '../src/https-gate.ts';
 import { startServer } from '../src/main.ts';
 import type { Config } from '../src/config.ts';
 import { raw, tempConfig, type RawResponse } from './helpers.ts';
@@ -166,7 +167,7 @@ describe.skipIf(!HAS_OPENSSL)('HTTPS 회원 출입구', () => {
     expect((await sraw(lan, { path: '/src/server.pfx' })).body.includes(readFileSync(join(config.certDir, 'src', 'server.pfx')))).toBe(false);
   });
 
-  it('Windows 「인증서 넣기」 파일: 인증 기관을 그대로 담고, cmd 로 돌리면 인증서 파일을 제대로 만든다', async () => {
+  it('Windows 「인증서 넣기」 파일: 인증 기관을 그대로 담는다', async () => {
     const res = await raw(lan, { path: '/ca/windows.cmd' });
     expect(res.status).toBe(200);
     expect(String(res.headers['content-disposition'])).toBe('attachment; filename="hwpRo-root.cmd"');
@@ -174,13 +175,6 @@ describe.skipIf(!HAS_OPENSSL)('HTTPS 회원 출입구', () => {
     const der = readFileSync(join(config.certDir, 'src', 'root.cer'));
     const b64 = [...cmd.matchAll(/^>> "%F%" echo ([A-Za-z0-9+/=]+)\r$/gm)].map((m) => m[1]).join('');
     expect(Buffer.from(b64, 'base64').equals(der)).toBe(true);
-    if (process.platform !== 'win32') return;
-    // 진짜로 넣지는 않는다: 넣는 줄을 읽기(-dump)로 바꾸고 멈춤을 빼서 돌린다
-    const dir = mkdtempSync(join(tmpdir(), 'hwpro-cmd-'));
-    const f = join(dir, 'try.cmd');
-    writeFileSync(f, cmd.replace('certutil -user -addstore Root "%F%" >nul', 'certutil -dump "%F%" >nul').replace('\r\npause\r\n', '\r\n'));
-    const out = execFileSync('cmd.exe', ['/d', '/c', f], { encoding: 'utf8' });
-    expect(out).toContain('넣었습니다');
   });
 
   it('한 IP 가 10번 틀리면 그 IP 를 막는다(맞는 비밀번호도). 계정 잠금은 늘지 않고, 마스터 출입구는 그대로', async () => {
@@ -190,5 +184,31 @@ describe.skipIf(!HAS_OPENSSL)('HTTPS 회원 출입구', () => {
     expect(JSON.parse(blocked.body.toString()).error).toBe('IP_LOCKED');
     const m = await raw(local, { method: 'POST', path: '/api/auth/login', headers: H, body: new TextEncoder().encode(JSON.stringify({ id: 'Master', password: 'master-pass-1' })) });
     expect(m.status).toBe(200);
+  });
+});
+
+// 진짜로 설치하지 않는다: 넣는 줄을 복사로 바꿔 성공을, 없는 파일을 넣게 해 실패(certutil 의 실패 코드는 음수다)를 본다
+describe.runIf(process.platform === 'win32')('PC 인증서 넣기 파일(hwpRo-root.cmd)', () => {
+  it('넣었을 때만 넣었다고 하고, 실패하면 넣지 못했다고 한다', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hwpro-cmd-'));
+    try {
+      const der = Buffer.from(Array.from({ length: 200 }, (_, i) => i));
+      const text = windowsCmd(der);
+      const add = 'certutil -user -addstore Root "%F%"';
+      expect(text).toContain(`${add} >nul`);
+      const run = (to: string) => {
+        const file = join(dir, 'hwpRo-root.cmd');
+        writeFileSync(file, text.replace(add, () => to).replace('\r\npause\r\n', '\r\n'));
+        return spawnSync('cmd.exe', ['/d', '/c', file], { encoding: 'utf8', timeout: 30_000 }).stdout;
+      };
+      const out = join(dir, 'made.cer');
+      expect(run(`copy /y "%F%" "${out}"`)).toContain('넣었습니다. 브라우저를');
+      expect(Buffer.from(readFileSync(out, 'latin1').replace(/-----[^-]+-----|\s/g, ''), 'base64').equals(der)).toBe(true);
+      const failed = run('certutil -user -addstore Root "%F%.none"');
+      expect(failed).toContain('넣지 못했습니다');
+      expect(failed).not.toContain('넣었습니다. 브라우저를');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
