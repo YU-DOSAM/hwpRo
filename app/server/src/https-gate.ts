@@ -38,7 +38,7 @@ ol { padding-left: 22px; margin: 4px 0; } li { margin: 2px 0; } details { margin
 <ol><li>설정 검색창에 「인증서」를 넣어 「CA 인증서」를 고릅니다(삼성: 설정 › 보안 및 개인정보 보호 › 기타 보안 설정 › 기기에 저장된 인증서 설치 › CA 인증서).</li><li>경고에서 「설치」를 누르고 받은 ${esc(caName)} 을 고릅니다.</li></ol></section>
 <section data-os="ios"><h2>아이폰·아이패드</h2>
 <a class="btn" href="/ca.cer">① 인증서 받기</a>
-<ol><li>사파리로 이 쪽을 열고 위 단추를 누른 뒤 「허용」을 누릅니다.</li><li>설정 › 일반 › VPN 및 기기 관리 › 내려받은 프로파일 › 설치.</li><li>설정 › 일반 › 정보 › 인증서 신뢰 설정에서 방금 넣은 인증 기관을 켭니다.</li></ol></section>
+<ol><li>사파리로 이 쪽을 열고 위 단추를 누른 뒤 「허용」을 누릅니다.</li><li>설정 › 일반 › VPN 및 기기 관리 › 「hwpRo 사내 인증 기관」 › 설치.</li><li>설정 › 일반 › 정보 › 인증서 신뢰 설정 › 「hwpRo 사내 인증 기관」을 켭니다. 이것까지 켜야 열립니다.</li></ol></section>
 <button class="btn sub" id="again" type="button">② 다 했으면 다시 확인</button>
 <details id="others"><summary>다른 기기의 차례 보기</summary></details>
 </div>
@@ -51,7 +51,7 @@ ol { padding-left: 22px; margin: 4px 0; } li { margin: 2px 0; } details { margin
   // 이 기기에 맞는 차례만 앞에 두고, 나머지는 「다른 기기의 차례 보기」 안으로
   for (const sec of document.querySelectorAll('section[data-os]')) if (os && sec.dataset.os !== os) $('others').append(sec);
   if (!os) $('others').hidden = true;
-  async function check() {
+  async function check(again) {
     $('status').dataset.state = 'check';
     $('status').textContent = '이 기기에서 hwpRo 를 안전하게 열 수 있는지 확인하는 중…';
     let ok = false;
@@ -61,11 +61,11 @@ ol { padding-left: 22px; margin: 4px 0; } li { margin: 2px 0; } details { margin
     } catch {}
     if (ok && MODE === 'auto') return location.replace(TARGET);
     $('status').dataset.state = ok ? 'ok' : 'fail';
-    $('status').textContent = ok ? '이 기기에는 사내 인증서가 들어 있습니다. 바로 열 수 있습니다.' : '이 기기에는 아직 사내 인증서가 없습니다.';
+    $('status').textContent = ok ? '이 기기에는 사내 인증서가 들어 있습니다. 바로 열 수 있습니다.' : '이 기기에는 아직 사내 인증서가 없습니다.' + (again && os === 'ios' ? ' 설치했다면 「인증서 신뢰 설정」까지 켰는지 보세요(아래 3번).' : '');
     $('ok').hidden = !ok;
     $('guide').hidden = ok;
   }
-  $('again').onclick = check;
+  $('again').onclick = () => check(true);
   check();
 })();
 </script>
