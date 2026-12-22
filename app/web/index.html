@@ -144,6 +144,9 @@
       #account #who .r { font-size: 11px; color: var(--muted); }
       #account-menu { bottom: calc(100% - 4px); right: 10px; }
       #account-menu .mi.lnk { text-decoration: none; }
+      /* 기다리는 회원 등록 요청 수(마스터) */
+      #admin-link { position: relative; }
+      #admin-link[data-count]::after { content: attr(data-count); position: absolute; top: -4px; right: -5px; box-sizing: border-box; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #dc2626; color: #fff; font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center; }
       #account-menu .ver { font-size: 11px; color: var(--faint); padding: 6px 10px 2px; border-top: 1px solid var(--line); margin-top: 6px; }
 
       /* 왼쪽·오른쪽 경계: 끌어서 너비를 바꾼다 */
@@ -236,6 +239,7 @@
       #auth button:disabled { opacity: 0.6; cursor: wait; }
       #auth .hint { font-size: 12px; color: var(--faint); text-align: center; }
       #auth .hint.links { margin-top: -6px; }
+      #auth .hint button { display: inline; flex: none; height: auto; padding: 0; border: 0; background: none; box-shadow: none; font-size: 13px; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 
       /* 화면 알림(토스트): 편집 화면 위 가운데, 편집기 도구 막대·눈금자 바로 아래. 오른쪽 아래는 눈에 잘 안 띄었다 (사용자 결정 2026-11-26).
          문서를 안 열었으면(도구 막대 없음) 맨 위 가까이 */
@@ -390,8 +394,20 @@
         <label>비밀번호 <input name="password" type="password" autocomplete="current-password" required /></label>
         <p class="error" role="alert"></p>
         <div class="buttons"><button type="submit">로그인</button></div>
+        <p class="hint" id="login-request-item" hidden>아이디가 없으면 <button type="button" class="cancel" id="login-request">회원 등록 요청</button></p>
         <p class="hint" id="login-hint">아이디나 비밀번호를 모르면 마스터에게 문의하세요.</p>
         <p class="hint links"><a id="login-manual" href="/manual.html" target="_blank" rel="noopener">사용 설명서</a><span id="login-shortcut-item" hidden> · <a id="login-shortcut" href="/hwpRo-shortcut.cmd" download title="이 PC 바탕 화면에 hwpRo 아이콘을 만드는 파일을 받습니다. 받은 파일을 실행하세요.">바탕 화면 아이콘 만들기</a></span> · <span class="app-version"></span></p>
+      </form>
+      <form id="form-request" hidden>
+        <h2>회원 등록 요청</h2>
+        <p>마스터가 승인하면 여기서 정한 아이디와 비밀번호로 로그인합니다.</p>
+        <label>아이디 (영문·숫자, 2자 이상) <input name="id" autocomplete="username" required pattern="[A-Za-z0-9._\-]{2,32}" title="영문·숫자·. _ - 로 2~32자" autocapitalize="off" spellcheck="false" /></label>
+        <label>성명 <input name="name" autocomplete="name" required maxlength="40" /></label>
+        <label>비밀번호 (8자 이상) <input name="password" type="password" autocomplete="new-password" required minlength="8" /></label>
+        <label>비밀번호 확인 <input name="confirm" type="password" autocomplete="new-password" required /></label>
+        <label>소속·메모 (선택) <input name="memo" maxlength="200" autocomplete="off" placeholder="마스터가 알아볼 수 있게" /></label>
+        <p class="error" role="alert"></p>
+        <div class="buttons"><button type="button" class="cancel">취소</button><button type="submit">요청하기</button></div>
       </form>
       <form id="form-change" hidden>
         <h2>비밀번호 바꾸기</h2>

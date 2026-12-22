@@ -1,11 +1,12 @@
-// 로그인 창. 마스터 첫 설정, 아이디·비밀번호 로그인, 첫 접속 비밀번호 변경을 한 겹의 화면(#auth)에서 처리한다
-import { authStatus, changePassword, login, setupMaster, type User } from './api.ts';
+// 로그인 창. 마스터 첫 설정, 아이디·비밀번호 로그인, 회원 등록 요청, 첫 접속 비밀번호 변경을 한 겹의 화면(#auth)에서 처리한다
+import { authStatus, changePassword, login, requestMember, setupMaster, type User } from './api.ts';
 import { announceLogin, REPLACED_NOTICE } from './session-watch.ts';
 
 const overlay = document.getElementById('auth') as HTMLElement;
 const forms = {
   setup: document.getElementById('form-setup') as HTMLFormElement,
   login: document.getElementById('form-login') as HTMLFormElement,
+  request: document.getElementById('form-request') as HTMLFormElement,
   change: document.getElementById('form-change') as HTMLFormElement,
 };
 
@@ -50,13 +51,26 @@ function checkPair(data: FormData, key: string) {
   if (text(data, key) !== text(data, 'confirm')) throw new Error('두 비밀번호가 서로 다릅니다.');
 }
 
-function loginForm(notice = '') {
-  return runForm(forms.login, async (data) => {
-    const password = text(data, 'password');
-    const { user } = await login(text(data, 'id').trim(), password);
-    announceLogin(user.id); // 같은 브라우저의 다른 탭에 알린다 (같은 아이디면 그 탭이 바로 로그인 창을 띄운다)
-    return { user, password };
-  }, notice) as Promise<{ user: User; password: string }>;
+// 로그인할 때까지 묻는다. [회원 등록 요청](button.cancel)을 누르면 요청 창을 다녀온 뒤 다시 로그인 창으로
+async function loginForm(notice = ''): Promise<{ user: User; password: string }> {
+  for (;;) {
+    const done = await runForm(forms.login, async (data) => {
+      const password = text(data, 'password');
+      const { user } = await login(text(data, 'id').trim(), password);
+      announceLogin(user.id); // 같은 브라우저의 다른 탭에 알린다 (같은 아이디면 그 탭이 바로 로그인 창을 띄운다)
+      return { user, password };
+    }, notice);
+    if (done) return done;
+    notice = (await requestForm()) ? '등록을 요청했습니다. 마스터가 승인하면 방금 정한 아이디와 비밀번호로 로그인할 수 있습니다.' : '';
+  }
+}
+
+// 회원 등록 요청 (H39). 비밀번호를 스스로 정하므로 마스터가 임시 비밀번호를 전할 일이 없다. 취소하면 null
+function requestForm() {
+  return runForm(forms.request, async (data) => {
+    checkPair(data, 'password');
+    return requestMember({ id: text(data, 'id').trim(), name: text(data, 'name').trim(), memo: text(data, 'memo').trim(), password: text(data, 'password') });
+  });
 }
 
 // 비밀번호 바꾸기. 방금 로그인할 때 쓴 비밀번호를 알면 '지금 비밀번호' 칸을 묻지 않는다.
@@ -96,6 +110,8 @@ export async function ensureSignedIn(notice = ''): Promise<User> {
   // 회원 PC(Windows)에만 「바탕 화면 아이콘 만들기」. 폰·마스터 PC(설치 때 아이콘이 생긴다)에는 감춘다(H28).
   // 바로가기로 연 창에서도 보인다 — 서버 주소가 바뀌면 거기서 다시 만든다(2026-12-17 사용자 요청)
   (document.getElementById('login-shortcut-item') as HTMLElement).hidden = status.local || !/Windows/.test(navigator.userAgent);
+  // 회원 등록 요청은 회원 출입구에서, 마스터가 첫 설정을 마친 뒤에만
+  (document.getElementById('login-request-item') as HTMLElement).hidden = status.local || status.setupNeeded;
   if (!user) ({ user, password } = await loginForm(notice));
   if (user!.mustChange) user = await changePasswordForm({ current: password, forced: true });
   return user!;

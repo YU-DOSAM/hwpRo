@@ -45,6 +45,8 @@ export const authStatus = () => call<{ setupNeeded: boolean; user: User | null; 
 export const setupMaster = (password: string) => call<{ user: User }>('POST', '/api/auth/setup', { password });
 export const login = (id: string, password: string) => call<{ user: User }>('POST', '/api/auth/login', { id, password });
 export const logout = () => call<{ ok: true }>('POST', '/api/auth/logout');
+/** 회원 등록 요청(회원 출입구에서만). 마스터가 승인하면 이 아이디·비밀번호로 로그인한다 */
+export const requestMember = (input: { id: string; name: string; memo: string; password: string }) => call<{ ok: true }>('POST', '/api/auth/request', input);
 export const changePassword = (current: string, next: string) => call<{ user: User }>('POST', '/api/auth/password', { current, next });
 
 // 회원 관리 (마스터만)
@@ -56,6 +58,12 @@ export const updateUser = (id: string, patch: Partial<Pick<User, 'name' | 'role'
   call<{ user: User }>('PATCH', userUrl(id), patch);
 export const resetUser = (id: string) => call<{ user: User; tempPassword: string }>('POST', `${userUrl(id)}/reset`);
 export const deleteUser = (id: string) => call<{ ok: true }>('DELETE', userUrl(id));
+// 회원 등록 요청 (마스터만)
+export interface MemberRequest { id: string; name: string; memo?: string; from: string; at: number }
+const requestUrl = (id: string) => `/api/requests/${encodeURIComponent(id)}`;
+export const listRequests = () => call<{ requests: MemberRequest[] }>('GET', '/api/requests');
+export const approveRequest = (id: string, role: Role) => call<{ user: User }>('POST', `${requestUrl(id)}/approve`, { role });
+export const rejectRequest = (id: string) => call<{ ok: true }>('DELETE', requestUrl(id));
 // 회원 안내문에 쓸 회원 출입구 주소. 회원 출입구를 열지 않았으면 빈 목록
 export const serverInfo = () => call<{ lanUrls: string[]; certGuide: boolean }>('GET', '/api/server-info');
 

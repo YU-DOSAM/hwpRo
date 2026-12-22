@@ -331,6 +331,25 @@ test('사용 설명서 그림', async ({ page, browser }) => {
     await m.goto('/');
     await expect(m.locator('#form-login')).toBeVisible();
     await shot(m, '02-login');
+    // 회원 등록 요청(3-2, 7-2). 요청 창과 마스터 화면의 요청 카드를 찍고, 다음 그림에 남지 않게 거절한다
+    await m.locator('#login-request').click();
+    const ask = m.locator('#form-request');
+    await ask.getByLabel('아이디').fill('hong');
+    await ask.getByLabel('성명').fill('홍길동');
+    await ask.getByLabel('비밀번호 (8자 이상)').fill('hong-pass-1');
+    await ask.getByLabel('비밀번호 확인').fill('hong-pass-1');
+    await ask.getByLabel('소속·메모').fill('기획팀');
+    await shot(m, '30-request');
+    await ask.getByRole('button', { name: '요청하기' }).click();
+    await expect(m.locator('#form-login .notice')).toContainText('요청했습니다');
+    await page.goto('/admin.html');
+    const asked = page.locator('#request-list li[data-id="hong"]');
+    await expect(asked).toBeVisible();
+    await asked.locator('.txt > span').evaluate((el) => { el.textContent = el.textContent!.replace(/접속한 곳 .*/, '접속한 곳 192.168.0.21'); });
+    await shot(page, '31-admin-request', await box(page.locator('#requests')));
+    page.once('dialog', (d) => void d.accept());
+    await asked.getByRole('button', { name: '거절' }).click();
+    await expect(page.locator('#requests')).toBeHidden();
     await m.locator('#form-login').getByLabel('아이디').fill('kim');
     await m.locator('#form-login').getByLabel('비밀번호').fill(editorPw);
     await m.locator('#form-login').getByRole('button', { name: '로그인' }).click();

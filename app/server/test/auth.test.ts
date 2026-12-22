@@ -167,6 +167,66 @@ describe('회원 관리와 즉시 차단', () => {
   });
 });
 
+describe('회원 등록 요청 (H39)', () => {
+  const ask = (id = 'lee', password = 'lee-pass-123') => auth.request({ id, name: '이', memo: '기획팀', password }, '192.168.0.10');
+
+  it('승인하면 스스로 정한 비밀번호로 바로 들어오고, 임시 비밀번호 단계가 없다', async () => {
+    await withMaster();
+    const counts: number[] = [];
+    auth.onRequests = (n) => counts.push(n);
+    await ask();
+    expect(auth.listRequests()).toEqual([{ id: 'lee', name: '이', memo: '기획팀', from: '192.168.0.10', at: clock }]);
+    expect(auth.list().some((u) => u.id === 'lee')).toBe(false);
+    // 기다리는 동안: 비밀번호가 맞을 때만 기다린다고 알리고, 틀리면 없는 아이디와 같은 말
+    await expect(auth.login('lee', 'lee-pass-123')).rejects.toMatchObject({ code: 'REQUEST_PENDING' });
+    await expect(auth.login('lee', 'wrong-pass-1')).rejects.toMatchObject({ code: 'INVALID_LOGIN' });
+    // 서버를 다시 켜도 남는다. 비밀번호 원문은 남지 않는다
+    expect(readFileSync(config.usersFile, 'utf8')).not.toContain('lee-pass-123');
+    const again = new Auth(config, () => clock);
+    await again.init();
+    expect(again.listRequests()).toHaveLength(1);
+    expect(await auth.approveRequest('Master', 'LEE', 'editor')).toMatchObject({ id: 'lee', role: 'editor', mustChange: false, memo: '기획팀' });
+    expect((await auth.login('lee', 'lee-pass-123')).user.mustChange).toBe(false);
+    expect(auth.listRequests()).toEqual([]);
+    expect(counts).toEqual([1, 0]);
+    expect(readFileSync(config.auditFile, 'utf8')).toMatch(/member-request[\s\S]*request-approve/);
+  });
+
+  it('거절하면 없어지고 들어올 수 없으며, 두 번 처리하지 못한다', async () => {
+    await withMaster();
+    await ask();
+    await auth.rejectRequest('Master', 'lee');
+    await expect(auth.login('lee', 'lee-pass-123')).rejects.toMatchObject({ code: 'INVALID_LOGIN' });
+    await expect(auth.approveRequest('Master', 'lee', 'editor')).rejects.toMatchObject({ code: 'NO_REQUEST' });
+    await expect(auth.rejectRequest('Master', 'lee')).rejects.toMatchObject({ code: 'NO_REQUEST' });
+  });
+
+  it('형식·겹침·마스터 권한을 막고, 첫 설정 전에는 받지 않는다', async () => {
+    await expect(ask()).rejects.toMatchObject({ code: 'NOT_READY' });
+    await withMaster();
+    await expect(ask('a b')).rejects.toMatchObject({ code: 'BAD_ID' });
+    await expect(ask('lee', 'short')).rejects.toMatchObject({ code: 'WEAK_PASSWORD' });
+    await expect(ask('MASTER')).rejects.toMatchObject({ code: 'ID_TAKEN' });
+    await ask();
+    await expect(ask('Lee')).rejects.toMatchObject({ code: 'ID_TAKEN' });
+    await expect(auth.approveRequest('Master', 'lee', 'master')).rejects.toMatchObject({ code: 'BAD_ROLE' });
+    // 마스터가 같은 아이디를 직접 추가하면 요청은 없어진다
+    await auth.create('Master', { id: 'lee', name: '이', role: 'viewer' });
+    expect(auth.listRequests()).toEqual([]);
+  });
+
+  it('30건까지만 받고, 14일이 지나면 저절로 없어져 다시 받는다', async () => {
+    await withMaster();
+    for (let i = 0; i < 30; i++) await ask(`user${i}`);
+    await expect(ask('late')).rejects.toMatchObject({ code: 'TOO_MANY_REQUESTS' });
+    clock += 14 * 24 * 60 * 60 * 1000;
+    expect(auth.listRequests()).toEqual([]);
+    await expect(auth.approveRequest('Master', 'user0', 'editor')).rejects.toMatchObject({ code: 'NO_REQUEST' });
+    await ask('late');
+    expect(auth.listRequests().map((r) => r.id)).toEqual(['late']);
+  }, 30_000);
+});
+
 describe('마스터 비밀번호 재설정 (마스터 PC 명령)', () => {
   it('회원은 그대로 두고, 옛 비밀번호와 마스터의 기존 로그인을 끊고, 잠금을 푼다', async () => {
     const sid = await withMaster();

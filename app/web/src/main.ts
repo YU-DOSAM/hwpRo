@@ -1358,7 +1358,16 @@ $('ph-import').onclick = () => ui.importBtn.click();
 watchEditors((path, editors) => { if (path !== currentPath) setListEditors(path, editors); }, () => { refreshListEditors(); renderList(currentDir); }, (dir) => {
   if (dir === currentDir) renderList(currentDir);
   if (!ui.placeholder.hidden) pruneRecent();
-});
+}, showRequests);
+// 마스터: 기다리는 회원 등록 요청 수를 회원 관리 아이콘에 붙이고, 새로 오면 알린다 (H39)
+let requestCount = 0;
+function showRequests(count: number) {
+  if (count > requestCount) toast(`회원 등록 요청이 ${count}건 있습니다. 왼쪽 아래 회원 관리에서 승인하세요.`, 'info');
+  requestCount = count;
+  if (count) ui.adminLink.dataset.count = String(count);
+  else delete ui.adminLink.dataset.count;
+  ui.adminLink.title = count ? `회원 관리 (등록 요청 ${count}건)` : '회원 관리';
+}
 ui.importFile.onchange = () => {
   const file = ui.importFile.files?.[0];
   ui.importFile.value = '';

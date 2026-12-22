@@ -1,5 +1,6 @@
-// 회원 관리 화면(마스터만). 회원 추가·수정·사용 중지·비밀번호 초기화·삭제와 임시 비밀번호 안내문, 그리고 '설정'(#settings: 문서 폴더·HTTPS 인증서)
-import { authStatus, createUser, deleteUser, getSettings, listUsers, onUnauthorized, pickDocsDir, remakeCert, resetUser, ROLE_LABEL, serverInfo, setDocsDir, updateUser, type Role, type Settings, type User } from './api.ts';
+// 회원 관리 화면(마스터만). 회원 등록 요청 승인·회원 추가·수정·사용 중지·비밀번호 초기화·삭제와 임시 비밀번호 안내문, 그리고 '설정'(#settings: 문서 폴더·HTTPS 인증서)
+import { approveRequest, authStatus, createUser, deleteUser, getSettings, listRequests, listUsers, onUnauthorized, pickDocsDir, rejectRequest, remakeCert, resetUser, ROLE_LABEL, serverInfo, setDocsDir, updateUser, type MemberRequest, type Role, type Settings, type User } from './api.ts';
+import { watchEditors } from './presence.ts';
 import qrcode from 'qrcode-generator';
 import { watchSession } from './session-watch.ts';
 import { ICON, avatar } from './icons.ts';
@@ -194,6 +195,62 @@ async function refresh() {
   );
 }
 
+// ── 회원 등록 요청 (H39) ──
+let requests: MemberRequest[] = [];
+function requestItem(r: MemberRequest) {
+  const li = document.createElement('li');
+  li.dataset.id = r.id;
+  const txt = document.createElement('span');
+  txt.className = 'txt';
+  const who = document.createElement('b');
+  const id = document.createElement('span');
+  id.textContent = ` ${r.id}`;
+  who.append(r.name, id);
+  const more = document.createElement('span');
+  more.textContent = [r.memo, `${time(r.at)} 요청`, `접속한 곳 ${r.from}`].filter(Boolean).join(' · ');
+  txt.append(who, more);
+  const role = document.createElement('select');
+  role.setAttribute('aria-label', `${r.name}의 권한`);
+  role.append(new Option(ROLE_LABEL.editor, 'editor'), new Option(ROLE_LABEL.viewer, 'viewer'));
+  const run = async (b: HTMLButtonElement, job: () => Promise<unknown>) => {
+    b.disabled = true;
+    const error = $('requests-error');
+    error.textContent = '';
+    try {
+      await job();
+      await refresh();
+    } catch (e) {
+      error.textContent = (e as Error).message;
+    }
+    await refreshRequests(); // 다른 창에서 먼저 처리했어도 목록을 맞춘다
+    b.disabled = false;
+  };
+  const actions = document.createElement('span');
+  actions.className = 'act';
+  actions.append(
+    role,
+    button('승인', (b) => run(b, () => approveRequest(r.id, role.value as Role)), 'primary'),
+    button('거절', (b) => {
+      if (confirm(`${r.name}(${r.id})의 등록 요청을 거절할까요?\n요청한 사람에게 따로 알리지 않습니다. 다시 요청할 수는 있습니다.`)) run(b, () => rejectRequest(r.id));
+    }, 'danger'),
+  );
+  li.append(avatar(r.name, undefined, 'lg'), txt, actions);
+  return li;
+}
+function showRequests() {
+  $('requests').hidden = location.hash === '#settings' || !requests.length;
+}
+async function refreshRequests() {
+  const next = (await listRequests()).requests;
+  // 그대로면 다시 그리지 않는다(고르던 권한이 풀리지 않게)
+  if (JSON.stringify(next) !== JSON.stringify(requests)) {
+    requests = next;
+    $('request-list').replaceChildren(...requests.map(requestItem));
+    $('requests-count').textContent = `${requests.length}건`;
+  }
+  showRequests();
+}
+
 let editing: User | null = null;
 function openEdit(u: User) {
   editing = u;
@@ -277,7 +334,7 @@ function renderSettings(s: Settings) {
   const names = s.cert?.names ?? [];
   set.certNames.replaceChildren(...(names.length ? names.map((n) => chip(n)) : [chip('인증서가 없습니다', 'bad')]));
   const until = s.cert?.validTo ? new Date(s.cert.validTo) : null;
-  set.certValid.textContent = until ? `${day(until.getTime())}${until.getTime() < Date.now() + 30 * 86_400_000 ? ' (곧 만료됩니다)' : ''}` : '-';
+  set.certValid.textContent = until ? `${day(until.getTime())}${until.getTime() < Date.now() + 60 * 86_400_000 ? (until.getTime() < Date.now() ? ' (끝났습니다. 다시 만드세요)' : ' (60일 안에 끝납니다. 다시 만드세요)') : ''}` : '-';
   // 이 PC 의 이름·사내 IP 가 바뀌어 인증서에 없으면 회원 PC 에서 경고가 뜬다
   const lost = s.localNames.filter((n) => !names.some((m) => m.toLowerCase() === n.toLowerCase()));
   // 아이폰(iOS 13~)은 825일 넘는 서버 인증서를 믿지 않는다 — 1.0.24 까지 만든 5년짜리(H36)
@@ -373,6 +430,7 @@ function showView() {
   document.title = view === 'settings' ? 'hwpRo 설정' : 'hwpRo 회원 관리';
   ui.add.hidden = ui.list.hidden = $('head').hidden = $('stats').hidden = view !== 'members';
   if (view !== 'members') ui.issued.hidden = true;
+  showRequests();
   set.docs.hidden = set.cert.hidden = view !== 'settings';
   if (view === 'settings') {
     set.busy.hidden = true;
@@ -400,6 +458,9 @@ if (!user || user.mustChange) {
     addEventListener('hashchange', showView);
     ({ lanUrls, certGuide } = await serverInfo().catch(() => ({ lanUrls: [], certGuide: false })));
     await refresh().catch((e) => { ui.listError.textContent = (e as Error).message; });
+    await refreshRequests().catch((e) => { ui.listError.textContent = (e as Error).message; });
+    // 요청이 오면 새로 고치지 않아도 바로 나타난다
+    watchEditors(() => {}, () => {}, () => {}, () => void refreshRequests().catch(() => {}));
     document.body.dataset.ready = 'true';
   }
 }

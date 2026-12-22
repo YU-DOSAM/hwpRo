@@ -45,6 +45,15 @@
       #issued-qr svg { display: block; width: 100%; height: 100%; }
       #issued-qr figcaption { margin-top: 4px; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
       #issued .warn { color: var(--warn); background: var(--warn-soft); padding: 8px 10px; border-radius: 8px; }
+      #requests { border-color: color-mix(in srgb, var(--accent) 50%, var(--card-line)); }
+      #request-list { list-style: none; margin: 0; padding: 0; display: grid; }
+      #request-list li { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--line); }
+      #request-list .txt { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px; line-height: 1.4; }
+      #request-list .txt b { font-size: 14px; font-weight: 600; }
+      #request-list .txt b span { font-weight: 400; color: var(--muted); }
+      #request-list .txt > span { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+      #request-list .act { display: flex; gap: 6px; align-items: center; }
+      #request-list select { font: inherit; font-size: 13px; height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
       .table-wrap { overflow-x: auto; margin: 0 -20px -20px; }
       table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
       th, td { text-align: left; padding: 11px 14px; border-top: 1px solid var(--line); white-space: nowrap; vertical-align: middle; }
@@ -102,10 +111,16 @@
       <div class="page-head" id="head" hidden>
         <div>
           <h1>회원 관리</h1>
-          <p>회원은 문서 폴더 안의 <b>공유</b> 폴더만 봅니다. 편집자는 함께 고치고, 열람자는 보기만 합니다. 회원은 같은 네트워크(사무실)의 PC에서 접속하고, 마스터는 이 PC에서만 로그인합니다.</p>
+          <p>회원은 문서 폴더 안의 <b>공유</b> 폴더만 봅니다. 편집자는 함께 고치고, 열람자는 보기만 합니다. 아래에서 직접 추가하거나, 회원이 로그인 화면의 [회원 등록 요청]으로 보낸 것을 승인합니다. 마스터는 이 PC에서만 로그인합니다.</p>
         </div>
       </div>
       <div id="stats" hidden></div>
+      <section id="requests" class="card" hidden aria-live="polite">
+        <h2><span data-icon="users"></span>회원 등록 요청 <span class="chip accent" id="requests-count"></span></h2>
+        <p>아는 사람인지 확인한 뒤 승인하세요. 승인하면 요청한 사람이 스스로 정한 비밀번호로 바로 로그인할 수 있습니다. 14일 동안 처리하지 않으면 저절로 없어집니다.</p>
+        <p class="error" id="requests-error" role="alert"></p>
+        <ul id="request-list"></ul>
+      </section>
       <section id="add" class="card" hidden>
         <h2><span data-icon="plus"></span>회원 추가</h2>
         <form id="form-add">

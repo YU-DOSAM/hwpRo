@@ -336,3 +336,51 @@ test('설정: 마스터는 문서 화면의 톱니 단추로 설정을 열어 �
   await expect(page.locator('#list')).toBeVisible();
   await expect(page.locator('#set-docs')).toBeHidden();
 });
+
+test('회원 등록 요청: 회원이 요청하면 마스터에게 바로 보이고, 승인하면 스스로 정한 비밀번호로 들어온다', async ({ page, browser, baseURL }) => {
+  // 마스터 PC 의 로그인 창에는 없다
+  const local = await stranger(browser, baseURL!);
+  await local.goto('/');
+  await expect(local.locator('#form-login')).toBeVisible();
+  await expect(local.locator('#login-request')).toBeHidden();
+  await local.context().close();
+
+  await page.goto('/');
+  await expect(page.locator('#admin-link')).not.toHaveAttribute('data-count', /./);
+  const other = await stranger(browser);
+  await other.goto('/');
+  await other.locator('#login-request').click();
+  const form = other.locator('#form-request');
+  // 취소하면 로그인 창으로
+  await form.getByRole('button', { name: '취소' }).click();
+  await expect(other.locator('#form-login')).toBeVisible();
+  await other.locator('#login-request').click();
+  await form.getByLabel('아이디').fill('newbie');
+  await form.getByLabel('성명').fill('신입');
+  await form.getByLabel('비밀번호 (8자 이상)').fill('newbie-pass-1');
+  await form.getByLabel('비밀번호 확인').fill('newbie-pass-2');
+  await form.getByLabel('소속·메모').fill('기획팀');
+  await form.getByRole('button', { name: '요청하기' }).click();
+  await expect(form.locator('.error')).toHaveText('두 비밀번호가 서로 다릅니다.');
+  await form.getByLabel('비밀번호 확인').fill('newbie-pass-1');
+  await form.getByRole('button', { name: '요청하기' }).click();
+  await expect(other.locator('#form-login .notice')).toContainText('등록을 요청했습니다');
+  await signIn(other, 'newbie', 'newbie-pass-1');
+  await expect(other.locator('#form-login .error')).toContainText('아직 등록 요청을 승인하지 않았습니다');
+
+  // 마스터: 새로 고치지 않아도 아이콘에 수가 붙는다
+  await expect(page.locator('#admin-link')).toHaveAttribute('data-count', '1');
+  await page.locator('#admin-link').click();
+  await ready(page);
+  const item = page.locator('#request-list li[data-id="newbie"]');
+  await expect(item).toContainText('신입 newbie');
+  await expect(item).toContainText('기획팀');
+  await item.getByLabel('신입의 권한').selectOption('viewer');
+  await item.getByRole('button', { name: '승인' }).click();
+  await expect(page.locator('#requests')).toBeHidden();
+  await expect(memberRow(page, 'newbie')).toContainText('열람자');
+  await signIn(other, 'newbie', 'newbie-pass-1');
+  await ready(other);
+  await expect(other.locator('#import-bar')).toBeHidden();
+  await other.context().close();
+});

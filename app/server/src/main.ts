@@ -253,6 +253,16 @@ export async function startServer(config: Config, store = new DocStore(config), 
     ipFails.set(ip, rec);
   };
 
+  // 회원 등록 요청은 한 곳(IP)에서 한 시간에 10번까지 (H39). 이미 있는 아이디라 거절된 것도 센다 — 아이디를 넣어 보며 찾아내지 못하게
+  const requestTries = new Map<string, number[]>();
+  const checkRequestRate = (ip: string) => {
+    const since = Date.now() - 60 * 60 * 1000;
+    for (const [k, v] of requestTries) if (v.every((t) => t <= since)) requestTries.delete(k);
+    const at = (requestTries.get(ip) ?? []).filter((t) => t > since);
+    if (at.length >= 10) throw new HttpError(429, 'IP_LOCKED', '이 곳에서 등록 요청이 많아 잠시 막았습니다. 한 시간 뒤에 다시 하세요.');
+    requestTries.set(ip, [...at, Date.now()]);
+  };
+
   // 로그인·첫 설정·비밀번호 변경·회원 관리. 처리했으면 true
   // 회원 출입구(lan)에서는 마스터 첫 설정과 마스터 로그인을 받지 않는다
   async function handleAuth(req: IncomingMessage, res: ServerResponse, url: URL, lan: boolean): Promise<boolean> {
@@ -294,6 +304,15 @@ export async function startServer(config: Config, store = new DocStore(config), 
       });
       if (lan) ipFails.delete(from);
       json(res, 200, { user: login.user }, { 'set-cookie': sessionCookie(req, login.sid) });
+      return true;
+    }
+    // 회원 등록 요청은 회원 출입구에서만 받는다
+    if (lan && url.pathname === '/api/auth/request' && req.method === 'POST') {
+      const from = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+      checkRequestRate(from);
+      const body = await readJson(req);
+      await auth.request({ id: String(body.id ?? ''), name: String(body.name ?? ''), memo: String(body.memo ?? ''), password: String(body.password ?? '') }, from);
+      json(res, 201, { ok: true });
       return true;
     }
     if (url.pathname === '/api/auth/logout' && req.method === 'POST') {
@@ -350,6 +369,10 @@ export async function startServer(config: Config, store = new DocStore(config), 
   // 문서 목록의 '편집 중' 얼굴을 바로 고치는 알림 스트림 (화면 현대화 2026-11-26). 로그인한 화면마다 하나.
   // 회원에게는 공유 폴더 안 문서만, 공유 폴더 기준 경로로 보낸다(목록과 같게)
   const presence = new Set<{ send: (e: LiveEvent) => void; member: boolean }>();
+  // 마스터 화면에는 기다리는 회원 등록 요청 수도 알린다 (H39)
+  auth.onRequests = (count) => {
+    for (const p of presence) if (!p.member) p.send({ type: 'requests', data: { count } });
+  };
   live.onEditors = (path, names) => {
     const shared = path.startsWith(`${config.sharedDir}/`);
     for (const p of presence) {
@@ -397,6 +420,7 @@ export async function startServer(config: Config, store = new DocStore(config), 
     const entry = { send: (e: LiveEvent) => { res.write(`event: ${e.type}\ndata: ${JSON.stringify(e.data)}\n\n`); }, member: user.role !== 'master' };
     presence.add(entry);
     res.write(': hello\n\n');
+    if (!entry.member) entry.send({ type: 'requests', data: { count: auth.listRequests().length } });
     const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
     req.on('close', () => {
       clearInterval(ping);
@@ -456,6 +480,20 @@ export async function startServer(config: Config, store = new DocStore(config), 
           const body = await readJson(req);
           const created = await auth.create(user.id, { id: String(body.id ?? ''), name: String(body.name ?? ''), role: body.role as never, memo: body.memo as string | undefined });
           return json(res, 201, created);
+        }
+      }
+      if (url.pathname === '/api/requests' && user && req.method === 'GET') {
+        masterOnly(user);
+        return json(res, 200, { requests: auth.listRequests() });
+      }
+      const requestRoute = /^\/api\/requests\/([^/]+)(\/approve)?$/.exec(url.pathname);
+      if (requestRoute && user) {
+        masterOnly(user);
+        const target = decodeURIComponent(requestRoute[1]);
+        if (requestRoute[2] && req.method === 'POST') return json(res, 200, { user: await auth.approveRequest(user.id, target, (await readJson(req)).role as never) });
+        if (!requestRoute[2] && req.method === 'DELETE') {
+          await auth.rejectRequest(user.id, target);
+          return json(res, 200, { ok: true });
         }
       }
       const userRoute = /^\/api\/users\/([^/]+)(\/reset)?$/.exec(url.pathname);

@@ -17,6 +17,8 @@ const TEMP_PASSWORD_MS = 7 * 24 * 60 * 60 * 1000; // 임시 비밀번호 유효 
 const MAX_FAILS = 5;                            // 한 곳(IP)에서 한 아이디로 이만큼 틀리면
 const LOCK_MS = 5 * 60 * 1000;                  // 그곳에서 그 아이디를 이 시간 동안 잠근다
 const MIN_PASSWORD = 8;
+const REQUEST_MS = 14 * 24 * 60 * 60 * 1000;     // 회원 등록 요청을 두는 기간. 지나면 저절로 없어진다 (H39)
+const MAX_REQUESTS = 30;                        // 기다리는 요청을 이만큼까지만 받는다(회원 출입구는 인터넷에 열려 있을 수 있다)
 const SCRYPT = { N: 16384, r: 8, p: 1, len: 32 };
 
 interface StoredUser {
@@ -31,6 +33,10 @@ interface StoredUser {
   createdAt: number;
   lastLoginAt?: number;
 }
+
+/** 회원 등록 요청. 비밀번호는 요청한 사람이 정하고(해시로만 둔다), 마스터가 승인하면 그대로 회원이 된다 */
+interface StoredRequest { id: string; name: string; memo?: string; password: string; from: string; at: number }
+export type PublicRequest = Omit<StoredRequest, 'password'>;
 
 export interface PublicUser {
   id: string;
@@ -93,6 +99,7 @@ export class Auth {
   private config: Config;
   private now: () => number;
   private users = new Map<string, StoredUser>();          // 키: 소문자 아이디
+  private requests = new Map<string, StoredRequest>();    // 키: 소문자 아이디. users.json 에 함께 둔다(승인이 한 번에 저장되게)
   private sessions = new Map<string, { user: string; expiresAt: number }>(); // 키: 세션 ID의 해시
   // 로그인 잠금은 아이디+접속한 곳(IP) 단위다. 바깥 사람이 남의 아이디를 일부러 틀려도 그 사람의 곳에서만 잠기고, 본인은 제 곳에서 그대로 들어온다
   // (사용자 결정 2026-12-10). 메모리에만 둔다: 서버를 다시 켜면 풀린다. 키: '소문자 아이디|곳'
@@ -103,6 +110,8 @@ export class Auth {
   private replaced = new Map<string, number>();
   // 세션이 끊길 때(로그아웃·중복 로그인·사용 중지·비밀번호 초기화 등) 부른다. 서버가 그 세션의 알림 스트림을 닫는다
   onSessionsDropped: ((keys: string[]) => void) | null = null;
+  // 기다리는 등록 요청 수가 바뀔 때 부른다. 서버가 마스터 화면에 알린다
+  onRequests: ((count: number) => void) | null = null;
 
   constructor(config: Config, now: () => number = Date.now) {
     this.config = config;
@@ -111,8 +120,9 @@ export class Auth {
 
   async init() {
     try {
-      const saved = JSON.parse(await readFile(this.config.usersFile, 'utf8')) as { users: StoredUser[] };
+      const saved = JSON.parse(await readFile(this.config.usersFile, 'utf8')) as { users: StoredUser[]; requests?: StoredRequest[] };
       for (const u of saved.users ?? []) this.users.set(keyOf(u.id), u);
+      for (const r of saved.requests ?? []) this.requests.set(keyOf(r.id), r);
     } catch {
       // 처음 실행이면 회원이 없다 (마스터 첫 설정을 기다린다)
     }
@@ -133,7 +143,7 @@ export class Auth {
   }
 
   private saveUsers() {
-    return writeJsonAtomic(this.config.usersFile, { version: 1, users: [...this.users.values()] });
+    return writeJsonAtomic(this.config.usersFile, { version: 1, users: [...this.users.values()], requests: [...this.requests.values()] });
   }
 
   private saveSessions() {
@@ -212,7 +222,10 @@ export class Auth {
       const invalid = () => new HttpError(401, 'INVALID_LOGIN', '아이디 또는 비밀번호가 맞지 않습니다.');
       const user = this.users.get(keyOf(String(id ?? '')));
       if (!user) {
-        await verifyPassword(String(password ?? ''), this.dummyHash); // 걸리는 시간을 맞춘다
+        // 등록을 요청하고 기다리는 사람이면 그렇다고 알린다. 비밀번호까지 맞을 때만(남이 요청이 있는지 알아낼 수 없게)
+        const asked = this.liveRequest(String(id ?? ''));
+        const matched = await verifyPassword(String(password ?? ''), asked?.password ?? this.dummyHash); // 걸리는 시간을 맞춘다
+        if (asked && matched) throw new HttpError(403, 'REQUEST_PENDING', '마스터가 아직 등록 요청을 승인하지 않았습니다. 승인되면 이 아이디와 비밀번호로 로그인할 수 있습니다.');
         await this.audit(String(id ?? '').slice(0, 40), 'login-fail', { reason: 'unknown', from });
         throw invalid();
       }
@@ -328,9 +341,68 @@ export class Auth {
         createdAt: this.now(),
       };
       this.users.set(keyOf(id), user);
+      const hadRequest = this.requests.delete(keyOf(id)); // 같은 아이디의 등록 요청은 이제 쓸모없다
       await this.saveUsers();
       await this.audit(actor, 'user-create', { target: id, role: user.role });
+      if (hadRequest) this.onRequests?.(this.listRequests().length);
       return { user: toPublic(user), tempPassword: temp };
+    });
+  }
+
+  private liveRequest(id: string): StoredRequest | undefined {
+    const r = this.requests.get(keyOf(id));
+    return r && r.at + REQUEST_MS > this.now() ? r : undefined;
+  }
+
+  listRequests(): PublicRequest[] {
+    return [...this.requests.values()].filter((r) => this.liveRequest(r.id))
+      .map(({ id, name, memo, from, at }) => ({ id, name, memo, from, at })).sort((a, b) => a.at - b.at);
+  }
+
+  // 회원 등록 요청 (로그인하지 않은 사람이 회원 출입구에서 부른다, H39)
+  request(input: { id: string; name: string; memo?: string; password: string }, from: string) {
+    return this.serialize(async () => {
+      if (this.needsSetup()) throw new HttpError(409, 'NOT_READY', '아직 준비 중입니다. 마스터가 먼저 설정해야 합니다.');
+      const id = String(input.id ?? '').trim();
+      if (!ID_PATTERN.test(id)) throw new HttpError(400, 'BAD_ID', '아이디는 영문·숫자·. _ - 로 2~32자여야 합니다.');
+      const name = String(input.name ?? '').trim();
+      if (!name || name.length > 40) throw new HttpError(400, 'BAD_NAME', '성명을 1~40자로 넣으세요.');
+      checkNewPassword(input.password);
+      if (this.users.has(keyOf(id)) || this.liveRequest(id)) throw new HttpError(409, 'ID_TAKEN', '이미 쓰고 있거나 요청된 아이디입니다. 다른 아이디를 넣으세요.');
+      for (const [k, r] of this.requests) if (!this.liveRequest(r.id)) this.requests.delete(k);
+      if (this.requests.size >= MAX_REQUESTS) throw new HttpError(429, 'TOO_MANY_REQUESTS', '기다리는 등록 요청이 많아 지금은 받을 수 없습니다. 마스터에게 직접 알려 주세요.');
+      this.requests.set(keyOf(id), {
+        id, name, memo: String(input.memo ?? '').trim().slice(0, 200) || undefined,
+        password: await hashPassword(input.password), from, at: this.now(),
+      });
+      await this.saveUsers();
+      await this.audit(id, 'member-request', { from });
+      this.onRequests?.(this.requests.size);
+    });
+  }
+
+  // 승인: 요청한 사람이 정한 비밀번호 그대로 회원이 된다
+  approveRequest(actor: string, id: string, role: Role) {
+    return this.serialize(async () => {
+      const r = this.liveRequest(id);
+      if (!r) throw new HttpError(404, 'NO_REQUEST', '없는 등록 요청입니다. 이미 처리했거나 기한(14일)이 지났습니다.');
+      if (role !== 'editor' && role !== 'viewer') throw new HttpError(400, 'BAD_ROLE', '권한은 편집자 또는 열람자여야 합니다.');
+      const user: StoredUser = { id: r.id, name: r.name, role, status: 'active', password: r.password, mustChange: false, memo: r.memo, createdAt: this.now() };
+      this.users.set(keyOf(r.id), user);
+      this.requests.delete(keyOf(r.id));
+      await this.saveUsers();
+      await this.audit(actor, 'request-approve', { target: r.id, role });
+      this.onRequests?.(this.listRequests().length);
+      return toPublic(user);
+    });
+  }
+
+  rejectRequest(actor: string, id: string) {
+    return this.serialize(async () => {
+      if (!this.requests.delete(keyOf(id))) throw new HttpError(404, 'NO_REQUEST', '없는 등록 요청입니다. 이미 처리했거나 기한(14일)이 지났습니다.');
+      await this.saveUsers();
+      await this.audit(actor, 'request-reject', { target: id });
+      this.onRequests?.(this.listRequests().length);
     });
   }
 

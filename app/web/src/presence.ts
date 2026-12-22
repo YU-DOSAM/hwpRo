@@ -1,7 +1,7 @@
-// 문서 목록을 바로 고치는 알림 받기(/api/presence): '편집 중' 얼굴(editors)과 폴더 안 문서가 바뀜(files). 끊기면 다시 붙고, 다시 붙으면 놓친 것을 한 번에 다시 받게 알린다
+// 문서 목록을 바로 고치는 알림 받기(/api/presence): '편집 중' 얼굴(editors)과 폴더 안 문서가 바뀜(files), 마스터에게는 기다리는 회원 등록 요청 수(requests). 끊기면 다시 붙고, 다시 붙으면 놓친 것을 한 번에 다시 받게 알린다
 import { APP } from './tab.ts';
 
-export function watchEditors(onEditors: (path: string, editors: string[]) => void, onReconnect: () => void, onFiles: (dir: string) => void = () => {}) {
+export function watchEditors(onEditors: (path: string, editors: string[]) => void, onReconnect: () => void, onFiles: (dir: string) => void = () => {}, onRequests: (count: number) => void = () => {}) {
   let connectedBefore = false;
   const run = async () => {
     for (;;) {
@@ -25,6 +25,7 @@ export function watchEditors(onEditors: (path: string, editors: string[]) => voi
               const raw = /^data: (.*)$/m.exec(block)?.[1];
               if (raw === undefined) continue;
               if (type === 'files') onFiles((JSON.parse(raw) as { dir: string }).dir);
+              if (type === 'requests') onRequests((JSON.parse(raw) as { count: number }).count);
               if (type !== 'editors') continue;
               const data = JSON.parse(raw) as { path: string; editors: string[] };
               onEditors(data.path, data.editors);

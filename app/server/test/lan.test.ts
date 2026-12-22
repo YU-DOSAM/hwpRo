@@ -125,4 +125,23 @@ describe('회원 출입구 (같은 네트워크)', () => {
     expect(loadConfig({ HWPRO_LAN_PORT: 'off' }).lanPort).toBeNull();
     expect(loadConfig({ HWPRO_LAN_PORT: '8788' }).lanPort).toBe(8788);
   });
+
+  it('회원 등록 요청은 회원 출입구에서만, 처리는 마스터만, 한 곳에서 한 시간에 10번까지 (H39)', async () => {
+    const ask = (id: string, port = lan) => post(port, '/api/auth/request', { id, name: '박', memo: '', password: 'park-pass-1' });
+    expect((await ask('park1', local)).status).toBe(401);
+    expect((await ask('park1')).status).toBe(201);
+    expect((await raw(lan, { path: '/api/requests', headers: HEADER })).status).toBe(401);
+    expect(body(await raw(local, { path: '/api/requests', headers: MASTER })).requests).toMatchObject([{ id: 'park1', name: '박' }]);
+    expect((await post(lan, '/api/requests/park1/approve', { role: 'editor' })).status).toBe(401);
+    expect((await post(local, '/api/requests/park1/approve', { role: 'editor' }, MASTER)).status).toBe(200);
+    const login = await post(lan, '/api/auth/login', { id: 'park1', password: 'park-pass-1' });
+    expect(login.status).toBe(200);
+    // 회원은 목록을 보거나 승인할 수 없다
+    const PARK = { ...HEADER, cookie: cookieOf(login) };
+    expect(body(await raw(lan, { path: '/api/requests', headers: PARK })).error).toBe('MASTER_ONLY');
+    expect(body(await post(lan, '/api/requests/x/approve', { role: 'editor' }, PARK)).error).toBe('MASTER_ONLY');
+    // 이미 있는 아이디라 거절된 것도 센다
+    for (let i = 0; i < 9; i++) expect(body(await ask('park1')).error).toBe('ID_TAKEN');
+    expect(body(await ask('park2')).error).toBe('IP_LOCKED');
+  });
 });
