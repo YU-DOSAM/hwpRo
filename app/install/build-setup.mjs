@@ -2,7 +2,7 @@
 // <release> 는 작업 폴더의 release(install/release-dir.mjs, 기본 D:\work_hwpRo\release)
 // 쓰는 법: npm run setup   (꾸러미를 이미 만들었으면 node install/build-setup.mjs --no-package)
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RELEASE } from './release-dir.mjs';
@@ -16,11 +16,11 @@ if (!existsSync(ISCC)) throw new Error(`Inno Setup(ISCC.exe)이 없습니다: ${
 
 if (!process.argv.includes('--no-package')) execFileSync(process.execPath, [resolve(ROOT, 'install/build-package.mjs')], { stdio: 'inherit' });
 execFileSync(ISCC, ['/Q', `/DAppVer=${version}`, `/DSrc=${resolve(RELEASE, 'hwpRo')}`, `/DOutDir=${RELEASE}`, resolve(ROOT, 'install/hwpRo.iss')], { stdio: 'inherit' });
-// 옛 판 설치 파일은 지운다(헷갈려 옛 판을 깔지 않게, 사용자 요청 2026-12-01). 새 판이 만들어진 뒤에만
+// 옛 판 설치 파일은 휴지통으로 보낸다(헷갈려 옛 판을 깔지 않게, 사용자 요청 2026-12-01. 되돌릴 수 있게 휴지통으로, 2026-12-24). 새 판이 만들어진 뒤에만
 for (const f of readdirSync(RELEASE)) {
   if (/^hwpRo-setup-.+\.exe$/.test(f) && f !== `hwpRo-setup-${version}.exe`) {
-    rmSync(resolve(RELEASE, f));
-    console.log(`옛 설치 파일 지움 → ${f}`);
+    execFileSync('powershell', ['-NoProfile', '-Command', "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($env:OLD_SETUP, 'OnlyErrorDialogs', 'SendToRecycleBin')"], { stdio: 'inherit', env: { ...process.env, OLD_SETUP: resolve(RELEASE, f) } });
+    console.log(`옛 설치 파일 휴지통으로 → ${f}`);
   }
 }
 console.log(`설치 파일 → ${resolve(RELEASE, `hwpRo-setup-${version}.exe`)}`);
