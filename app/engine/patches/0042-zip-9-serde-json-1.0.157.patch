@@ -1,0 +1,250 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 부품 zip 9.10.1 · serde_json 1.0.157 로 올림
+
+zip 9 는 항목 이름 읽기가 실패할 수 있어(Result) 이름을 쓰는 곳을 맞췄다.
+---
+diff --git a/Cargo.lock b/Cargo.lock
+index a232ee6db..1bddc2671 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -273,7 +273,7 @@ dependencies = [
+  "arrayvec",
+  "cc",
+  "cfg-if",
+- "constant_time_eq",
++ "constant_time_eq 0.4.2",
+  "cpufeatures",
+ ]
+ 
+@@ -550,6 +550,15 @@ version = "0.4.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
+ 
++[[package]]
++name = "constant_time_eq"
++version = "0.6.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
++dependencies = [
++ "rustversion",
++]
++
+ [[package]]
+ name = "core_maths"
+ version = "0.1.1"
+@@ -1628,6 +1637,18 @@ dependencies = [
+  "jni-sys 0.3.1",
+ ]
+ 
++[[package]]
++name = "nix"
++version = "0.32.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
++dependencies = [
++ "bitflags 2.13.1",
++ "cfg-if",
++ "cfg_aliases",
++ "libc",
++]
++
+ [[package]]
+ name = "nom"
+ version = "7.1.3"
+@@ -2510,9 +2531,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "serde_json"
+-version = "1.0.151"
++version = "1.0.157"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
++checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+ dependencies = [
+  "itoa",
+  "memchr",
+@@ -3068,9 +3089,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "typed-path"
+-version = "0.12.3"
++version = "0.13.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8e28f89b80c87b8fb0cf04ab448d5dd0dd0ade2f8891bae878de66a75a28600e"
++checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
+ 
+ [[package]]
+ name = "typenum"
+@@ -3875,18 +3896,38 @@ name = "zeroize"
+ version = "1.9.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "e13c156562582aa81c60cb29407084cdb54c4164760106ab78e6c5b0858cf64e"
++dependencies = [
++ "zeroize_derive",
++]
++
++[[package]]
++name = "zeroize_derive"
++version = "1.5.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 2.0.119",
++]
+ 
+ [[package]]
+ name = "zip"
+-version = "8.6.0"
++version = "9.10.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2d04a6b5381502aa6087c94c669499eb1602eb9c5e8198e534de571f7154809b"
++checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
+ dependencies = [
++ "constant_time_eq 0.6.2",
+  "crc32fast",
+  "flate2",
++ "getrandom 0.4.3",
+  "indexmap",
++ "libc",
+  "memchr",
++ "nix",
+  "typed-path",
++ "windows-sys",
++ "zeroize",
+  "zopfli",
+ ]
+ 
+diff --git a/Cargo.toml b/Cargo.toml
+index 1d6474faf..eae4309c4 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -272,7 +272,7 @@ zeroize = "1"
+ # 비대칭 키교환만 격자 KEM 으로 교체한다. 순수 Rust(RustCrypto) 라 wasm 도 그대로 컴파일.
+ ml-kem = "0.3"
+ rand_core = "0.10"
+-zip = { version = "8.5", default-features = false, features = ["deflate"] }
++zip = { version = "9.10", default-features = false, features = ["deflate"] }
+ quick-xml = "0.42"
+ roxmltree = "0.21"
+ svgtypes = "0.16"
+@@ -348,7 +348,7 @@ wasm-bindgen-test = "0.3"
+ # [#3707] 통합 시험이 공격 문서를 **시험 시점에 합성**하려면 HWPX(zip) 재압축이
+ # 필요하다 — 실물 악성 파일을 저장소에 커밋하지 않기 위해서다. 위 [dependencies]
+ # 와 같은 버전이라 의존성 그래프도, WASM 산출물도 그대로다.
+-zip = { version = "8.5", default-features = false, features = ["deflate"] }
++zip = { version = "9.10", default-features = false, features = ["deflate"] }
+ # [#4378] CAS 계약 테스트가 기대 해시를 스스로 계산한다 — 위 [dependencies] 와
+ # 같은 버전이라 의존성 그래프도 산출물도 그대로다(zip 선례와 동일).
+ sha2 = "0.11"
+diff --git a/crates/rhwp-password-crypto/Cargo.toml b/crates/rhwp-password-crypto/Cargo.toml
+index e1d498f1d..5de40a96b 100644
+--- a/crates/rhwp-password-crypto/Cargo.toml
++++ b/crates/rhwp-password-crypto/Cargo.toml
+@@ -20,4 +20,4 @@ quick-xml = "0.42"
+ roxmltree = "0.21"
+ sha1 = "0.11"
+ sha2 = "0.11"
+-zip = { version = "8.5", default-features = false, features = ["deflate"] }
++zip = { version = "9.10", default-features = false, features = ["deflate"] }
+diff --git a/crates/rhwp-password-crypto/src/lib.rs b/crates/rhwp-password-crypto/src/lib.rs
+index 861c62942..f70f9db93 100644
+--- a/crates/rhwp-password-crypto/src/lib.rs
++++ b/crates/rhwp-password-crypto/src/lib.rs
+@@ -777,7 +777,10 @@ pub fn decrypt_hwpx_package(
+         let mut input = source
+             .by_index(index)
+             .map_err(|error| PasswordCryptoError::HwpxZip(error.to_string()))?;
+-        let name = input.name().to_string();
++        let name = input
++            .name()
++            .map_err(|error| PasswordCryptoError::HwpxZip(error.to_string()))?
++            .to_string();
+         if input.is_dir() {
+             destination
+                 .add_directory(name, SimpleFileOptions::default())
+@@ -969,7 +972,10 @@ pub fn encrypt_hwpx_package(data: &[u8], password: &[u8]) -> Result<Vec<u8>, Pas
+         let mut input = source
+             .by_index(index)
+             .map_err(|error| PasswordCryptoError::HwpxZip(error.to_string()))?;
+-        let name = input.name().to_string();
++        let name = input
++            .name()
++            .map_err(|error| PasswordCryptoError::HwpxZip(error.to_string()))?
++            .to_string();
+         let is_dir = input.is_dir();
+         let data = if is_dir {
+             Vec::new()
+diff --git a/src/diagnostics/hwp5_contract_analyze.rs b/src/diagnostics/hwp5_contract_analyze.rs
+index ac889213e..9c208810d 100644
+--- a/src/diagnostics/hwp5_contract_analyze.rs
++++ b/src/diagnostics/hwp5_contract_analyze.rs
+@@ -753,7 +753,10 @@ fn summarize_hwpx_xml(bytes: &[u8]) -> Result<HwpxXmlSummary, String> {
+         let mut file = archive
+             .by_index(index)
+             .map_err(|error| format!("HWPX entry 열기 실패: {error}"))?;
+-        let name = file.name().to_string();
++        let name = file
++            .name()
++            .map_err(|error| format!("HWPX entry 이름 읽기 실패: {error}"))?
++            .to_string();
+         if name.starts_with("BinData/") {
+             summary.bindata_files += 1;
+         }
+diff --git a/src/parser/hwpx/reader.rs b/src/parser/hwpx/reader.rs
+index 35cf5de06..98b7dcfcd 100644
+--- a/src/parser/hwpx/reader.rs
++++ b/src/parser/hwpx/reader.rs
+@@ -229,7 +229,10 @@ impl HwpxReader {
+ 
+     /// 아카이브 내 파일 목록을 반환한다.
+     pub fn file_names(&self) -> Vec<String> {
+-        self.archive.file_names().map(|s| s.to_string()).collect()
++        self.archive
++            .file_names()
++            .filter_map(|s| s.ok().map(|s| s.to_string()))
++            .collect()
+     }
+ }
+ 
+diff --git a/src/parser/mod.rs b/src/parser/mod.rs
+index 4f43a2e23..366575924 100644
+--- a/src/parser/mod.rs
++++ b/src/parser/mod.rs
+@@ -1762,7 +1762,7 @@ fn extract_thumbnail_from_hwpx(data: &[u8], max_bytes: usize) -> Option<Vec<u8>>
+     // Preview/PrvImage.png 또는 Preview/PrvImage.* 탐색
+     let entry_name = (0..archive.len()).find_map(|i| {
+         let file = archive.by_index(i).ok()?;
+-        let name = file.name().to_string();
++        let name = file.name().ok()?.to_string();
+         if name.starts_with("Preview/PrvImage") {
+             Some(name)
+         } else {
+diff --git a/src/serializer/hwpx/package_check.rs b/src/serializer/hwpx/package_check.rs
+index 9db38e0ae..e1d1d9279 100644
+--- a/src/serializer/hwpx/package_check.rs
++++ b/src/serializer/hwpx/package_check.rs
+@@ -70,15 +70,19 @@ pub fn check_package(hwpx_bytes: &[u8], doc: &Document) -> PackageCheckReport {
+         }
+     };
+ 
+-    let names: HashSet<String> = archive.file_names().map(String::from).collect();
++    let names: HashSet<String> = archive
++        .file_names()
++        .filter_map(|n| n.ok().map(|n| n.to_string()))
++        .collect();
+ 
+     // 2. mimetype — 최초 엔트리 + STORED + 내용 일치
+     match archive.by_index(0) {
+         Ok(mut first) => {
+-            if first.name() != "mimetype" {
++            let first_name = first.name().map(|n| n.to_string()).unwrap_or_default();
++            if first_name != "mimetype" {
+                 report.push(format!(
+                     "mimetype 이 최초 엔트리가 아님 (첫 엔트리: {})",
+-                    first.name()
++                    first_name
+                 ));
+             } else {
+                 if first.compression() != zip::CompressionMethod::Stored {

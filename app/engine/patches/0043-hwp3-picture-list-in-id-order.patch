@@ -1,0 +1,20 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] HWP3 그림 목록을 번호순으로 놓아 저장본에서 그림이 뒤바뀌지 않게 함
+
+연결 그림을 HashMap 순서로 목록에 넣어, HWP 로 저장하면 그림 이름이 서로 바뀔 수 있었다
+(hwp3-sample10: s1.jpg 자리에 oracle.gif, 앞에 어떤 문서를 열었느냐에 따라 달라짐).
+---
+diff --git a/src/parser/hwp3/mod.rs b/src/parser/hwp3/mod.rs
+index e883da48c..939289dda 100644
+--- a/src/parser/hwp3/mod.rs
++++ b/src/parser/hwp3/mod.rs
+@@ -4177,6 +4177,9 @@ fn parse_hwp3_inner(
+             doc_bin_data_list.push(bin_data);
+         }
+     }
++    // 저장본(HWP5)은 그림을 이 목록의 몇째인지로 찾는다. 위 HashMap 은 도는 순서가 정해져 있지 않아
++    // 그대로 두면 연결 그림의 이름이 저장할 때마다 뒤바뀔 수 있으므로 번호순으로 놓는다.
++    doc_bin_data_list.sort_by_key(|b| b.storage_id);
+ 
+     use crate::model::document::{Section, SectionDef};
+     use crate::model::page::PageDef;

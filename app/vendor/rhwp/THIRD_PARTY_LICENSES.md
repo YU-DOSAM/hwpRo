@@ -46,7 +46,7 @@ rhwp 프로젝트가 사용하는 서드파티 라이브러리 및 리소스의 
 | resvg | 0.47.0 | Apache-2.0 OR MIT | linebender/resvg | native-skia SVG raster (optional) |
 | roxmltree | 0.21.1 | MIT OR Apache-2.0 | RazrFalcon/roxmltree | XML 검증·정규화 |
 | serde | 1.0.229 | MIT OR Apache-2.0 | serde-rs/serde | 직렬화 |
-| serde_json | 1.0.151 | MIT OR Apache-2.0 | serde-rs/json | JSON 직렬화 |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | serde-rs/json | JSON 직렬화 |
 | sha1 | 0.11.0 | MIT OR Apache-2.0 | RustCrypto/hashes | HWPX 암호 키 파생 |
 | sha2 | 0.11.0 | MIT OR Apache-2.0 | RustCrypto/hashes | 서명·CAS 해시 |
 | skia-safe | 0.99.0 | MIT | rust-skia/rust-skia | native-skia PNG/PDF backend (optional) |
@@ -64,7 +64,7 @@ rhwp 프로젝트가 사용하는 서드파티 라이브러리 및 리소스의 
 | wasm-bindgen | 0.2.125 | MIT OR Apache-2.0 | rustwasm/wasm-bindgen | WASM binding |
 | wasm-bindgen-test | 0.3.75 | MIT OR Apache-2.0 | rustwasm/wasm-bindgen | WASM 테스트 |
 | web-sys | 0.3.102 | MIT OR Apache-2.0 | rustwasm/wasm-bindgen | Web API binding |
-| zip | 8.6.0 | MIT | zip-rs/zip2 | HWPX ZIP 처리 |
+| zip | 9.10.1 | MIT | zip-rs/zip2 | HWPX ZIP 처리 |
 
 ### 전체 Rust 의존성 요약
 
