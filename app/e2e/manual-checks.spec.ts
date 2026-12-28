@@ -220,8 +220,9 @@ test('89 100쪽이 넘는 문서에서도 입력 지연이 작다', async ({ pag
   const p90 = times[Math.floor(times.length * 0.9)];
   console.log(`89 ${pages(big)}쪽: 글자당 가운데값 ${median}ms, 90% ${p90}ms, 가장 김 ${times[times.length - 1]}ms`);
   expect(median).toBeLessThan(150);
+  // 다 치는 데 1초가 안 걸리면 상태가 아직 치기 전의 '저장됨'일 수 있어, 파일에 들어올 때까지 기다린다
+  await expect.poll(() => search(disk('수동89.hwp'), '대용량문서입력지연시험'), { timeout: 60_000 }).toBe(1);
   await expect(status(page)).toHaveAttribute('data-state', 'saved', { timeout: 60_000 });
-  expect(search(disk('수동89.hwp'), '대용량문서입력지연시험')).toBe(1);
 });
 
 test('93 편집기의 저장(Ctrl+S)을 눌러도 hwpRo 자동 저장과 부딪히지 않는다', async ({ page }) => {
