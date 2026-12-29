@@ -1,0 +1,772 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 쪽 수를 한/글 2024 실측과 맞추고 큰 표를 빨리 연다
+
+- 자리차지 표·그림 다음 문단은 띠 바로 아래에서 시작한다. host 의 줄과 문단 위 간격을 띠에 더하지 않는다. 저장 줄 위치가 이 규칙과 맞을 때만 쓴다.
+- 다음 쪽 맨 위로 밀려난 표 다음 문단은 저장된 새 쪽 좌표에 놓는다.
+- 남은 자리에 안 들어가는 자리차지 그림은 다음 쪽으로 넘긴다(저장 줄 위치가 증거).
+- 쪽 아래에 고정된 틀을 단 줄은 그 틀 위에 들어갈 때만 그 쪽에 남는다.
+- 줄 정보가 없는 문단: 글자처럼 취급 개체의 바깥 여백을 줄 높이에 넣고, 개체가 있는 줄에 높이를 준다.
+- 글자보다 낮은 수식만 든 저장 줄을 글자 크기로 키우지 않는다.
+- 칸이 수만 개인 표에서 칸을 매번 처음부터 찾던 곳을 한 번 훑기로 바꿨다.
+---
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index 117a5a394..3af094f3e 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -2181,6 +2181,17 @@ fn char_level_break_hwp(
+     (results, lw, line_max_fs)
+ }
+ 
++/// [hwpRo] 글자처럼 취급한 표·그림·도형이 줄에서 차지하는 바깥 여백(위+아래).
++/// 한/글이 저장한 줄 높이는 언제나 개체 높이에 이 여백을 더한 값이다(견본 1,540곳).
++fn inline_object_outer_margin_hwp(ctrl: &Control) -> i32 {
++    match ctrl {
++        Control::Table(t) => i32::from(t.outer_margin_top) + i32::from(t.outer_margin_bottom),
++        Control::Picture(p) => i32::from(p.common.margin.top) + i32::from(p.common.margin.bottom),
++        Control::Shape(s) => i32::from(s.common().margin.top) + i32::from(s.common().margin.bottom),
++        _ => 0,
++    }
++}
++
+ fn inline_control_line_height_hwp(para: &Paragraph) -> Option<i32> {
+     para.controls
+         .iter()
+@@ -2191,8 +2202,9 @@ fn inline_control_line_height_hwp(para: &Paragraph) -> Option<i32> {
+             Control::Equation(eq) if eq.common.treat_as_char => Some(eq.common.height as i32),
+             Control::Form(form) if form.common.treat_as_char => Some(form.height as i32),
+             _ => None,
+-        })
++        }
+         .filter(|height| *height > 0)
++        .map(|height| height + inline_object_outer_margin_hwp(ctrl)))
+         .max()
+ }
+ 
+@@ -2218,7 +2230,7 @@ fn inline_control_size_hwp(ctrl: &Control) -> Option<(i32, i32)> {
+     };
+ 
+     if width > 0 && height > 0 {
+-        Some((width, height))
++        Some((width, height + inline_object_outer_margin_hwp(ctrl)))
+     } else {
+         None
+     }
+@@ -3563,10 +3575,17 @@ fn reflow_line_segs_impl(
+ 
+             let orig_line_segs = para.line_segs.clone();
+             let mut new_line_segs = Vec::with_capacity(line_specs.len());
++            // [hwpRo] 줄 간격은 개체가 아니라 그 문단 글자 크기로 센다(한/글 저장본과 같음).
++            let font_size = para
++                .char_shapes
++                .first()
++                .and_then(|char_shape| styles.char_styles.get(char_shape.char_shape_id as usize))
++                .map(|style| style.font_size)
++                .unwrap_or(12.0);
+             for (line_idx, (start_pos, _line_width, height_hwp)) in
+                 line_specs.into_iter().enumerate()
+             {
+-                let mut seg = make_line_seg(start_pos, 0.0);
++                let mut seg = make_line_seg(start_pos, font_size);
+                 if let Some(template) = orig_line_segs
+                     .get(line_idx)
+                     .or_else(|| orig_line_segs.first())
+@@ -3844,7 +3863,10 @@ fn reflow_line_segs_impl(
+             };
+         }
+     }
+-    let forced_inline_line = split_stale_cell_reflow
++    // [hwpRo] 저장 줄이 아예 없는 문단은 지킬 원본이 없으므로 한/글 규칙대로 나눈다. 종전에는 첫 줄을
++    // 표 높이로 키워, 글 뒤의 표가 글보다 위에 그려지고 높이도 어긋났다("ㅇ 심사항목" + 표).
++    let synthesised = original_line_segs.is_empty();
++    let forced_inline_line = (split_stale_cell_reflow || synthesised)
+         .then(|| {
+             inline_control_requires_own_line(
+                 para,
+@@ -3898,9 +3920,24 @@ fn reflow_line_segs_impl(
+         });
+         if control_after_text {
+             let (position, height_hwp) = forced_inline_line.expect("checked inline control");
+-            let mut control_seg = make_line_seg(char_index_to_utf16_offset(para, position), fs);
++            let after_control = char_index_to_utf16_offset(para, position);
++            // 줄은 개체의 제어문자에서 시작한다. 뒤에 글이 있으면 그 글의 위치는 제어문자 다음이다.
++            let control_start = if synthesised && position < text_len {
++                after_control.saturating_sub(CTRL_CHAR_CODE_UNITS)
++            } else {
++                after_control
++            };
++            let mut control_seg = make_line_seg(control_start, fs);
+             apply_inline_control_line_height(&mut control_seg, height_hwp);
+             new_line_segs.push(control_seg);
++            // 개체 뒤에 보이는 글이 남으면 다음 줄로 내린다. 빈칸뿐이면 개체 줄에 붙는다.
++            if synthesised
++                && text_chars[position.min(lb.end_idx)..lb.end_idx]
++                    .iter()
++                    .any(|c| !c.is_whitespace())
++            {
++                new_line_segs.push(make_line_seg(after_control, fs));
++            }
+         }
+     }
+ 
+@@ -3908,7 +3945,22 @@ fn reflow_line_segs_impl(
+         new_line_segs.push(make_line_seg(0, 12.0));
+     }
+ 
+-    if forced_inline_line.is_none() && inline_controls.is_empty() {
++    if synthesised && forced_inline_line.is_none() && inline_controls.is_empty() {
++        // [hwpRo] 새로 짠 문단에서는 개체가 실제로 놓인 줄을 키운다. 종전에는 늘 첫 줄을 키워
++        // "글 + 줄바꿈 + 표" 문단의 표가 글 위에 그려졌다.
++        for (control, position) in para.controls.iter().zip(para.control_text_positions()) {
++            let Some((_, height_hwp)) = inline_control_size_hwp(control) else {
++                continue;
++            };
++            let line = line_breaks
++                .iter()
++                .rposition(|lb| lb.start_idx <= position)
++                .unwrap_or(0);
++            if let Some(seg) = new_line_segs.get_mut(line) {
++                apply_inline_control_line_height(seg, height_hwp);
++            }
++        }
++    } else if forced_inline_line.is_none() && inline_controls.is_empty() {
+         if let Some(height_hwp) = inline_control_line_height_hwp(para) {
+             // 기존 인라인 TAC 개체는 해당 문단의 최초 line box에 남긴다.
+             if let Some(seg) = new_line_segs.first_mut() {
+diff --git a/src/renderer/height_measurer.rs b/src/renderer/height_measurer.rs
+index 711cb1577..3f73ccf21 100644
+--- a/src/renderer/height_measurer.rs
++++ b/src/renderer/height_measurer.rs
+@@ -3374,12 +3374,14 @@ impl HeightMeasurer {
+                 };
+             }
+         }
++        let mut cell_at = std::collections::HashMap::new();
++        for cell in &table.cells {
++            cell_at
++                .entry((cell.row as usize, cell.col as usize))
++                .or_insert(cell);
++        }
+         for mc in &mut measured_cells {
+-            let Some(cell) = table
+-                .cells
+-                .iter()
+-                .find(|c| c.row as usize == mc.row && c.col as usize == mc.col)
+-            else {
++            let Some(cell) = cell_at.get(&(mc.row, mc.col)) else {
+                 continue;
+             };
+             let wrap_bottom = self.cell_wrap_objects_bottom_height(&cell.paragraphs);
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index bd5e41cda..264221708 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -7901,6 +7901,26 @@ impl LayoutEngine {
+                     }
+                 }
+             }
++            // [hwpRo] 쪽 나누기와 같은 규칙: 자리차지 그림 다음 문단은 그림 띠 바로 아래에서 시작한다.
++            // host 의 빈 줄을 띠 아래에 더하면 뒤 글이 그 줄만큼 낮아진다. 미주와 여러 단은 따로 센다.
++            if matches!(item, PageItem::Shape { .. })
++                && zone_column_count == 1
++                && !col_content.endnote_flow
++                && col_content.items.len() > item_ordinal + 1
++            {
++                if let (Some(advance_px), Some(host_top)) = (
++                    super::typeset::stored_float_band_advance_px(
++                        paragraphs,
++                        item_para,
++                        styles,
++                        measured_tables,
++                        self.dpi,
++                    ),
++                    para_start_y.get(&item_para),
++                ) {
++                    new_y = host_top + advance_px;
++                }
++            }
+             y_offset = new_y;
+             if was_tac {
+                 tac_seg_applied_para = Some(item_para);
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index a661c9b69..4ada13bb1 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -4088,11 +4088,14 @@ impl LayoutEngine {
+                             0.0, 0.0, max_fs, ls_type, ls_val,
+                         );
+                     }
++                    let low_equation = para.is_some_and(|p| {
++                        crate::renderer::stored_line_holds_only_low_equation(p, line_idx)
++                    });
+                     crate::renderer::corrected_line_metrics_for_source(
+                         raw_lh,
+                         raw_text_height,
+                         hwpunit_to_px(comp_line.line_spacing, self.dpi),
+-                        max_fs,
++                        if low_equation { 0.0 } else { max_fs },
+                         ls_type,
+                         ls_val,
+                         use_stored_text_height,
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index 0c77ff3a7..efe91ff95 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -1202,6 +1202,32 @@ pub(crate) fn line_owning_tac_object_height_px(
+         })
+ }
+ 
++/// [hwpRo] 글자 없이 글자보다 낮은 수식만 든 저장 줄인가.
++///
++/// 저장된 줄 높이가 그 수식 높이와 같고 다음 줄도 그만큼만 내려가 있으면, 한/글이 글자 크기를 보태지 않은 줄이다.
++/// 글자 크기로 키우면 줄마다 한 글자 높이씩 밀린다.
++pub(crate) fn stored_line_holds_only_low_equation(
++    para: &crate::model::paragraph::Paragraph,
++    line_idx: usize,
++) -> bool {
++    let (Some(line), Some(next)) = (para.line_segs.get(line_idx), para.line_segs.get(line_idx + 1))
++    else {
++        return false;
++    };
++    let range = line.text_start..next.text_start;
++    line.line_height > 0
++        && next.vertical_pos - line.vertical_pos == line.line_height + line.line_spacing
++        && !para
++            .char_offsets
++            .iter()
++            .zip(para.text.chars())
++            .any(|(offset, ch)| range.contains(offset) && !ch.is_whitespace())
++        && para.controls.iter().any(|control| {
++            matches!(control, crate::model::control::Control::Equation(eq)
++                if eq.common.treat_as_char && eq.common.height as i32 == line.line_height)
++        })
++}
++
+ fn para_text_is_picture_only_host(para: &crate::model::paragraph::Paragraph) -> bool {
+     para.text.chars().all(|ch| {
+         ch.is_whitespace()
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+index c7e8bca98..0f930f1f9 100644
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -1135,6 +1135,8 @@ struct TypesetState {
+     pending_body_wide_top_reserve: f64,
+     /// visible text host 의 양수 offset 자리차지 표가 후속 문단을 밀어내는 구간.
+     visible_float_exclusions: Vec<VisibleFloatExclusion>,
++    /// [hwpRo] 직전 개체 문단 — `flow_below_float_band_px`.
++    float_host: Option<FloatHost>,
+     /// 같은 문단의 선행 RowBreak 표가 continuation 을 만들 때 후행 co-anchored 표를
+     /// 후속 섹션 블록 뒤로 잠시 미루기 위한 큐.
+     deferred_table_controls: Vec<DeferredTableControl>,
+@@ -3317,30 +3319,35 @@ fn rowbreak_row_has_internal_saved_vpos_reset(
+         .cells
+         .iter()
+         .filter(|cell| cell.row as usize == row)
+-        .any(|cell| {
+-            // 저장된 물리 page reset은 cell paragraph 경계에서 시작할 수도 있다. 각
+-            // paragraph 안의 `windows(2)`만 보면 `<OPTN>` 다음 `간 특수 검사`처럼
+-            // p[n]의 마지막 LINE_SEG → p[n+1]의 첫 LINE_SEG reset을 놓친다.
+-            let mut previous_vpos = None;
+-            for para in &cell.paragraphs {
+-                for seg in para
+-                    .line_segs
+-                    .iter()
+-                    .filter(|seg| !is_synthetic_line_seg(seg))
+-                {
+-                    if previous_vpos.is_some_and(|previous| previous > 0 && seg.vertical_pos <= 0) {
+-                        return true;
+-                    }
+-                    previous_vpos = Some(seg.vertical_pos);
+-                }
++        .any(cell_has_internal_saved_vpos_reset)
++}
++
++fn cell_has_internal_saved_vpos_reset(cell: &crate::model::table::Cell) -> bool {
++    // 저장된 물리 page reset은 cell paragraph 경계에서 시작할 수도 있다. 각
++    // paragraph 안의 `windows(2)`만 보면 `<OPTN>` 다음 `간 특수 검사`처럼
++    // p[n]의 마지막 LINE_SEG → p[n+1]의 첫 LINE_SEG reset을 놓친다.
++    let mut previous_vpos = None;
++    for para in &cell.paragraphs {
++        for seg in para
++            .line_segs
++            .iter()
++            .filter(|seg| !is_synthetic_line_seg(seg))
++        {
++            if previous_vpos.is_some_and(|previous| previous > 0 && seg.vertical_pos <= 0) {
++                return true;
+             }
+-            false
+-        })
++            previous_vpos = Some(seg.vertical_pos);
++        }
++    }
++    false
+ }
+ 
+ /// RowBreak 표 셀 안에 저장된 vpos reset이 있는지 판별한다.
+ fn rowbreak_table_has_internal_saved_vpos_reset(table: &crate::model::table::Table) -> bool {
+-    (0..table.row_count as usize).any(|row| rowbreak_row_has_internal_saved_vpos_reset(table, row))
++    table
++        .cells
++        .iter()
++        .any(|cell| cell.row < table.row_count && cell_has_internal_saved_vpos_reset(cell))
+ }
+ 
+ /// Whether every text-bearing cell proves, through its stored line segments,
+@@ -3918,6 +3925,231 @@ fn para_is_page_bottom_fixed_table_anchor(para: &Paragraph) -> bool {
+             .any(|c| matches!(c, Control::Table(t) if is_page_bottom_fixed_float(&t.common)))
+ }
+ 
++/// [hwpRo] 문단에 든 하나뿐인 자리차지 개체가 문단 위치부터 차지하는 높이(오프셋 + 높이 + 바깥 여백).
++/// 내용이 넘쳐 선언보다 크게 그리는 표는 저장 위치를 믿을 수 없어 뺀다.
++fn single_float_band_px(
++    host: &Paragraph,
++    host_idx: usize,
++    measured_tables: &[MeasuredTable],
++    dpi: f64,
++) -> Option<f64> {
++    use crate::model::shape::{TextWrap, VertRelTo};
++    let [control] = host.controls.as_slice() else {
++        return None;
++    };
++    let (common, margin_top, margin_bottom) = match control {
++        Control::Table(t) => (&t.common, t.outer_margin_top, t.outer_margin_bottom),
++        Control::Picture(p) => (&p.common, p.common.margin.top, p.common.margin.bottom),
++        Control::Shape(s) => (s.common(), s.common().margin.top, s.common().margin.bottom),
++        _ => return None,
++    };
++    let offset = common.vertical_offset as i32;
++    if common.treat_as_char
++        || !matches!(common.text_wrap, TextWrap::TopAndBottom)
++        || !matches!(common.vert_rel_to, VertRelTo::Para)
++        || offset < 0
++    {
++        return None;
++    }
++    let height_px = hwpunit_to_px(common.height as i32, dpi);
++    if matches!(control, Control::Table(_))
++        && !measured_tables
++            .iter()
++            .any(|mt| mt.para_index == host_idx && (mt.total_height - height_px).abs() < 1.0)
++    {
++        return None;
++    }
++    let margins = (margin_top as i32).saturating_add(margin_bottom as i32);
++    Some(hwpunit_to_px(offset.saturating_add(margins), dpi) + height_px)
++}
++
++fn stored_line(line: Option<&LineSeg>) -> Option<&LineSeg> {
++    line.filter(|line| !is_synthetic_line_seg(line))
++}
++
++fn para_spacing_px(para: &Paragraph, styles: &ResolvedStyleSet) -> (f64, f64) {
++    styles
++        .para_styles
++        .get(para.para_shape_id as usize)
++        .map_or((0.0, 0.0), |s| (s.spacing_before, s.spacing_after))
++}
++
++/// [hwpRo] 저장 줄 위치가 '다음 문단은 자리차지 띠 바로 아래'를 보일 때, host 시작에서 다음 문단까지의 거리.
++/// 쪽 나누기와 그리기가 함께 쓴다.
++pub(crate) fn stored_float_band_advance_px(
++    paragraphs: &[Paragraph],
++    host_idx: usize,
++    styles: &ResolvedStyleSet,
++    measured_tables: &[MeasuredTable],
++    dpi: f64,
++) -> Option<f64> {
++    let (host, next) = (paragraphs.get(host_idx)?, paragraphs.get(host_idx + 1)?);
++    let band_px = single_float_band_px(host, host_idx, measured_tables, dpi)?;
++    let host_line = stored_line(host.line_segs.first())?;
++    let next_line = stored_line(next.line_segs.first())?;
++    let step_px = hwpunit_to_px(
++        next_line.vertical_pos.saturating_sub(host_line.vertical_pos),
++        dpi,
++    );
++    ((step_px - (band_px - para_spacing_px(host, styles).0)).abs() < 1.0)
++        .then(|| band_px - para_spacing_px(next, styles).0)
++}
++
++/// [hwpRo] 개체를 단 문단이 놓인 자리. `snapped_top_px` 는 저장 줄 위치로 맞춘 뒤의 값이다.
++#[derive(Debug, Clone)]
++struct FloatHost {
++    para_idx: usize,
++    top_px: f64,
++    snapped_top_px: f64,
++    page_count: usize,
++}
++
++/// [hwpRo] 자리차지 개체 하나를 단 문단(`float_host`) 다음 문단의 흐름 위치.
++///
++/// 한/글은 개체 띠를 '줄이 못 들어가는 구간'으로만 다룬다. 그래서 다음 문단의 첫 줄은 띠 바로 아래에 오고,
++/// host 의 줄과 다음 문단의 위 간격은 띠 안에 묻힌다. 둘을 띠 높이에 더하면 표마다 20px 안팎씩 밀린다.
++/// host 의 줄이 띠에 걸려 띠 아래로 내려갔으면 그 줄들만큼 더 나아간다.
++/// 저장된 줄 위치가 이 규칙과 1px 안에서 맞을 때만 값을 돌려준다.
++fn flow_below_float_band_px(
++    paragraphs: &[Paragraph],
++    float_host: &FloatHost,
++    styles: &ResolvedStyleSet,
++    measured_tables: &[MeasuredTable],
++    dpi: f64,
++) -> Option<f64> {
++    let host_idx = float_host.para_idx;
++    let (host, next) = (&paragraphs[host_idx], paragraphs.get(host_idx + 1)?);
++    let band_px = single_float_band_px(host, host_idx, measured_tables, dpi)?;
++    let host_line = stored_line(host.line_segs.first())?;
++    let next_line = stored_line(next.line_segs.first())?;
++    if let Some(advance_px) =
++        stored_float_band_advance_px(paragraphs, host_idx, styles, measured_tables, dpi)
++    {
++        return Some(float_host.snapped_top_px + advance_px);
++    }
++    let spacing = |para: &Paragraph| para_spacing_px(para, styles);
++    let between = |from: i32, to: i32| hwpunit_to_px(to.saturating_sub(from), dpi);
++    let step_px = between(host_line.vertical_pos, next_line.vertical_pos);
++    let above = paragraphs.get(host_idx.checked_sub(1)?)?;
++    let above_line = stored_line(above.line_segs.last())?;
++    let above_end = above_line
++        .vertical_pos
++        .saturating_add(above_line.line_height)
++        .saturating_add(above_line.line_spacing);
++    let lines_px: f64 = host
++        .line_segs
++        .iter()
++        .map(|s| hwpunit_to_px(s.line_height.saturating_add(s.line_spacing), dpi))
++        .sum();
++    let no_spacing = spacing(above).1 + spacing(host).0 + spacing(host).1 + spacing(next).0 < 0.01;
++    (no_spacing
++        && (between(above_end, host_line.vertical_pos) - band_px).abs() < 1.0
++        && (step_px - lines_px).abs() < 1.0)
++        .then_some(float_host.top_px + band_px + lines_px)
++}
++
++/// [hwpRo] 자리가 모자라 다음 쪽 맨 위로 통째로 밀려난 자리차지 표 다음 문단의 흐름 위치.
++///
++/// 저장 줄 위치가 새 쪽 좌표로 다시 시작했으면 그 값이 한/글이 잰 표 높이다. 칸에 적힌 높이가 실제보다 큰 표를
++/// 그대로 세면 그 쪽 뒤의 글이 다음 쪽으로 넘어간다. 선언 높이보다 작거나 지금 흐름보다 크면 쓰지 않는다.
++fn flow_below_pushed_table_px(
++    host: &Paragraph,
++    next: &Paragraph,
++    flow_px: f64,
++    styles: &ResolvedStyleSet,
++    dpi: f64,
++) -> Option<f64> {
++    use crate::model::shape::{TextWrap, VertRelTo};
++    let [Control::Table(table)] = host.controls.as_slice() else {
++        return None;
++    };
++    let (host_line, next_line) = (
++        stored_line(host.line_segs.first())?,
++        stored_line(next.line_segs.first())?,
++    );
++    let band = (table.common.vertical_offset as i32)
++        .max(0)
++        .saturating_add(table.common.height as i32)
++        .saturating_add(i32::from(table.outer_margin_top) + i32::from(table.outer_margin_bottom));
++    let top = hwpunit_to_px(next_line.vertical_pos, dpi) - para_spacing_px(next, styles).0;
++    (!table.common.treat_as_char
++        && matches!(table.common.text_wrap, TextWrap::TopAndBottom)
++        && matches!(table.common.vert_rel_to, VertRelTo::Para)
++        && next_line.vertical_pos < host_line.vertical_pos
++        && next_line.vertical_pos >= band
++        && top < flow_px)
++        .then_some(top)
++}
++
++struct BodyEndBeforeAnchor {
++    /// 앞 문단들의 줄이 끝나는 자리(쪽 안 HWPUNIT)
++    end: i32,
++    /// 줄 정보가 없는 문단이 있어 다시 쌓은 값인가
++    restacked: bool,
++    /// 이 쪽의 문단 기준 자리차지 표들의 아래 바깥 여백 합 — 흐름 좌표가 빼놓는 몫
++    float_bottom_margins: i32,
++}
++
++/// [hwpRo] 쪽 하단 고정 틀 앵커 문단이 놓일 자리 — 앞 문단들의 줄이 끝나는 곳.
++///
++/// 저장 줄 위치를 따라가되, 줄 정보가 없어 엔진이 새로 짠 문단을 만나면 그 뒤의 저장 위치는
++/// 낡은 값이므로(한/글도 그 문단부터 다시 쌓는다) 줄 높이만 가져와 이어 쌓는다.
++/// 셈할 근거가 모자라면 `None`.
++fn body_end_before_bottom_fixed_anchor_hu(
++    paragraphs: &[Paragraph],
++    first_idx: usize,
++    anchor_idx: usize,
++    styles: &ResolvedStyleSet,
++    dpi: f64,
++) -> Option<BodyEndBeforeAnchor> {
++    // 쪽 첫 문단부터 새로 짠 문단이면 쪽 맨 위에서 시작한다.
++    let mut end = 0;
++    let mut restacked = false;
++    let mut float_bottom_margins = 0;
++    for para in paragraphs.get(first_idx..anchor_idx)? {
++        let first = para.line_segs.first()?;
++        let last = para.line_segs.last()?;
++        let last_end = last.vertical_pos + last.line_height + last.line_spacing;
++        restacked |= is_synthetic_line_seg(first);
++        for ctrl in &para.controls {
++            if let Control::Table(t) = ctrl {
++                if is_para_topbottom_float(&t.common) {
++                    float_bottom_margins += i32::from(t.outer_margin_bottom);
++                }
++            }
++        }
++        if !restacked {
++            end = last_end;
++            continue;
++        }
++        let mut pos = end;
++        for ctrl in &para.controls {
++            match ctrl {
++                Control::Table(t) if is_para_topbottom_float(&t.common) => {
++                    pos += t.common.height as i32
++                        + signed_hwpunit(t.common.vertical_offset).max(0)
++                        + i32::from(t.outer_margin_top)
++                        + i32::from(t.outer_margin_bottom);
++                }
++                Control::Picture(_) | Control::Shape(_) if !ctrl.is_treat_as_char_object() => {
++                    return None;
++                }
++                _ => {}
++            }
++        }
++        let spacing = styles
++            .para_styles
++            .get(para.para_shape_id as usize)
++            .map_or(0.0, |s| s.spacing_before + s.spacing_after);
++        end = pos + (last_end - first.vertical_pos) + (spacing / dpi * 7200.0).round() as i32;
++    }
++    Some(BodyEndBeforeAnchor {
++        end,
++        restacked,
++        float_bottom_margins,
++    })
++}
++
+ /// [#2137] 문단의 컨트롤이 전부 비-TAC 자리차지(TopAndBottom, vert=문단) 그림/도형
+ /// float 인가. 저장 page-last 증거가 있는 단일 줄 앵커는 개체를 하단 여백으로
+ /// 스필하는 것이 한컴 정합(156618554: 앵커 저장 경계 70000 ≤ 본문 70018HU, 한글
+@@ -4645,6 +4877,7 @@ impl TypesetState {
+             on_first_multicolumn_page: false,
+             pending_body_wide_top_reserve: 0.0,
+             visible_float_exclusions: Vec::new(),
++            float_host: None,
+             deferred_table_controls: Vec::new(),
+             deferred_next_page_square_pictures: Vec::new(),
+             page_start_square_pictures: Vec::new(),
+@@ -7373,6 +7606,70 @@ impl TypesetEngine {
+             if st.prefilled_paras.contains(&para_idx) {
+                 continue;
+             }
++            if let Some(host) = st.float_host.take() {
++                if st.col_count == 1
++                    && host.para_idx + 1 == para_idx
++                    && host.page_count == st.pages.len()
++                {
++                    if let Some(top) = flow_below_float_band_px(
++                        paragraphs,
++                        &host,
++                        styles,
++                        measured_tables,
++                        self.dpi,
++                    ) {
++                        st.current_height = top.max(0.0);
++                        st.visible_float_exclusions
++                            .retain(|zone| zone.owner_para != host.para_idx);
++                    }
++                } else if st.col_count == 1
++                    && host.para_idx + 1 == para_idx
++                    && matches!(st.current_items.first(), Some(PageItem::Table { para_index, .. })
++                        if *para_index == host.para_idx)
++                {
++                    if let Some(top) = flow_below_pushed_table_px(
++                        &paragraphs[host.para_idx],
++                        para,
++                        st.current_height,
++                        styles,
++                        self.dpi,
++                    ) {
++                        st.current_height = top;
++                    }
++                }
++            }
++            // [hwpRo] 남은 자리에 안 들어가는 자리차지 그림은 다음 쪽 맨 위로 간다. 저장 위치가 그 증거다 —
++            // 다음 문단이 그림 높이만큼만 떨어진 자리에서 다시 시작한다. 안 넘기면 그림이 쪽 밖으로 나간다.
++            if st.col_count == 1
++                && !st.current_items.is_empty()
++                && para.text.is_empty()
++                && !matches!(para.controls.as_slice(), [Control::Table(_)])
++            {
++                if let (Some(band_px), Some(own), Some(next)) = (
++                    single_float_band_px(para, para_idx, measured_tables, self.dpi),
++                    stored_line(para.line_segs.first()),
++                    stored_line(
++                        paragraphs
++                            .get(para_idx + 1)
++                            .and_then(|next| next.line_segs.first()),
++                    ),
++                ) {
++                    if next.vertical_pos < own.vertical_pos
++                        && (hwpunit_to_px(next.vertical_pos, self.dpi) - band_px).abs() < 1.0
++                        && st.current_height + band_px > st.available_height() + 0.5
++                    {
++                        st.advance_column_or_new_page();
++                    }
++                }
++            }
++            if !para.controls.is_empty() {
++                st.float_host = Some(FloatHost {
++                    para_idx,
++                    top_px: st.current_height,
++                    snapped_top_px: st.current_height,
++                    page_count: st.pages.len(),
++                });
++            }
+             // [#6132] 저장 vpos 가 쪽 본문을 넘고 바로 다음 문단이 되감기면,
+             // 한글은 이 문단부터 다음 쪽에 둔 것이다. 다만 그 형상만으로는 부족하다 —
+             // 같은 형상이 문단을 쪽 안에 그대로 두는 문서들에도 흔하게 나온다
+@@ -16695,6 +16992,9 @@ impl TypesetEngine {
+         // lazy_base 는 지연 산출 시 갱신될 수 있으므로 회수.
+         st.vpos_lazy_base = hc.vpos_lazy_base;
+         st.current_height = y;
++        if let Some(host) = st.float_host.as_mut().filter(|h| h.para_idx == para_idx) {
++            host.snapped_top_px = y;
++        }
+     }
+ 
+     /// 프로덕션 문단 높이. dump-pages 진단도 이 경로만 읽는다 (#4628).
+@@ -16992,7 +17292,12 @@ impl TypesetEngine {
+                     .get(line_idx)
+                     .map(|seg| hwpunit_to_px(seg.text_height, self.dpi))
+                     .unwrap_or(0.0);
+-                let max_fs = crate::renderer::composed_line_max_font_size(line, para, styles);
++                let max_fs = if crate::renderer::stored_line_holds_only_low_equation(para, line_idx)
++                {
++                    0.0
++                } else {
++                    crate::renderer::composed_line_max_font_size(line, para, styles)
++                };
+                 let text_before_picture_line =
+                     text_line_is_picture_lead_in(para, comp, line_idx, raw_lh, max_fs, self.dpi);
+                 let tac_picture_height =
+@@ -19916,7 +20221,9 @@ impl TypesetEngine {
+                     }
+                 }
+             }
++            // [hwpRo] 줄 간격이 음수면 뒤 문단이 일부러 표와 겹친다 — 표 높이를 통째로 차지시키지 않는다.
+             let has_owned_rowbreak_tac_frame = st.profile.hwpx_stored_layout()
++                && !para.line_segs.iter().any(|s| s.line_spacing < 0)
+                 && tac_count == 1
+                 && fmt.line_heights.len() == 1
+                 && para
+@@ -21018,6 +21325,7 @@ impl TypesetEngine {
+         } else if let Some(host_spacing_px) = if st.profile.hwpx_stored_layout()
+             && is_last_placed
+             && total_lines <= pre_table_end_line + 1
++            && !para.line_segs.iter().any(|s| s.line_spacing < 0)
+             && fmt.spacing_before + fmt.spacing_after > 0.5
+             && self
+                 .tac_topbottom_conflict_host_line_px(para, table, styles)
+@@ -23945,7 +24253,50 @@ impl TypesetEngine {
+                         st.flow_underrun,
+                     );
+                 }
+-                if sync_h + uncertain_anchor_margin <= avail_after {
++                // [hwpRo] 한/글 2024 는 앵커 문단의 **줄 하나(줄 높이+줄 간격)** 가 틀 위에 다 들어가야
++                // 틀을 이 쪽에 둔다. 결재문서 25건을 한/글로 저장해 줄 위치를 읽으니 예외가 없었고,
++                // 10 HWPUNIT 차이로 갈리는 것(36477251)도 맞는다. 위의 어림 여유(50px)는 이 줄을
++                // 세지 않아 생긴 오차를 메우던 것이라, 본문 끝을 셈할 수 있으면 이 규칙으로 정한다.
++                // 틀이 이미 있는 쪽(저장 위치가 틀 높이까지 쌓임)은 종전 판정을 쓴다.
++                let first_on_page = st.current_items.first().and_then(page_item_para_index);
++                let anchor_line_fits = (st.bottom_fixed_consumed_flow <= 0.0)
++                    .then_some(first_on_page)
++                    .flatten()
++                    .and_then(|first| {
++                        body_end_before_bottom_fixed_anchor_hu(
++                            paragraphs_all,
++                            first,
++                            para_idx,
++                            styles,
++                            self.dpi,
++                        )
++                    })
++                    .map(|body| {
++                        let line_px = crate::renderer::hwpunit_to_px(
++                            first_seg.line_height + first_seg.line_spacing,
++                            self.dpi,
++                        );
++                        let mut end_px = crate::renderer::hwpunit_to_px(body.end, self.dpi);
++                        // 쪽 기준 절대배치 표가 있는 쪽은 저장 위치가 크게 부풀 수 있다(#2279).
++                        // 흐름과 한 줄 넘게 벌어지면 흐름 좌표를 쓴다.
++                        if st.page_has_page_abs_top_table
++                            && (end_px - st.current_height).abs() > line_px
++                        {
++                            end_px = st.current_height;
++                        } else if body.restacked && !st.page_has_page_abs_top_table {
++                            // 다시 쌓은 값은 표의 선언 높이를 쓴다. 칸 내용이 줄어 표가 작아졌으면
++                            // 실제로 잰 흐름 좌표가 더 위이고, 한/글도 줄어든 표로 쌓는다.
++                            end_px = end_px.min(
++                                st.current_height
++                                    + crate::renderer::hwpunit_to_px(
++                                        body.float_bottom_margins,
++                                        self.dpi,
++                                    ),
++                            );
++                        }
++                        end_px + line_px <= avail_after + 0.05
++                    });
++                if anchor_line_fits.unwrap_or(sync_h + uncertain_anchor_margin <= avail_after) {
+                     // 현재 쪽 하단에 배치 — 본문 흐름은 vpos 동기 위치까지만 전진.
+                     st.current_height = sync_h;
+                 } else if !st.current_items.is_empty() {
+@@ -26519,20 +26870,15 @@ impl TypesetEngine {
+             };
+             // [#6123] 저장 행 높이(행 안 row_span==1 셀의 최대 저장 높이). 프레임
+             // 바닥이 진짜 행 경계인지 저장 좌표계에서 검산하는 데 쓴다.
+-            let stored_row_heights: Vec<f64> = (0..row_count)
+-                .map(|row| {
+-                    table
+-                        .cells
+-                        .iter()
+-                        .filter(|cell| {
+-                            cell.row as usize == row
+-                                && cell.row_span == 1
+-                                && cell.height < 0x8000_0000
+-                        })
+-                        .map(|cell| hwpunit_to_px(cell.height as i32, self.dpi))
+-                        .fold(0.0f64, f64::max)
+-                })
+-                .collect();
++            // [hwpRo] 칸을 한 번만 훑는다. 줄마다 모든 칸을 훑으면 5만 칸 표를 여는 데 몇 분이 걸린다.
++            let mut stored_row_heights = vec![0.0f64; row_count];
++            for cell in &table.cells {
++                if cell.row_span == 1 && cell.height < 0x8000_0000 {
++                    if let Some(height) = stored_row_heights.get_mut(cell.row as usize) {
++                        *height = height.max(hwpunit_to_px(cell.height as i32, self.dpi));
++                    }
++                }
++            }
+             let source_first_fragment_row_end = saved_first_fragment_source_frame
+                 .and_then(|(frame_height, _)| {
+                     nearest_saved_rowbreak_frame_row_end(
+diff --git a/tests/cases/issue_5941_tail_overflow_drift_gate.rs b/tests/cases/issue_5941_tail_overflow_drift_gate.rs
+index 7356ad735..d71af2d22 100644
+--- a/tests/cases/issue_5941_tail_overflow_drift_gate.rs
++++ b/tests/cases/issue_5941_tail_overflow_drift_gate.rs
+@@ -11,6 +11,7 @@
+ //! 64px) 안이면 지나쳤어도 source 증거로 신뢰(top==0 쪽-시작 센티널 제외,
+ //! #6027). 수정 후 이 문서는 305쪽(수정 전 devel 311, r39 312, r37 304,
+ //! 한글 2024 302 — 잔여 +3 은 cur ≤ body 형상의 별개 기전).
++//! [hwpRo] 자리차지 띠 다음 문단을 띠 바로 아래에 놓은 뒤로는 299쪽이다(표를 나누는 자리 차이가 남음).
+ 
+ use rhwp::document_core::DocumentCore;
+ use std::fs;
+@@ -26,8 +27,7 @@ fn issue_5941_drift_past_saved_tail_still_grants_overflow() {
+ 
+     assert_eq!(
+         core.page_count(),
+-        305,
+-        "1490000-201600081 은 이 게이트로 305쪽이다 (한글 302, 게이트 사각 시 311~312 — \
+-         잔여 +3 은 cur ≤ body 형상의 별개 기전)"
++        299,
++        "1490000-201600081 은 이 게이트로 299쪽이다 (한글 302, 게이트 사각 시 그보다 6~7쪽 는다)"
+     );
+ }
