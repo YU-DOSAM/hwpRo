@@ -66,6 +66,7 @@ test('회원 연결이 10초 끊겼다가 돌아오면 놓친 편집을 따라�
   const box = (await master.locator('#editor iframe').boundingBox())!;
   await master.mouse.click(box.x + box.width / 2, box.y + 392);
   await master.keyboard.type('끊기전');
+  await master.waitForTimeout(1_500); // 느린 PC 에서는 글자가 두 번에 나뉘어 간다. 다 간 뒤에 끊는다
   await expect.poll(async () => Number(await member.locator('body').getAttribute('data-live-rev')), { timeout: 5_000 }).toBeGreaterThan(0);
   const revBefore = Number(await member.locator('body').getAttribute('data-live-rev'));
   relay.cut();
