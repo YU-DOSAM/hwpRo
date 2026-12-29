@@ -13,8 +13,8 @@ import { HttpError, isDocName, resolveInRoot } from './paths.ts';
 export interface Entry { name: string; path: string; kind: 'dir' | 'file'; size?: number; mtime?: number }
 interface Known { size: number; pages: number }
 
-const TRACKED_MESSAGE = '변경 추적이 켜진 문서라 보기만 됩니다. hwpRo 화면에는 지운 글도 함께 보입니다. 한/글에서 변경 추적을 끄고(변경 내용 적용) 저장한 뒤 다시 가져오세요.';
-// 한/글 변경 추적 문서: HWP 는 저장본을 한/글이 열다 멈추고, HWPX 는 변경 기록이 사라지며 지운 글이 되살아난다 → 보기만
+const TRACKED_MESSAGE = '변경 추적이 켜진 문서라 보기만 됩니다. 지운 글은 빼고 최종본으로 보여 줍니다. 한/글에서 변경 추적을 끄고(변경 내용 적용) 저장한 뒤 다시 가져오세요.';
+// 한/글 변경 추적 문서: HWP 는 저장본을 한/글이 열다 멈추고, HWPX 는 변경 기록이 사라진다 → 보기만. 엔진은 지운 글을 뺀 최종본을 보여 준다(패치 0052)
 const tracksChanges = (bytes: Uint8Array) => hwpTracksChanges(bytes) || hwpxTracksChanges(bytes);
 // 변경 추적만 켜 두고 기록은 없는 문서: 고칠 수 있지만 hwpRo 에서 고친 것은 변경 기록으로 남지 않는다고 알린다 (사용자 결정 2026-12-11)
 const trackingOn = (bytes: Uint8Array) => hwpTrackingOn(bytes) || hwpxTrackingOn(bytes);

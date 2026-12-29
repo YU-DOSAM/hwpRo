@@ -78,7 +78,7 @@ test('P4a 수동 확인 1·2·3·4·7·8·11: 마스터가 고치면 회원 창�
 
   const box = (await master.locator('#editor iframe').boundingBox())!;
   const body = () => master.mouse.click(box.x + box.width / 2, box.y + 560); // 본문 문단
-  const titleCell = () => master.mouse.click(box.x + box.width / 2, box.y + 392); // 첫머리 표 칸
+  const titleCell = () => master.mouse.click(box.x + box.width / 2, box.y + 412); // 첫머리 표 칸
   const frame = master.frameLocator('#editor iframe');
   const results: string[] = [];
   // 고친 뒤 회원 창이 따라올 때까지 기다리고, 두 창의 문서가 같은지 본다

@@ -129,7 +129,7 @@ describe('prepareExternalHtml', () => {
     for (const d of [doc, saved]) {
       const pg = JSON.parse(d.getPageOfPosition(0, group.para)).page;
       const run = JSON.parse(d.getPageTextLayout(pg)).runs.find((x: { text: string }) => x.text.includes('시스템 현황'));
-      expect(run.y).toBeCloseTo(297.9, 0); // 상자 위 284.6 + (높이 53.3 − 글자 26.7) / 2
+      expect(run.y).toBeCloseTo(317.9, 0); // 상자 위 304.6(쪽 첫 문단 위 간격 20px 포함, 엔진 패치 0052) + (높이 53.3 − 글자 26.7) / 2
       const hit = JSON.parse(d.hitTest(pg, run.x + 5, run.y + run.h / 2));
       expect(hit).toMatchObject({ isTextBox: true, parentParaIndex: group.para, cellIndex: run.cellIdx });
       d.insertTextInCell(0, hit.parentParaIndex, hit.controlIndex, hit.cellIndex, 0, 0, '가');

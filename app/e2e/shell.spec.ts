@@ -787,7 +787,7 @@ test('한컴 표째 복사를 표 칸 안에 붙이면 중첩 표(글자처럼 �
     await expect(status(page)).toHaveAttribute('data-state', 'saved');
     const original = disk(name);
     const box = (await page.locator('#editor iframe').boundingBox())!;
-    await page.mouse.click(box.x + box.width / 2, box.y + 392); // 첫머리 제목 표 칸 안
+    await page.mouse.click(box.x + box.width / 2, box.y + 412); // 첫머리 제목 표 칸 안
     const studio = page.frames().find((f) => f.url().includes('/studio/'))!;
     await studio.evaluate(() => {
       const canvas = document.createElement('canvas');
@@ -838,7 +838,7 @@ test('한컴에서 표 틀째 복사한 큰 그림을 붙이면 표(글자처럼
     await expect(status(page)).toHaveAttribute('data-state', 'saved');
     const before = disk(name).length;
     const box = (await page.locator('#editor iframe').boundingBox())!;
-    await page.mouse.click(box.x + box.width / 2, box.y + 560); // 본문 문단 (392는 첫머리 표 칸 안)
+    await page.mouse.click(box.x + box.width / 2, box.y + 560); // 본문 문단 (412는 첫머리 표 칸 안)
     const studio = page.frames().find((f) => f.url().includes('/studio/'))!;
     const size = await studio.evaluate(() => {
       // 무늬가 무작위라 잘 줄지 않는 큰 그림 (PNG 약 1MB)
@@ -882,7 +882,7 @@ test('한컴에서 표 틀째 복사한 큰 그림을 붙이면 표(글자처럼
 });
 
 for (const [name, sample] of [['변경추적.hwp', 'issue5169_viewtext_changetracking.hwp'], ['변경추적.hwpx', 'issue5169_changetracking.hwpx']]) test(`한/글 변경 추적이 켜진 문서는 읽기 전용으로 열리고, 안내가 뜨며, 쳐도 파일이 그대로다: ${name}`, async ({ page }) => {
-  // 전수 점검: 엔진이 변경 추적 문서를 저장하면 고치지 않아도 HWP 는 한/글이 열다 멈추고(2026-12-03), HWPX 는 변경 기록이 사라지며 지운 글이 되살아난다(2026-12-04) → 보기만 (사용자 결정)
+  // 전수 점검: 엔진이 변경 추적 문서를 저장하면 고치지 않아도 HWP 는 한/글이 열다 멈추고(2026-12-03), HWPX 는 변경 기록이 사라진다(2026-12-04) → 보기만 (사용자 결정)
   copyFileSync(new URL(`../fixtures/samples/${sample}`, import.meta.url), join(E2E_DOCS, name));
   try {
     const before = disk(name);

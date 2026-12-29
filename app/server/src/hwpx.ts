@@ -43,7 +43,7 @@ function headerXml(bytes: Uint8Array): string | null {
   }
 }
 
-/** 한/글 변경 기록(넣기·지우기)이 든 HWPX 인가. 엔진이 저장하면 기록이 사라지고 지운 글이 보통 글로 되살아난다 (2026-12-04 확인) */
+/** 한/글 변경 기록(넣기·지우기)이 든 HWPX 인가. 엔진이 저장하면 기록이 사라진다 (2026-12-04 확인) */
 export const hwpxTracksChanges = (bytes: Uint8Array) => /<hh:trackChange\s/.test(headerXml(bytes) ?? '');
 
 /** 한/글에서 「변경 추적」을 켜 둔 HWPX 인가(기록이 있든 없든). <hh:trackchageConfig flags> 의 비트 0 (꺼 둔 문서 56, 켜 둔 문서 57 — 2026-12-11) */

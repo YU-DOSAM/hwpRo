@@ -12,9 +12,6 @@ const KNOWN: Record<string, { bodyText?: string; svgPages?: number[] }> = {
   // HWP3 원본. 본문 글의 U+FFFC 3개는 HWP3 개체 자리표라 HWP로 저장하면 실제 컨트롤로 바뀐다(개체 손실 아님, 컨트롤 232개 그대로).
   'samples/SO-SUEOP.hwp': { bodyText: 'HWP3 개체 자리표 3개가 컨트롤로 바뀜' },
   'samples/hwp3-ellipse-empty-textbox.hwp': { bodyText: 'HWP3 개체 자리표 1개가 컨트롤로 바뀜' },
-  // 변경 기록이 든 HWPX. 엔진이 저장하면 변경 기록(넣기·지우기 표시)이 빠져 쪽 그림이 달라진다.
-  // hwpRo 는 변경 추적 문서를 읽기 전용으로 열고 저장을 막으므로(files.ts) 실제로는 이 저장이 일어나지 않는다
-  'samples/issue5169_changetracking.hwpx': { svgPages: [0, 1, 2] },
 };
 
 function bodyText(doc: Doc): string {
