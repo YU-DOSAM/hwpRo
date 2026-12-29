@@ -1,0 +1,169 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] HWP3 문서를 HWP 로 저장한 것이 한/글에서 그대로 보이게 함
+
+- 다단: 단 정의를 글보다 먼저 두고 다단 나누기 표시를 한다. 전에는 한/글에서 2단이 1단으로 펴져 쪽이 늘었다.
+- 머리말·꼬리말: 상자 크기를 채우고, 정렬값 7 을 나눔 정렬로 읽는다. 전에는 오른쪽 글이 왼쪽에 붙었다.
+- 선: 끝점에서 개체 위치를 빼고(전에는 두 번 더해 아래로 처졌다) 도형 크기와 실선 표시를 채운다.
+- 다시 열 때 HWP3 원본 표시를 보고 같은 조판 규칙을 쓴다. 전에는 문단 위 간격이 두 배가 됐다.
+---
+diff --git a/src/model/document.rs b/src/model/document.rs
+index bf3fa3ebd..7ad84c12e 100644
+--- a/src/model/document.rs
++++ b/src/model/document.rs
+@@ -389,9 +389,14 @@ impl Document {
+         let native_hwp3_hwpx = self.provenance.format == SourceFormat::Hwpx
+             && self.hwpx_aux_entry(HWP3_ORIGIN_HWPX_MARKER_PATH).is_some()
+             && !hwp5_origin_hwpx;
++        // [hwpRo] 이 엔진이 HWP3 를 HWP 로 저장한 파일(마커 스트림)도 같다. 문단 위 간격이 원본 값 그대로라
++        // 한/글 변환본 전용 규칙(spacing_before *2)을 쓰면 간격이 두 번 든다(SO-SUEOP 1쪽 75.6px).
++        let native_hwp3_hwp5 = self.provenance.format == SourceFormat::Hwp5
++            && self.extra_streams.iter().any(|(p, _)| p == HWP3_ORIGIN_STREAM_PATH);
++        let native_hwp3_export = native_hwp3_hwpx || native_hwp3_hwp5;
+         crate::model::provenance::LayoutCompatibilityProfile::new(
+-            self.provenance.hwp3_lineage && !native_hwp3_hwpx,
+-            self.provenance.format == SourceFormat::Hwp3 || native_hwp3_hwpx,
++            self.provenance.hwp3_lineage && !native_hwp3_export,
++            self.provenance.format == SourceFormat::Hwp3 || native_hwp3_export,
+             (self.provenance.format == SourceFormat::Hwpx
+                 && !hwp5_origin_hwpx
+                 && !native_hwp3_hwpx)
+diff --git a/src/parser/hwp3/mod.rs b/src/parser/hwp3/mod.rs
+index 939289dda..b11399610 100644
+--- a/src/parser/hwp3/mod.rs
++++ b/src/parser/hwp3/mod.rs
+@@ -710,7 +710,8 @@ fn convert_para_shape_with_layout_contract(
+         2 => crate::model::style::Alignment::Right,
+         3 => crate::model::style::Alignment::Center,
+         4 => crate::model::style::Alignment::Distribute,
+-        5 => crate::model::style::Alignment::Split,
++        // [hwpRo] 6·7 은 0·5 의 짝이다. 한/글 2024 는 7 을 나눔 정렬로 바꿔 저장한다(머리말 '왼쪽 글   오른쪽 글')
++        5 | 7 => crate::model::style::Alignment::Split,
+         _ => crate::model::style::Alignment::Justify,
+     };
+ 
+@@ -720,7 +721,7 @@ fn convert_para_shape_with_layout_contract(
+     // 전수에서 예외 0 으로 확인한 규칙이다(07615: JUSTIFY→KEEP 2,988·기타→BREAK
+     // 711, 교차검증 문서: 822/1,576). 배선하지 않으면 h2x 산출이 전량
+     // BREAK_WORD 로 나가 본문 줄바꿈이 정답지와 어긋난다.
+-    if matches!(ps.alignment, crate::model::style::Alignment::Justify) {
++    if matches!(ps.alignment, crate::model::style::Alignment::Justify) || hwp3_ps.align == 7 {
+         ps.attr1 |= 1 << 7;
+     }
+ 
+@@ -1847,12 +1848,38 @@ fn parse_hwp3_object_dispatch(
+         line.end.x = (&info_buf[74..76]).read_i16::<LittleEndian>().unwrap_or(0) as i32 * 4;
+         line.end.y = (&info_buf[76..78]).read_i16::<LittleEndian>().unwrap_or(0) as i32 * 4;
+ 
++        // [hwpRo] HWP3 선의 끝점은 개체 위치를 이미 품은 값이다. 위치를 또 더하면 선이 두 배로 내려가고, 한/글은
++        // 개체 상자 밖의 선을 그리지 않는다. 한/글 2024 처럼 문단에 붙은 떠 있는 개체로 두고 도형 크기도 채운다.
++        let (dx, dy) = (
++            line.common.horizontal_offset as i32,
++            line.common.vertical_offset as i32,
++        );
++        line.start.x -= dx;
++        line.end.x -= dx;
++        line.start.y -= dy;
++        line.end.y -= dy;
++        if base_pos == 0 {
++            line.common.treat_as_char = false;
++            line.common.horz_rel_to = crate::model::shape::HorzRelTo::Column;
++            line.common.vert_rel_to = crate::model::shape::VertRelTo::Para;
++        }
++        line.common.text_wrap = match info_buf[9] {
++            0 => crate::model::shape::TextWrap::TopAndBottom,
++            1 => crate::model::shape::TextWrap::BehindText,
++            _ => crate::model::shape::TextWrap::Square,
++        };
++        line.drawing.shape_attr.original_width = line.common.width;
++        line.drawing.shape_attr.original_height = line.common.height;
++        line.drawing.shape_attr.current_width = line.common.width;
++        line.drawing.shape_attr.current_height = line.common.height;
++
+         let thickness = (&info_buf[78..80]).read_u16::<LittleEndian>().unwrap_or(0);
+         let shade = (&info_buf[80..82]).read_u16::<LittleEndian>().unwrap_or(0);
+         let color = (&info_buf[82..84]).read_u16::<LittleEndian>().unwrap_or(0);
+ 
+         line.drawing.border_line.width = thickness as i32 * 4;
+         line.drawing.border_line.color = color as u32;
++        line.drawing.border_line.attr = 1; // 실선. 0(없음)으로 저장하면 한/글이 선을 그리지 않는다
+ 
+         if shade > 0 && shade <= 100 {
+             let mut fill = crate::model::style::Fill::default();
+@@ -4352,8 +4379,10 @@ fn fixup_hwp3_notes(doc: &mut crate::model::document::Document, doc_info: &Hwp3D
+     };
+ 
+     for section in &mut doc.sections {
++        let page_def = section.section_def.page_def.clone();
+         for paragraph in &mut section.paragraphs {
+             fixup_hwp3_notes_in_controls(&mut paragraph.controls, &mut state);
++            fixup_hwp3_header_footer_size(&mut paragraph.controls, &page_def);
+         }
+     }
+ 
+@@ -4479,6 +4508,33 @@ fn ensure_hwp3_initial_body_column_def(paragraphs: &mut [crate::model::paragraph
+     }
+ }
+ 
++/// [hwpRo] 머리말·꼬리말 상자의 크기를 본문 폭 × 머리말(꼬리말) 여백으로 채운다. 0 으로 저장하면 한/글이
++/// 폭 없는 상자로 보아 양쪽 배분 정렬과 밑줄이 사라진다(한/글 변환본: 42520 × 3600).
++fn fixup_hwp3_header_footer_size(
++    controls: &mut [crate::model::control::Control],
++    page_def: &crate::model::page::PageDef,
++) {
++    use crate::model::control::Control;
++    let width = page_def
++        .width
++        .saturating_sub(page_def.margin_left)
++        .saturating_sub(page_def.margin_right)
++        .saturating_sub(page_def.margin_gutter);
++    for control in controls {
++        match control {
++            Control::Header(h) => {
++                h.text_width = width;
++                h.text_height = page_def.margin_header;
++            }
++            Control::Footer(f) => {
++                f.text_width = width;
++                f.text_height = page_def.margin_footer;
++            }
++            _ => {}
++        }
++    }
++}
++
+ fn fixup_hwp3_answer_column_def(
+     paragraphs: &mut [crate::model::paragraph::Paragraph],
+     para_shapes: &[crate::model::style::ParaShape],
+@@ -4501,7 +4557,32 @@ fn fixup_hwp3_answer_column_def(
+     let para_shape = para_shapes.get(paragraph.para_shape_id as usize);
+     let (column_start, segment_width) = hwp3_para_line_box(para_shape, note_column_width_hu);
+     paragraph.controls.insert(0, Control::ColumnDef(column_def));
++    if !paragraph.ctrl_data_records.is_empty() {
++        paragraph.ctrl_data_records.insert(0, None);
++    }
++    // [hwpRo] 단 정의는 글 앞 8유닛 자리에 두고 '다단 나누기' 표시도 적는다. 글 뒤에 두거나 표시가 없으면
++    // 한/글이 저장본의 2단을 1단으로 연다. 엔진이 보는 나누기 종류(column_type)는 그대로다.
++    use crate::model::paragraph::ColumnBreakType;
++    paragraph.raw_break_type |= 0x02
++        | match paragraph.column_type {
++            ColumnBreakType::Section => 0x01,
++            ColumnBreakType::Page => 0x04,
++            ColumnBreakType::Column => 0x08,
++            ColumnBreakType::MultiColumn | ColumnBreakType::None => 0,
++        };
++    for offset in &mut paragraph.char_offsets {
++        *offset += 8;
++    }
++    for char_shape in &mut paragraph.char_shapes {
++        if char_shape.start_pos > 0 {
++            char_shape.start_pos += 8;
++        }
++    }
++    paragraph.char_count += 8;
+     for line_seg in &mut paragraph.line_segs {
++        if line_seg.text_start > 0 {
++            line_seg.text_start += 8;
++        }
+         line_seg.column_start = column_start;
+         line_seg.segment_width = segment_width;
+     }

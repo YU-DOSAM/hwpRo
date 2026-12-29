@@ -51,13 +51,9 @@ const file = (rel: string) => fixtureUrl(rel);
 
 // 알려진 차이(2026-11-05 이 PC 빌드). 이 밖의 쪽이 달라지면 실패한다
 // - SO-SUEOP 103: 고친 문단의 줄 끝 글자 하나가 다음 줄로 (알려진 한계 180)
-// - issue7333 310: 쪽 끝의 빈 문단 311이 다음 쪽으로 넘어가 19~23쪽이 16~48px 내려간다 (24쪽부터 원래대로)
-// - voucher 1257: 305쪽 끝 문단 1276의 둘째 줄이 다음 쪽으로 넘어가지 않는다 (306쪽이 한 줄 올라감)
 const KNOWN: Record<string, Record<number, number[]>> = {
   'samples/SO-SUEOP.hwp': { 103: [3] },
   'samples/SO-SUEOP.hwpx': { 103: [3] },
-  'samples/issue7333-footer-picture.hwp': { 310: [19, 20, 21, 22, 23] },
-  'private/voucher.hwpx': { 1257: [305, 306] },
 };
 
 const DOCS = [

@@ -68,7 +68,7 @@ export function cfbTruncated(bytes: Uint8Array): boolean {
 }
 
 /** CFB 안 스트림 하나를 통째로 읽는다(큰 섹터·작은 섹터 모두). CFB 가 아니거나 없거나 깨졌으면 null */
-function cfbStream(bytes: Uint8Array, want: string): Uint8Array | null {
+export function cfbStream(bytes: Uint8Array, want: string): Uint8Array | null {
   if (bytes.length < 512 || SIGNATURE.some((b, i) => bytes[i] !== b)) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   try {

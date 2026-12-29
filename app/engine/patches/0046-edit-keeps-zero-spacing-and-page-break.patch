@@ -1,0 +1,72 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 글을 고쳐도 줄 간격 0% 와 문단 안 쪽 나눔을 지킴
+
+- 줄 간격 0% 문단은 저장 줄 간격이 -(줄 높이)다. 고친 뒤 다시 나눈 줄도 그렇게 둔다. 전에는 문단이 한 줄만큼
+  커져 뒤 쪽들이 밀렸다.
+- 쪽을 넘던 문단을 고치면 저장된 '여기서 새 쪽' 표시(줄 자리가 되돌아감)가 지워졌다. 앞줄 자리가 그대로면 되살린다.
+---
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+index 9b5132006..2728d07a9 100644
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -1737,6 +1737,7 @@ impl DocumentCore {
+             .get(col_idx)
+             .unwrap_or(&layout.column_areas[0]);
+         let para = &section.paragraphs[para_idx];
++        let stored = para.line_segs.clone();
+         let para_style = self.styles.para_styles.get(para.para_shape_id as usize);
+         crate::renderer::composer::reflow_line_segs_after_cell_text_edit(
+             &mut self.document.sections[section_idx].paragraphs[para_idx],
+@@ -1745,6 +1746,19 @@ impl DocumentCore {
+             self.dpi,
+             edit_char_offset,
+         );
++        // [hwpRo] 쪽(단)을 넘던 문단: 저장 줄의 세로 위치가 줄 i 에서 되돌아가면 거기서 새 쪽이 시작한다.
++        // 다시 나눈 줄은 위치를 이어 붙여 그 표시를 지우므로, 앞줄 자리가 그대로면 되살린다.
++        let segs = &mut self.document.sections[section_idx].paragraphs[para_idx].line_segs;
++        for i in 1..segs.len().min(stored.len()) {
++            if stored[i].vertical_pos < stored[i - 1].vertical_pos
++                && segs[i - 1].vertical_pos == stored[i - 1].vertical_pos
++            {
++                let delta = stored[i].vertical_pos - segs[i].vertical_pos;
++                for seg in &mut segs[i..] {
++                    seg.vertical_pos += delta;
++                }
++            }
++        }
+     }
+ 
+     /// 지정된 문단의 line_segs를 컬럼 너비 기반으로 재계산한다.
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index 717c94986..117a5a394 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -3474,6 +3474,15 @@ fn reflow_line_segs_impl(
+     let ls_value = para_style.map(|s| s.line_spacing).unwrap_or(160.0);
+     let indent_for_tags = para_style.map(|s| s.indent).unwrap_or(0.0);
+     let stored_indent_bits = stored_indentation_bits(&para.line_segs);
++    // [hwpRo] 줄 간격 0%: 한/글은 줄 간격을 -(줄 높이)로 저장한다. compute_line_spacing_hwp 는 0 을 결손 값으로
++    // 보므로, 저장 줄이 정말 0% 일 때만 그대로 따른다. 종전엔 글을 고치면 문단이 한 줄만큼 커졌다.
++    let stored_zero_percent = ls_type == LineSpacingType::Percent
++        && ls_value <= 0.0
++        && orig.as_ref().is_some_and(|ls| {
++            ls.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
++                && ls.text_height > 0
++                && ls.line_spacing == -ls.text_height
++        });
+ 
+     // 줄별 max_font_size에 따라 line_height/text_height/baseline_distance를 계산
+     // 한컴은 줄마다 최대 폰트 크기에 맞게 다른 치수를 사용
+@@ -3486,7 +3495,11 @@ fn reflow_line_segs_impl(
+         let line_height_hwp = font_size_to_line_height(fs, dpi);
+         let text_height_hwp = line_height_hwp;
+         let baseline_distance_hwp = baseline_distance_hwp(line_height_hwp);
+-        let line_spacing_hwp = compute_line_spacing_hwp(ls_type, ls_value, line_height_hwp, dpi);
++        let line_spacing_hwp = if stored_zero_percent {
++            -line_height_hwp
++        } else {
++            compute_line_spacing_hwp(ls_type, ls_value, line_height_hwp, dpi)
++        };
+         // [Task #1811] 원본 linesegarray 부재(orig=None) 시 합성 seg 에 구현속성
+         // 태그를 부여 — vpos 보정 등에서 실제 저장 증거와 구분한다 (컨버터의
+         // 합성 lineseg flags=0x8000_0000 관례와 정합).
