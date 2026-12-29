@@ -49,12 +49,8 @@ function changedPages(bytes: Uint8Array, para: number): { before: number; after:
 
 const file = (rel: string) => fixtureUrl(rel);
 
-// 알려진 차이(2026-11-05 이 PC 빌드). 이 밖의 쪽이 달라지면 실패한다
-// - SO-SUEOP 103: 고친 문단의 줄 끝 글자 하나가 다음 줄로 (알려진 한계 180)
-const KNOWN: Record<string, Record<number, number[]>> = {
-  'samples/SO-SUEOP.hwp': { 103: [3] },
-  'samples/SO-SUEOP.hwpx': { 103: [3] },
-};
+// 알려진 차이. 이 밖의 쪽이 달라지면 실패한다. SO-SUEOP 103번 문단은 엔진 패치 0053 으로 풀렸다(2026-12-30)
+const KNOWN: Record<string, Record<number, number[]>> = {};
 
 const DOCS = [
   'samples/biz_plan.hwp',
