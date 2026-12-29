@@ -1,0 +1,150 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 한컴 전용 선 문자와 겹낫표를 한/글 화면대로 보임
+
+- 선 문자 묶음 U+F0800~F0849 를 한/글 2024 화면 그림으로 하나씩 확인해 모두 넣었다. 없는 것은 네모로 보였다.
+- 겹낫표(U+F0854·F0855)를 《》로 보이던 것을 『』로 바로잡았다(수능 국어 시험지로 확인).
+- 가는 선 U+F080F 를 굵게, 굵은 선 U+F0811·F0817·F081A 를 가늘게 보이던 것을 바로잡았다.
+---
+diff --git a/src/renderer/composer/tests.rs b/src/renderer/composer/tests.rs
+index ddb96cb95..ff026d9b4 100644
+--- a/src/renderer/composer/tests.rs
++++ b/src/renderer/composer/tests.rs
+@@ -1947,7 +1947,7 @@ fn test_expand_tone_marks_to_spacing_dot() {
+ fn test_expand_hancom_relationship_line_pua_to_box_drawing() {
+     let out = expand_pua_render_text("\u{F0811}\u{F0817}\u{F081A}");
+     assert_eq!(
+-        out, "┌└─",
++        out, "┏┗━",
+         "한컴 관계도 PUA 선문자는 공개 폰트 환경에서 두부가 아닌 box drawing 문자로 표시되어야 함"
+     );
+ }
+diff --git a/src/renderer/hancom_pua.rs b/src/renderer/hancom_pua.rs
+index dc7a07496..a195b5ff3 100644
+--- a/src/renderer/hancom_pua.rs
++++ b/src/renderer/hancom_pua.rs
+@@ -71,6 +71,14 @@ static VERIFIED_HANCOM_PUA_DISPLAY: &[(u32, &str)] = &[
+     // 한글 2022 PDF 실측: 빈 네모. (PDF 텍스트 층은 이 기호를 U+FFFF 로 재부호화
+     // 하므로 텍스트 추출로는 못 찾고, 셀 앵커 좌표 절단으로 확정했다.)
+     (0xF03FF, "□"),
++    // [hwpRo] 선 문자 묶음 U+F0800~F0849 전체. 한/글 2024 화면 그림으로 한 글자씩 확인했다. 한 줄만 굵은
++    // 겹선(F0829~F0833)은 유니코드에 없어 보통 겹선으로 둔다.
++    (0xF0800, "╴"),
++    (0xF0801, "╷"),
++    (0xF0802, "╸"),
++    (0xF0803, "╻"),
++    (0xF0804, "╵"),
++    (0xF0805, "╶"),
+     // 罫線(괘선) 조각 — `hwp3-sample11` 이 텍스트 다이어그램의 세로 묶음에 쓴다.
+     // Hancom PDF `pdf/hwp3-sample11-2020.pdf` 실측:
+     //   p6  `SUN OS 4.1.1 ━F0808 / F0810 / F0810 / 4.1.4 ━F080E` → ┐ │ │ ┘
+@@ -80,19 +88,78 @@ static VERIFIED_HANCOM_PUA_DISPLAY: &[(u32, &str)] = &[
+     (0xF0806, "┌"),
+     (0xF0807, "┬"),
+     (0xF0808, "┐"),
++    (0xF0809, "├"),
++    (0xF080A, "┼"),
++    (0xF080B, "┤"),
+     (0xF080C, "└"),
++    (0xF080D, "┴"),
+     (0xF080E, "┘"),
++    (0xF080F, "─"),
+     (0xF0810, "│"),
++    (0xF0811, "┏"),
++    (0xF0812, "┳"),
++    (0xF0813, "┓"),
++    (0xF0814, "┣"),
++    (0xF0815, "╋"),
++    (0xF0816, "┫"),
++    (0xF0817, "┗"),
++    (0xF0818, "┻"),
++    (0xF0819, "┛"),
++    (0xF081A, "━"),
++    (0xF081B, "┃"),
+     // `복학원서.hwp` 마지막 안내줄의 점선 괘선 조각(2연속). 한글 2022 PDF 실측:
+     // 작은 사각 점 ~9개가 이어진 대시 조각 — 4중 점선 괘선으로 보존한다.
+     (0xF081C, "┈"),
++    (0xF081D, "┊"),
++    (0xF081E, "╔"),
++    (0xF081F, "╦"),
++    (0xF0820, "╗"),
++    (0xF0821, "╠"),
++    (0xF0822, "╬"),
++    (0xF0823, "╣"),
++    (0xF0824, "╚"),
++    (0xF0825, "╩"),
++    (0xF0826, "╝"),
++    (0xF0827, "═"),
++    (0xF0828, "║"),
++    (0xF0829, "╔"),
++    (0xF082A, "╦"),
++    (0xF082B, "╗"),
++    (0xF082C, "╠"),
++    (0xF082D, "╬"),
++    (0xF082E, "╣"),
++    (0xF082F, "╚"),
++    (0xF0830, "╩"),
++    (0xF0831, "╝"),
+     // `36382936`(지방행정의 달인 선발계획) p6 등 구분선 채움 문자(문서당 863회).
+     // 한글 2022 PDF 실측: 위 가는 선 + 아래 굵은 선의 이중 가로 괘선 조각 —
+     // 반복되어 이중 괘선을 이룬다. 이중 가로선으로 보존한다.
+     (0xF0832, "═"),
++    (0xF0833, "║"),
++    (0xF0834, "╒"),
++    (0xF0835, "╤"),
++    (0xF0836, "╕"),
++    (0xF0837, "╞"),
++    (0xF0838, "╪"),
++    (0xF0839, "╡"),
++    (0xF083A, "╘"),
++    (0xF083B, "╧"),
++    (0xF083C, "╛"),
++    (0xF083D, "═"),
++    (0xF083E, "│"),
++    (0xF083F, "╓"),
++    (0xF0840, "╥"),
++    (0xF0841, "╖"),
++    (0xF0842, "╟"),
++    (0xF0843, "╫"),
++    (0xF0844, "╢"),
++    (0xF0845, "╙"),
++    (0xF0846, "╨"),
++    (0xF0847, "╜"),
+     // 2025 행정업무운영 편람 p138~140 절차 항목 bullet. 한글 2022 PDF 실측:
+     // 짧고 굵은 가로 막대 — 굵은 가로선으로 보존한다.
+     (0xF0848, "━"),
++    (0xF0849, "║"),
+     // [hwpRo] HWP3 문서를 한/글 2024 로 저장하면 따옴표·겹낫표가 이 자리로 간다. 한/글 화면으로 확인.
+     (0xF0850, "‘"),
+     (0xF0851, "’"),
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index 6f9192665..a661c9b69 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -9151,21 +9151,21 @@ pub fn map_pua_bullet_char(ch: char) -> char {
+     if (0xF00D0..=0xF09FF).contains(&code) {
+         return match code {
+             // 책괄호 (한국어 도서 제목) — 용비어천가, 석보상절, 월인천강지곡 등
+-            0xF0854 => '\u{300A}', // 《 LEFT DOUBLE ANGLE BRACKET
+-            0xF0855 => '\u{300B}', // 》 RIGHT DOUBLE ANGLE BRACKET
++            0xF0854 => '\u{300E}', // 『 (한/글 2024 화면 실측. 종전 《 는 추정)
++            0xF0855 => '\u{300F}', // 』
+             // 예시 마커 — `(F00DA 단풍 철 : 철 성분)` 패턴 — 한컴 PDF 시각 검증 필요
+             0xF00DA => '\u{25B8}', // ▸ BLACK SMALL TRIANGLE (잠정, 시각 판정 후 정정)
+             // [Task #826] HWP3 한컴 PUA 그래픽 라인 (PR #753 후속 — johab.rs:65,67).
+             // 한컴 함초롬 폰트는 PUA glyph 보유, rhwp-studio 번들 폰트 (오픈 라이선스)
+             // 부재 → render-time substitution. 측정/렌더링 양쪽 자동 적용.
+             // sample11.hwp 머리말/꼬리말 가로선 패턴 (각 85+ 회) 시각 정합.
+-            0xF080F => '\u{2501}', // ━ BOX DRAWINGS HEAVY HORIZONTAL (한컴 — 굵은 가로선)
++            0xF080F => '\u{2500}', // ─ 가는 선 (한/글 2024 화면 실측)
+             // [Task #1692 Stage 9] HWP3 관계도 계열 선문자.
+             // 한컴은 U+F0811/F0817/F081A를 자체 글리프로 이어진 선처럼 렌더한다.
+             // 공개 폰트 경로에서는 .notdef 두부가 나오므로 대응 가능한 box drawing으로 낮춘다.
+-            0xF0811 => '\u{250C}', // ┌ BOX DRAWINGS LIGHT DOWN AND RIGHT
+-            0xF0817 => '\u{2514}', // └ BOX DRAWINGS LIGHT UP AND RIGHT
+-            0xF081A => '\u{2500}', // ─ BOX DRAWINGS LIGHT HORIZONTAL
++            0xF0811 => '\u{250F}', // ┏ 굵은 선
++            0xF0817 => '\u{2517}', // ┗ 굵은 선
++            0xF081A => '\u{2501}', // ━ 굵은 선
+             // [#5793] 시각 판정 완료 — 한글 2022 는 이중 가로선(제목 밑 이중 밑줄,
+             // 반각 6.66px/자)으로 그린다. ■(전각)로 두면 띠가 2배 길어져 제목을
+             // 겹친다(1776332, layout-anomaly text-overlap w=213 1위). 이웃

@@ -26,5 +26,5 @@ describe.skipIf(!existsSync(DOC))('HWP3 연결 그림', () => {
       const again = pictures(original).saved;
       expect(again.length === first.saved.length && again.every((v, i) => v === first.saved[i]), name).toBe(true);
     }
-  });
+  }, 120_000); // 763쪽 문서를 여섯 번 연다. 혼자 돌면 20초쯤
 });

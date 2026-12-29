@@ -10,8 +10,8 @@ const dir = (name: string) => new URL('.', fixtureUrl(`${name}/x`)); // private 
 const list = (name: string, re: RegExp) =>
   existsSync(dir(name)) ? readdirSync(dir(name)).filter((f) => re.test(f)).map((f) => [f, new Uint8Array(readFileSync(new URL(f, dir(name))))] as const) : [];
 
-// HWP5(CFB) 샘플. SO-SUEOP.hwp는 HWP3이라 CFB가 아니다
-const hwp5 = list('samples', /\.hwp$/).filter(([f]) => f !== 'broken.hwp' && f !== 'SO-SUEOP.hwp');
+// HWP5(CFB) 샘플. SO-SUEOP.hwp와 hwp3-*.hwp는 HWP3이라 CFB가 아니다
+const hwp5 = list('samples', /\.hwp$/).filter(([f]) => f !== 'broken.hwp' && f !== 'SO-SUEOP.hwp' && !f.startsWith('hwp3-'));
 
 describe('HWP 파일 끝 잘림 판단', () => {
   it.each(hwp5)('%s: 온전하면 잘리지 않았다고 본다', (_f, bytes) => {

@@ -9,6 +9,7 @@
 | `HWP5-nopassword-123456.hwpx` | 24 | 위 문서의 HWPX판. 엔진 패치 0032 전에는 23쪽이었다(문단 아래 간격이 빠짐) |
 | `HWP5-password-123456.hwpx` | 24 | 암호 문서 (비밀번호 `123456`). 엔진 패치 0032 전에는 23쪽 |
 | `SO-SUEOP.hwp` / `.hwpx` | 46 | 긴 문서 |
+| `hwp3-ellipse-empty-textbox.hwp` | 1 | HWP3. 글상자가 딸린 타원. 엔진 패치 0048 전에는 HWP 로 저장하면 한/글이 열지 못했다 |
 | `footnote-01.hwp` | 6 | 각주. E2E 테스트에 쓴다 |
 | `biz_plan.hwp` | 6 | 표지 2쪽(1·2) 뒤 본문을 1쪽부터 다시 매긴 문서. 찾아가기(Alt+G) 표시 쪽 번호 시험. 원본 rhwp 저장소 `samples/biz_plan.hwp` |
 | `test-image.hwp` | 5 | 첫 쪽에 위아래 어울림으로 떠 있는 그림. 보기 전용에서 그림을 끌어도 움직이지 않는지 시험. 원본 rhwp 저장소 `samples/test-image.hwp` |
