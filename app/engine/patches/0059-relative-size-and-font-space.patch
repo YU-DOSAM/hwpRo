@@ -1,0 +1,708 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 글자 상대 크기와 '글꼴에 어울리는 빈칸'을 쓴다
+
+- 언어별 상대 크기를 글자 폭과 그리는 크기에 곱한다. 줄 높이와 번호·글머리표의 고정 폭·거리는 원래 크기로 센다.
+- '글꼴에 어울리는 빈칸' 을 켠 글자 모양은 띄어쓰기를 반 칸이 아니라 영문 글꼴의 빈칸 폭으로 센다. 옛 글꼴의 빈칸 폭은 한/글 2024 에서 잰 표를 쓴다.
+---
+diff --git a/src/document_core/queries/hidden_text.rs b/src/document_core/queries/hidden_text.rs
+index f00c737d2..e3e5266de 100644
+--- a/src/document_core/queries/hidden_text.rs
++++ b/src/document_core/queries/hidden_text.rs
+@@ -242,6 +242,9 @@ use crate::model::color::{char_shade, opaque_rgb};
+ /// 보고하게 된다. 은닉 판정의 기준은 "이 도구가 그려 내는 결과"여야 하므로 렌더러와
+ /// 같은 식을 쓴다.
+ ///
++/// [hwpRo] 이제 렌더러는 글자 폭과 모양에 `relative_sizes` 를 곱한다(줄 높이는 그대로). 판정은 줄 높이와
++/// 같은 원래 크기를 계속 쓴다.
++///
+ /// 현실 문서에서 차이는 없다 — HWPX 60개 문서 4,298개 `charPr` 실측에서 `relSz != 100`
+ /// 은 0건이었다.
+ ///
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+index 48c47e576..61f35eb42 100644
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -2582,6 +2582,8 @@ pub(crate) fn missing_lineseg_indented_cell_has_uniform_metrics_with_tracking(
+         if style.font_family != first.font_family
+             || style.font_families != first.font_families
+             || (style.font_size - first.font_size).abs() > f64::EPSILON
++            || style.font_sizes != first.font_sizes
++            || style.space_em != first.space_em
+             || style.bold != first.bold
+             || style.italic != first.italic
+             || (style.ratio - first.ratio).abs() > f64::EPSILON
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index f46ce574e..56f6f6a07 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -9,7 +9,7 @@ use crate::model::paragraph::{CharShapeRef, ColumnBreakType, LineSeg, Paragraph}
+ use crate::model::style::LineSpacingType;
+ use crate::renderer::layout::{
+     estimate_text_width, estimate_text_width_unrounded, hancom_regenerated_space_width,
+-    is_cjk_char, resolved_letter_spacing, resolved_to_text_style, trailing_letter_spacing,
++    is_cjk_char, line_font_size, resolved_letter_spacing, resolved_to_text_style, trailing_letter_spacing,
+ };
+ use crate::renderer::layout_frame::{FrameRowMetrics, LayoutFrame, ParagraphBox, RowSegment};
+ use crate::renderer::style_resolver::{
+@@ -348,6 +348,7 @@ impl SpaceMetric {
+     /// 이 규칙에서 공백 하나의 advance.
+     fn space_advance(self, style: &crate::renderer::TextStyle) -> f64 {
+         match self {
++            _ if style.space_em.is_some() => estimate_text_width_unrounded(" ", style),
+             Self::Stored => estimate_text_width_unrounded(" ", style),
+             Self::HancomRegenerated => hancom_regenerated_space_width(style)
+                 .unwrap_or_else(|| estimate_text_width_unrounded(" ", style)),
+@@ -387,7 +388,7 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+             let style_id = find_active_char_shape(char_shapes, utf16_pos);
+             tokens.push(BreakToken::LineBreak {
+                 idx: i,
+-                max_font_size: resolved_to_text_style(styles, style_id, current_lang).font_size,
++                max_font_size: line_font_size(styles, style_id),
+             });
+             i += 1;
+             continue;
+@@ -402,11 +403,7 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+             };
+             let style_id = find_active_char_shape(char_shapes, utf16_pos);
+             let ts = resolved_to_text_style(styles, style_id, current_lang);
+-            let font_size = if ts.font_size > 0.0 {
+-                ts.font_size
+-            } else {
+-                12.0
+-            };
++            let font_size = line_font_size(styles, style_id);
+             tokens.push(BreakToken::Tab {
+                 idx: i,
+                 max_font_size: font_size,
+@@ -424,11 +421,7 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+             };
+             let style_id = find_active_char_shape(char_shapes, utf16_pos);
+             let ts = resolved_to_text_style(styles, style_id, current_lang);
+-            let font_size = if ts.font_size > 0.0 {
+-                ts.font_size
+-            } else {
+-                12.0
+-            };
++            let font_size = line_font_size(styles, style_id);
+             let w = space_metric.space_advance(&ts) + inline_width_px_at(inline_controls, i);
+             tokens.push(BreakToken::Space {
+                 idx: i,
+@@ -480,11 +473,7 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+                         token_lang
+                     };
+                     let ts = resolved_to_text_style(styles, style_id, lang);
+-                    let fs = if ts.font_size > 0.0 {
+-                        ts.font_size
+-                    } else {
+-                        12.0
+-                    };
++                    let fs = line_font_size(styles, style_id);
+                     if fs > max_fs {
+                         max_fs = fs;
+                     }
+@@ -512,11 +501,7 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+                         current_lang
+                     };
+                     let ts = resolved_to_text_style(styles, style_id, lang);
+-                    let fs = if ts.font_size > 0.0 {
+-                        ts.font_size
+-                    } else {
+-                        12.0
+-                    };
++                    let fs = line_font_size(styles, style_id);
+                     if fs > max_fs {
+                         max_fs = fs;
+                     }
+@@ -572,11 +557,7 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+                 let style_id = find_active_char_shape(char_shapes, utf16_pos);
+                 current_lang = detect_lang_category(ch);
+                 let ts = resolved_to_text_style(styles, style_id, current_lang);
+-                let fs = if ts.font_size > 0.0 {
+-                    ts.font_size
+-                } else {
+-                    12.0
+-                };
++                let fs = line_font_size(styles, style_id);
+                 let w = estimate_text_width_unrounded(&ch.to_string(), &ts)
+                     + inline_width_px_at(inline_controls, i);
+                 tokens.push(BreakToken::Text {
+@@ -622,11 +603,7 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+                         let style_id = find_active_char_shape(char_shapes, utf16_pos);
+                         let lang = 1usize; // English
+                         let ts = resolved_to_text_style(styles, style_id, lang);
+-                        let fs = if ts.font_size > 0.0 {
+-                            ts.font_size
+-                        } else {
+-                            12.0
+-                        };
++                        let fs = line_font_size(styles, style_id);
+                         if fs > max_fs {
+                             max_fs = fs;
+                         }
+@@ -648,11 +625,7 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+                         current_lang
+                     };
+                     let ts = resolved_to_text_style(styles, style_id, lang);
+-                    let fs = if ts.font_size > 0.0 {
+-                        ts.font_size
+-                    } else {
+-                        12.0
+-                    };
++                    let fs = line_font_size(styles, style_id);
+                     if fs > max_fs {
+                         max_fs = fs;
+                     }
+@@ -707,11 +680,7 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+                 let style_id = find_active_char_shape(char_shapes, utf16_pos);
+                 current_lang = 1;
+                 let ts = resolved_to_text_style(styles, style_id, current_lang);
+-                let fs = if ts.font_size > 0.0 {
+-                    ts.font_size
+-                } else {
+-                    12.0
+-                };
++                let fs = line_font_size(styles, style_id);
+                 let w = estimate_text_width_unrounded(&ch.to_string(), &ts)
+                     + inline_width_px_at(inline_controls, i);
+                 tokens.push(BreakToken::Text {
+@@ -738,11 +707,7 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+             let style_id = find_active_char_shape(char_shapes, utf16_pos);
+             current_lang = detect_lang_category(ch);
+             let ts = resolved_to_text_style(styles, style_id, current_lang);
+-            let fs = if ts.font_size > 0.0 {
+-                ts.font_size
+-            } else {
+-                12.0
+-            };
++            let fs = line_font_size(styles, style_id);
+             let w = estimate_text_width_unrounded(&ch.to_string(), &ts)
+                 + inline_width_px_at(inline_controls, i);
+             tokens.push(BreakToken::Text {
+@@ -773,11 +738,7 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+                 current_lang
+             };
+             let ts = resolved_to_text_style(styles, style_id, lang);
+-            let fs = if ts.font_size > 0.0 {
+-                ts.font_size
+-            } else {
+-                12.0
+-            };
++            let fs = line_font_size(styles, style_id);
+             let w = estimate_text_width_unrounded(&ch.to_string(), &ts)
+                 + inline_width_px_at(inline_controls, i);
+             tokens.push(BreakToken::Text {
+@@ -2329,7 +2290,8 @@ fn paragraph_head_width(para: &Paragraph, styles: &ResolvedStyleSet) -> Option<(
+     };
+     let lang = head.text.chars().find_map(script_font_slot).unwrap_or(0);
+     let head_style = resolved_to_text_style(styles, head_style_id, lang);
+-    Some((head.width_px(&head.text, &head_style), head.auto_indent))
++    let base_size = line_font_size(styles, head_style_id);
++    Some((head.width_px(&head.text, &head_style, base_size), head.auto_indent))
+ }
+ 
+ /// 자동 내어쓰기가 켜진 문단 머리는 둘째 줄부터도 머리 폭만큼 자리를 비운다.
+diff --git a/src/renderer/hancom_latin_widths.rs b/src/renderer/hancom_latin_widths.rs
+index 6695db884..5fa23cea3 100644
+--- a/src/renderer/hancom_latin_widths.rs
++++ b/src/renderer/hancom_latin_widths.rs
+@@ -20,6 +20,24 @@ pub(crate) fn widens_when_bold(face: &str) -> bool {
+     has_hancom_latin_widths(face) && !face.starts_with("HCI ") && !face.ends_with(" BT")
+ }
+ 
++/// 옛 글꼴의 '글꼴에 어울리는 빈칸' 폭(1/1000em). 표에 없는 글꼴이면 `None`(한/글 2024 에서 40종 실측).
++pub(crate) fn hancom_font_space_width(face: &str) -> Option<u16> {
++    hancom_latin_widths(face)?;
++    Some(match face {
++        "신명 신문명조" | "양재 튼튼B" => 332,
++        "중간공한" => 360,
++        "AmeriGarmnd BT" => 248,
++        "HCI Poppy" | "HCI Tulip" => 252,
++        "HCI Hollyhock" | "HCI Morning Glory" | "HCI Acacia" => 276,
++        "HCI Centaurea" => 220,
++        "HCI Bellflower" => 320,
++        "HCI Hollyhock Narrow" => 228,
++        "HCI Columbine" => 600,
++        _ if face.starts_with("신명 ") => 400,
++        _ => 500,
++    })
++}
++
+ pub(crate) fn has_hancom_latin_widths(face: &str) -> bool {
+     hancom_latin_widths(face).is_some()
+ }
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index dfa9a2f78..8e07988d5 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -2740,9 +2740,9 @@ pub(crate) use table_layout::border_style_has_diagonal;
+ pub(crate) use table_partial::{PartialTableCellProbe, ProbeCutPlan};
+ pub(crate) use text_measurement::{
+     compute_char_positions, estimate_text_width, estimate_text_width_unrounded,
+-    extract_tab_leaders_with_extended, find_next_tab_stop, hancom_regenerated_space_width,
+-    is_cjk_char, is_halfwidth_cjk_quote, resolved_letter_spacing, resolved_to_text_style,
+-    split_into_clusters, trace_char_width_decisions, trailing_letter_spacing, CharWidthDecision,
++    extract_tab_leaders_with_extended, find_next_tab_stop, font_space_em,
++    hancom_regenerated_space_width, is_cjk_char, is_halfwidth_cjk_quote, line_font_size,
++    resolved_letter_spacing, resolved_to_text_style, split_into_clusters, trace_char_width_decisions, trailing_letter_spacing, CharWidthDecision,
+ };
+ // [#6060] forces_halfwidth_cjk_quote 는 통합 테스트
+ // (tests/cases/issue_6060_cjk_quote_paint_measure_parity.rs) 에서 측정-페인트 정합을
+@@ -13853,12 +13853,7 @@ impl LayoutEngine {
+                 .runs
+                 .iter()
+                 .map(|r| {
+-                    let ts = resolved_to_text_style(styles, r.char_style_id, r.lang_index);
+-                    if ts.font_size > 0.0 {
+-                        ts.font_size
+-                    } else {
+-                        12.0
+-                    }
++                    line_font_size(styles, r.char_style_id)
+                 })
+                 .fold(0.0f64, f64::max);
+             if (raw_lh - shape_height_px).abs() <= 4.0 && raw_lh > max_fs * 2.0 {
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index f172b66ed..b9e840570 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -17,7 +17,7 @@ use super::super::{
+ use super::border_rendering::create_border_line_nodes;
+ use super::text_measurement::{
+     compute_char_positions, estimate_text_width, estimate_text_width_unrounded,
+-    extract_tab_leaders_with_extended, find_next_tab_stop, resolved_to_text_style,
++    extract_tab_leaders_with_extended, find_next_tab_stop, line_font_size, resolved_to_text_style,
+ };
+ use super::utils::{
+     expand_numbering_format, extract_shape_transform, find_bin_data_bytes,
+@@ -584,12 +584,20 @@ fn numbering_marker_style_and_width(
+         .get(para_style_id as usize)
+         .and_then(|style| paragraph_head_sample(style, styles));
+     let lang = marker.chars().find_map(script_font_slot).unwrap_or(0);
+-    let style = match (head.as_ref().map(|h| h.char_shape_id), first_run) {
+-        (Some(id), _) if (id as usize) < styles.char_styles.len() => {
+-            resolved_to_text_style(styles, id, lang)
++    let (style, base_size) = match (head.as_ref().map(|h| h.char_shape_id), first_run) {
++        (Some(id), _) if (id as usize) < styles.char_styles.len() => (
++            resolved_to_text_style(styles, id, lang),
++            line_font_size(styles, id),
++        ),
++        (_, Some(run)) => (
++            resolved_to_text_style(styles, run.char_style_id, lang),
++            line_font_size(styles, run.char_style_id),
++        ),
++        _ => {
++            let style = paragraph_active_text_style(styles, para, 0).0;
++            let size = style.font_size;
++            (style, size)
+         }
+-        (_, Some(run)) => resolved_to_text_style(styles, run.char_style_id, lang),
+-        _ => paragraph_active_text_style(styles, para, 0).0,
+     };
+     let width = match head {
+         Some(head) => {
+@@ -599,7 +607,7 @@ fn numbering_marker_style_and_width(
+             } else {
+                 marker
+             };
+-            head.width_px(text, &style)
++            head.width_px(text, &style, base_size)
+         }
+         None => estimate_text_width(marker, &style),
+     };
+@@ -2378,12 +2386,7 @@ impl LayoutEngine {
+                 .first()
+                 .map(|cs| cs.char_shape_id as u32)
+                 .unwrap_or(0);
+-            let ts = resolved_to_text_style(styles, default_cs, 0);
+-            if ts.font_size > 0.0 {
+-                ts.font_size
+-            } else {
+-                12.0
+-            }
++            line_font_size(styles, default_cs)
+         };
+         let baseline_dist = if let Some(ls) = table_seg {
+             ensure_min_baseline(
+@@ -4016,12 +4019,7 @@ impl LayoutEngine {
+                 .runs
+                 .iter()
+                 .map(|r| {
+-                    let ts = resolved_to_text_style(styles, r.char_style_id, r.lang_index);
+-                    if ts.font_size > 0.0 {
+-                        ts.font_size
+-                    } else {
+-                        12.0
+-                    }
++                    line_font_size(styles, r.char_style_id)
+                 })
+                 .fold(0.0f64, f64::max);
+             if let Some((_, _, font_size)) = empty_no_lineseg_metrics {
+diff --git a/src/renderer/layout/picture_footnote.rs b/src/renderer/layout/picture_footnote.rs
+index 0d0f63bb1..e19523477 100644
+--- a/src/renderer/layout/picture_footnote.rs
++++ b/src/renderer/layout/picture_footnote.rs
+@@ -1007,12 +1007,7 @@ impl LayoutEngine {
+             .runs
+             .iter()
+             .map(|run| {
+-                let ts = resolved_to_text_style(styles, run.char_style_id, run.lang_index);
+-                if ts.font_size > 0.0 {
+-                    ts.font_size
+-                } else {
+-                    12.0
+-                }
++                super::text_measurement::line_font_size(styles, run.char_style_id)
+             })
+             .fold(0.0f64, f64::max);
+         let para_style = styles.para_styles.get(para_style_id as usize);
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+index bf02b92b4..4994763de 100644
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -9044,16 +9044,7 @@ impl LayoutEngine {
+                                 .runs
+                                 .iter()
+                                 .map(|r| {
+-                                    let ts = super::text_measurement::resolved_to_text_style(
+-                                        styles,
+-                                        r.char_style_id,
+-                                        r.lang_index,
+-                                    );
+-                                    if ts.font_size > 0.0 {
+-                                        ts.font_size
+-                                    } else {
+-                                        12.0
+-                                    }
++                                    super::text_measurement::line_font_size(styles, r.char_style_id)
+                                 })
+                                 .fold(0.0f64, f64::max);
+                             crate::renderer::corrected_line_height_for_variant_synthetic(
+@@ -10396,16 +10387,7 @@ impl LayoutEngine {
+                             .runs
+                             .iter()
+                             .map(|r| {
+-                                let ts = super::text_measurement::resolved_to_text_style(
+-                                    styles,
+-                                    r.char_style_id,
+-                                    r.lang_index,
+-                                );
+-                                if ts.font_size > 0.0 {
+-                                    ts.font_size
+-                                } else {
+-                                    12.0
+-                                }
++                                super::text_measurement::line_font_size(styles, r.char_style_id)
+                             })
+                             .fold(0.0f64, f64::max);
+                         // [#2169] NO_LS 순수 빈 문단(runs 없음 → max_fs=0)은 한글이
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+index 32b08cdda..21c20751a 100644
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -2,7 +2,7 @@
+ 
+ use super::super::font_metrics_data;
+ use super::super::font_symbol_widths::font_symbol_width;
+-use super::super::hancom_latin_widths::{hancom_latin_width, widens_when_bold};
++use super::super::hancom_latin_widths::{hancom_font_space_width, hancom_latin_width, widens_when_bold};
+ use super::super::kerning::{ExactFontSourceHandle, KerningRunMeasurement, KerningSourceSession};
+ use super::super::style_resolver::ResolvedStyleSet;
+ use super::super::{TabLeaderInfo, TabStop, TextStyle};
+@@ -799,7 +799,7 @@ pub(crate) fn resolved_to_text_style(
+     if let Some(cs) = styles.char_styles.get(char_style_id as usize) {
+         TextStyle {
+             font_family: cs.font_family_for_lang(lang_index).to_string(),
+-            font_size: cs.font_size,
++            font_size: cs.font_size_for_lang(lang_index),
+             color: cs.text_color,
+             bold: cs.bold,
+             italic: cs.italic,
+@@ -811,6 +811,7 @@ pub(crate) fn resolved_to_text_style(
+             // 이 호출이 구조적으로 대체한다.
+             letter_spacing: resolved_letter_spacing(styles, char_style_id, lang_index),
+             ratio: cs.ratio_for_lang(lang_index),
++            space_em: cs.space_em,
+             default_tab_width: 0.0,
+             tab_stops: Vec::new(),
+             auto_tab_right: false,
+@@ -850,6 +851,16 @@ pub(crate) fn resolved_to_text_style(
+     }
+ }
+ 
++/// 줄 높이를 정하는 글자 크기(px). 상대 크기를 곱하지 않은 원래 크기다.
++pub(crate) fn line_font_size(styles: &ResolvedStyleSet, char_style_id: u32) -> f64 {
++    styles
++        .char_styles
++        .get(char_style_id as usize)
++        .map(|cs| cs.font_size)
++        .filter(|size| *size > 0.0)
++        .unwrap_or(12.0)
++}
++
+ /// `resolved_to_text_style(..).letter_spacing` 와 같은 값을 `TextStyle` 을 만들지 않고 읽는다.
+ ///
+ /// [#5678] 줄 나눔이 문단의 **글자마다** 자간을 필요로 하는데, 종전에는 그때마다
+@@ -1159,6 +1170,22 @@ fn measure_char_width_embedded_decision<'a>(
+     }
+ }
+ 
++/// 글꼴이 가진 빈칸 폭(em 비율). 글꼴 값을 모르면 `None` 이고 띄어쓰기는 반 칸으로 둔다.
++pub(crate) fn font_space_em(font_family: &str, bold: bool, italic: bool) -> Option<f64> {
++    let mut faces = font_family.split(',').map(str::trim);
++    if let Some(width) = faces.clone().find_map(hancom_font_space_width) {
++        return Some(f64::from(width) / 1000.0);
++    }
++    let name = faces.next()?;
++    // KoPub 글꼴 파일의 빈칸은 작은따옴표와 폭이 같다(바탕 0.312, 돋움 0.29).
++    if let Some(em) = kopub_char_width(name, '‘', 1.0) {
++        return Some(em);
++    }
++    let metric = font_metrics_data::find_metric_decision(name, bold, italic)?.metric;
++    let width = metric.get_width(' ')?;
++    Some(f64::from(width) / f64::from(metric.em_size))
++}
++
+ pub(crate) fn char_width_decision<'a>(
+     chars: &[char],
+     cluster_len: &[u8],
+@@ -1193,6 +1220,22 @@ pub(crate) fn char_width_decision<'a>(
+             negative_spacing_clamped: false,
+         };
+     }
++    if let (' ', Some(em)) = (c, style.space_em) {
++        let base_width_px = font_size * em;
++        let final_width_px =
++            hancom_advance_px(base_width_px, font_size, ratio, style.letter_spacing, false)
++                + style.extra_char_spacing
++                + style.extra_word_spacing;
++        return CharWidthDecision {
++            width_source: "fontSpace",
++            base_width_px,
++            final_width_px: final_width_px.max(base_width_px * ratio * 0.5),
++            metric: None,
++            character_match: "hit",
++            dash_leader: false,
++            negative_spacing_clamped: false,
++        };
++    }
+     if c == '\u{2007}' {
+         // 한/글의 고정폭 빈칸은 글꼴·크기와 상관없이 0.25em 이다(한/글 2024, 글꼴 7종 실측).
+         let base_width_px = font_size * 0.25;
+@@ -1378,6 +1421,9 @@ pub(crate) fn estimate_text_width_unrounded(text: &str, style: &TextStyle) -> f6
+ /// 저장 metric과 재조판 metric이 같은 style에는 `None`을 반환해 별도 보정이 없도록
+ /// 한다. 따라서 글꼴명이나 고정 글자 크기에 의존하지 않는다.
+ pub(crate) fn hancom_regenerated_space_width(style: &TextStyle) -> Option<f64> {
++    if style.space_em.is_some() {
++        return None;
++    }
+     let (font_size, ratio, _) = style_params(style);
+     let base_w = font_size * 0.5;
+     let mut width = hancom_advance_px(base_w, font_size, ratio, style.letter_spacing, true)
+diff --git a/src/renderer/layout/utils.rs b/src/renderer/layout/utils.rs
+index abf74ea30..49a84bcb2 100644
+--- a/src/renderer/layout/utils.rs
++++ b/src/renderer/layout/utils.rs
+@@ -215,7 +215,8 @@ impl ParagraphHeadSample {
+     ///   상관없이 코드 256 미만은 반 칸, 나머지는 한 칸으로 센다.
+     /// - 켜져 있으면 실제 글자 폭을 더하고 마지막 글자의 자간은 뺀다.
+     /// - 거리 % 는 머리 글자 크기의 % 이고 음수도 그대로 쓴다.
+-    pub fn width_px(&self, marker: &str, style: &TextStyle) -> f64 {
++    /// - 고정 폭과 거리는 상대 크기를 곱하지 않은 크기(`base_size`)로 센다.
++    pub fn width_px(&self, marker: &str, style: &TextStyle, base_size: f64) -> f64 {
+         const UNIT_PX: f64 = 4.0 / 75.0;
+         let glyphs = if self.fits_marker {
+             let trailing = marker
+@@ -224,7 +225,7 @@ impl ParagraphHeadSample {
+                 .map_or(0.0, |c| trailing_letter_spacing(c, style));
+             estimate_text_width_unrounded(marker, style) - trailing
+         } else {
+-            let em_units = (style.font_size / UNIT_PX + 1e-6).floor();
++            let em_units = (base_size / UNIT_PX + 1e-6).floor();
+             let units = |c: char| {
+                 if (c as u32) < 0x100 {
+                     (em_units / 2.0).floor()
+@@ -244,7 +245,7 @@ impl ParagraphHeadSample {
+         let distance = if self.distance_is_value {
+             to_px(self.text_distance)
+         } else {
+-            style.font_size * f64::from(self.text_distance) / 100.0
++            base_size * f64::from(self.text_distance) / 100.0
+         };
+         glyphs + distance + to_px(self.width_adjust)
+     }
+@@ -734,7 +735,7 @@ mod tests {
+             }
+         };
+         let hu = |head: super::ParagraphHeadSample, marker: &str, style: &crate::renderer::TextStyle| {
+-            (head.width_px(marker, style) * 75.0).round() as i32
++            (head.width_px(marker, style, 1000.0 / 75.0) * 75.0).round() as i32
+         };
+         let plain = style(1.0, 0.0);
+         // 고정 폭: 장평·자간과 상관없이 반 칸이나 한 칸이다.
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index b0dd35c45..991ef9747 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -210,6 +210,8 @@ pub struct TextStyle {
+     pub kerning: bool,
+     /// 자간 (px)
+     pub letter_spacing: f64,
++    /// '글꼴에 어울리는 빈칸'의 폭(em 비율). 없으면 띄어쓰기는 반 칸이다.
++    pub space_em: Option<f64>,
+     /// 장평 비율 (1.0 = 100%, 0.8 = 80%)
+     pub ratio: f64,
+     /// 기본 탭 간격 (px, 0이면 font_size 기반 fallback)
+@@ -415,6 +417,7 @@ impl Default for TextStyle {
+             strikethrough: false,
+             kerning: false,
+             letter_spacing: 0.0,
++            space_em: None,
+             ratio: 1.0,
+             default_tab_width: 0.0,
+             tab_stops: Vec::new(),
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+index 91b1c6831..0cbb87f2d 100644
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -15,6 +15,7 @@ use crate::renderer::font_rule_layout_name_projection::{
+     find_font_rule_layout_name, GeneratedFontRuleProjection,
+ };
+ use crate::renderer::hancom_latin_widths::has_hancom_latin_widths;
++use crate::renderer::layout::font_space_em;
+ 
+ /// HWP 언어 카테고리 수 (한국어, 영어, 한자, 일본어, 기타, 기호, 사용자)
+ pub const LANG_COUNT: usize = 7;
+@@ -46,6 +47,10 @@ pub struct ResolvedCharStyle {
+     pub letter_spacing: f64,
+     /// 7개 언어 카테고리별 자간 (px)
+     pub letter_spacings: Vec<f64>,
++    /// 7개 언어 카테고리별 글자 크기 (px, 상대 크기를 곱한 값). 줄 높이에는 `font_size` 를 쓴다.
++    pub font_sizes: Vec<f64>,
++    /// '글꼴에 어울리는 빈칸'의 폭(em 비율). 쓰지 않으면 `None`.
++    pub space_em: Option<f64>,
+     /// 장평 비율 (1.0 = 100%, 한국어 = 기본값, ratios[0]과 동일)
+     pub ratio: f64,
+     /// 7개 언어 카테고리별 장평 비율
+@@ -99,6 +104,8 @@ impl Default for ResolvedCharStyle {
+             strikethrough: false,
+             letter_spacing: 0.0,
+             letter_spacings: Vec::new(),
++            font_sizes: Vec::new(),
++            space_em: None,
+             ratio: 1.0,
+             ratios: Vec::new(),
+             border_fill_id: 0,
+@@ -134,6 +141,15 @@ impl ResolvedCharStyle {
+         &self.font_family
+     }
+ 
++    /// 지정 언어 카테고리의 글자를 재고 그리는 크기(px). 한/글은 상대 크기(`relSz`)를 글자 폭과
++    /// 모양에만 쓰고 줄 높이는 원래 크기로 잡는다(한/글 2024 실측 84가지, 저장된 줄 2만여 개).
++    pub fn font_size_for_lang(&self, lang_index: usize) -> f64 {
++        self.font_sizes
++            .get(lang_index)
++            .copied()
++            .unwrap_or(self.font_size)
++    }
++
+     /// 지정 언어 카테고리의 자간(px)을 반환한다.
+     pub fn letter_spacing_for_lang(&self, lang_index: usize) -> f64 {
+         if lang_index < self.letter_spacings.len() {
+@@ -370,6 +386,7 @@ fn resolve_single_char_style(cs: &CharShape, doc_info: &DocInfo, dpi: f64) -> Re
+     // 7개 언어 카테고리별 폰트 이름, 자간, 장평 해소
+     let mut font_families = Vec::with_capacity(LANG_COUNT);
+     let mut letter_spacings = Vec::with_capacity(LANG_COUNT);
++    let mut font_sizes = Vec::with_capacity(LANG_COUNT);
+     let mut ratios = Vec::with_capacity(LANG_COUNT);
+ 
+     for lang in 0..LANG_COUNT {
+@@ -377,7 +394,13 @@ fn resolve_single_char_style(cs: &CharShape, doc_info: &DocInfo, dpi: f64) -> Re
+         font_families.push(lookup_font_name(doc_info, lang, font_id));
+ 
+         let spacing_percent = cs.spacings[lang] as f64;
+-        letter_spacings.push(font_size * spacing_percent / 100.0);
++        // 0 은 값이 없는 것으로 본다(허용 범위는 10~250%).
++        let lang_font_size = match cs.relative_sizes[lang] {
++            0 | 100 => font_size,
++            percent => font_size * f64::from(percent) / 100.0,
++        };
++        letter_spacings.push(lang_font_size * spacing_percent / 100.0);
++        font_sizes.push(lang_font_size);
+ 
+         ratios.push(cs.ratios[lang] as f64 / 100.0);
+     }
+@@ -387,9 +410,16 @@ fn resolve_single_char_style(cs: &CharShape, doc_info: &DocInfo, dpi: f64) -> Re
+     let letter_spacing = letter_spacings[0];
+     let ratio = ratios[0];
+ 
++    // 한/글은 앞 글자가 한글이어도 영문 글꼴의 빈칸 폭을 쓴다(한/글 2024, 글꼴 14종 실측).
++    let space_em = cs
++        .use_font_space
++        .then(|| font_space_em(&font_families[1], cs.bold, cs.italic))
++        .flatten();
++
+     ResolvedCharStyle {
+         font_family,
+         font_families,
++        space_em,
+         font_size,
+         bold: cs.bold,
+         italic: cs.italic,
+@@ -400,6 +430,7 @@ fn resolve_single_char_style(cs: &CharShape, doc_info: &DocInfo, dpi: f64) -> Re
+         strikethrough: cs.strikethrough,
+         letter_spacing,
+         letter_spacings,
++        font_sizes,
+         ratio,
+         ratios,
+         border_fill_id: cs.border_fill_id,
+@@ -953,6 +984,49 @@ mod tests {
+     use crate::model::style::*;
+     use crate::renderer::DEFAULT_DPI;
+ 
++    /// 상대 크기는 글자 폭에만 들어가고 줄 높이는 원래 크기다. '글꼴에 어울리는 빈칸'은 한글 뒤에서도
++    /// 영문 글꼴의 빈칸 폭이다(한/글 2024 실측).
++    #[test]
++    fn relative_size_and_font_space_follow_hancom() {
++        use crate::renderer::layout::{
++            estimate_text_width_unrounded, line_font_size, resolved_to_text_style,
++        };
++        let face = |name: &str| {
++            vec![Font {
++                name: name.to_string(),
++                ..Default::default()
++            }]
++        };
++        let shape = |relative: u8, use_font_space| CharShape {
++            base_size: 1150,
++            relative_sizes: [100, relative, 100, 100, 100, 100, 100],
++            use_font_space,
++            ..Default::default()
++        };
++        let widths = |latin: &str, cs: CharShape| {
++            let mut font_faces = vec![face("바탕"); LANG_COUNT];
++            font_faces[1] = face(latin);
++            let doc = DocInfo {
++                font_faces,
++                char_shapes: vec![cs],
++                ..Default::default()
++            };
++            let styles = resolve_styles(&doc, DEFAULT_DPI);
++            assert_eq!(line_font_size(&styles, 0), 1150.0 / 75.0);
++            let width = |text: &str, lang| {
++                let style = resolved_to_text_style(&styles, 0, lang);
++                (estimate_text_width_unrounded(text, &style) * 75.0).round() as i32
++            };
++            [width("가", 0), width("A", 1), width(" ", 1), width(" ", 0)]
++        };
++        assert_eq!(widths("Times New Roman", shape(100, false)), [1148, 828, 572, 572]);
++        assert_eq!(widths("Times New Roman", shape(106, false)), [1148, 880, 608, 572]);
++        assert_eq!(widths("Times New Roman", shape(100, true)), [1148, 828, 288, 288]);
++        // 옛 글꼴은 대신 그리는 글꼴이 아니라 원래 글꼴의 빈칸 폭이다.
++        assert_eq!(widths("신명 중명조", shape(100, true))[2], 460);
++        assert_eq!(widths("KoPub바탕체 Light", shape(100, true))[2], 360);
++    }
++
+     fn make_doc_info_with_font() -> DocInfo {
+         DocInfo {
+             font_faces: vec![
