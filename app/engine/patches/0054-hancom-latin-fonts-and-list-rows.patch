@@ -1,0 +1,1314 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 영문·부호 글꼴과 글자 폭, 번호 문단의 저장 줄을 한/글에 맞춘다
+
+- 번호·글머리표 문단도 저장된 줄을 그대로 따른다. 들여 쓴 만큼 어긋난다고 보아 다시 나누던 것이다.
+- 문단 번호와 글머리표의 자리·폭을 머리 글자 모양과 정해 둔 거리로 계산한다.
+- 부호는 앞 글자가 한글이어도 영문·기호 글꼴로 재고 그린다. 글꼴이 갈리는 자리에서 런을 나눈다.
+- 옛 한/글 글꼴 38종의 영문·숫자·부호 폭을 한/글 2024 실측값으로 잰다. 대신 쓰는 글꼴의 폭이 아니다.
+- 옛 한/글 글꼴은 진하게에서 글자마다 0.05em 넓어진다.
+- 고정폭 빈칸은 0.25em, 글꼴에 없는 기호는 한컴바탕(옛 글꼴은 온칸) 폭이다.
+- 한/글의 선 문자 묶음(U+F0800~F0849)은 화면용 글자가 아니라 반칸으로 잰다.
+---
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+index 6af1ad166..48c47e576 100644
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -8,7 +8,7 @@ use super::layout::{
+     control_line_seg_index, estimate_text_width, estimate_text_width_unrounded,
+     hancom_regenerated_space_width, map_pua_bullet_char, resolved_to_text_style,
+ };
+-use super::style_resolver::{detect_lang_category, ResolvedStyleSet};
++use super::style_resolver::{detect_lang_category, script_font_slot, ResolvedStyleSet};
+ use super::{hwpunit_to_px, px_to_hwpunit, TextStyle};
+ use crate::model::control::Control;
+ use crate::model::document::Section;
+@@ -1301,6 +1301,90 @@ pub(crate) fn is_lang_neutral(ch: char) -> bool {
+     )
+ }
+ 
++/// 런 안의 부호가 다른 글꼴을 쓰면 그 자리에서 나눈다. 언어별 글꼴·장평·자간이 같은 글자 모양에서는
++/// 나눌 까닭이 없어 `None` 이다(대부분의 문서).
++fn split_line_runs_by_font(
++    runs: &[ComposedTextRun],
++    styles: &ResolvedStyleSet,
++) -> Option<Vec<ComposedTextRun>> {
++    let mut out: Option<Vec<ComposedTextRun>> = None;
++    for (index, run) in runs.iter().enumerate() {
++        let pieces = split_run_by_font(run, styles);
++        match (&mut out, pieces) {
++            (None, None) => {}
++            (Some(out), None) => out.push(run.clone()),
++            (out, Some(pieces)) => out
++                .get_or_insert_with(|| runs[..index].to_vec())
++                .extend(pieces),
++        }
++    }
++    out
++}
++
++fn split_run_by_font(
++    run: &ComposedTextRun,
++    styles: &ResolvedStyleSet,
++) -> Option<Vec<ComposedTextRun>> {
++    if run.char_overlap.is_some() || run.footnote_marker.is_some() || run.display_text.is_some() {
++        return None;
++    }
++    let style = styles.char_styles.get(run.char_style_id as usize)?;
++    let same_font = |a: usize, b: usize| {
++        a == b
++            || (style.font_family_for_lang(a) == style.font_family_for_lang(b)
++                && style.ratio_for_lang(a) == style.ratio_for_lang(b)
++                && style.letter_spacing_for_lang(a) == style.letter_spacing_for_lang(b))
++    };
++    let mut pieces: Vec<ComposedTextRun> = Vec::new();
++    let mut lang = run.lang_index;
++    let mut start = 0;
++    let piece = |text: &str, lang_index: usize| ComposedTextRun {
++        text: text.to_string(),
++        lang_index,
++        ..run.clone()
++    };
++    for (at, ch) in run.text.char_indices() {
++        let Some(slot) = script_font_slot(ch) else {
++            continue;
++        };
++        if same_font(slot, lang) {
++            continue;
++        }
++        if at > start {
++            pieces.push(piece(&run.text[start..at], lang));
++        }
++        start = at;
++        lang = slot;
++    }
++    if pieces.is_empty() && lang == run.lang_index {
++        return None;
++    }
++    pieces.push(piece(&run.text[start..], lang));
++    Some(pieces)
++}
++
++/// [`split_line_runs_by_font`] 를 문단 전체에 적용한다.
++pub(crate) fn split_runs_by_font(
++    composed: &ComposedParagraph,
++    styles: &ResolvedStyleSet,
++) -> Option<ComposedParagraph> {
++    let split: Vec<_> = composed
++        .lines
++        .iter()
++        .map(|line| split_line_runs_by_font(&line.runs, styles))
++        .collect();
++    if split.iter().all(Option::is_none) {
++        return None;
++    }
++    let mut out = composed.clone();
++    for (line, runs) in out.lines.iter_mut().zip(split) {
++        if let Some(runs) = runs {
++            line.runs = runs;
++        }
++    }
++    Some(out)
++}
++
+ /// 문단 내 인라인 컨트롤(표/도형)의 위치를 식별한다.
+ fn identify_inline_controls(para: &Paragraph) -> Vec<InlineControl> {
+     let mut result = Vec::new();
+@@ -1540,7 +1624,10 @@ fn insert_overlap_run(
+ /// 각 run별로 해당 언어의 폰트/자간/장평을 적용하여 측정한다.
+ /// 진단 API에서 저장된 segment_width와 비교하는 데 사용한다.
+ pub fn estimate_composed_line_width(line: &ComposedLine, styles: &ResolvedStyleSet) -> f64 {
+-    line.runs
++    let split = split_line_runs_by_font(&line.runs, styles);
++    split
++        .as_deref()
++        .unwrap_or(&line.runs)
+         .iter()
+         .map(|run| {
+             let ts = resolved_to_text_style(styles, run.char_style_id, run.lang_index);
+@@ -2061,6 +2148,9 @@ pub(crate) fn recompose_stored_lines_in_frame_with_known_square_band(
+             .unwrap_or(0),
+     );
+     let stale = stored_rows_are_stale(composed, para, inner_width_px, styles);
++    if !stale && paragraph_box.admits_list_rows(&para.line_segs) {
++        return None;
++    }
+     match line_breaking::resolve_stored_line_segs_in_frame(
+         para,
+         &mut frame,
+@@ -2161,6 +2251,9 @@ pub(crate) fn probe_stored_row_disposition(
+     let composed = compose_paragraph(para);
+     let inner_width_px = paragraph_box.width_px(dpi);
+     let stale = stored_rows_are_stale(&composed, para, inner_width_px, styles);
++    if !stale && paragraph_box.admits_list_rows(&para.line_segs) {
++        return StoredRowProbeDisposition::Admitted;
++    }
+     let mut frame = paragraph_box.frame(
+         para.line_segs
+             .first()
+@@ -3045,7 +3138,12 @@ pub fn effective_text_for_metrics(run: &ComposedTextRun) -> &str {
+     // Issue #677: U+F081C 는 HWP TAC filler 이며 text_measurement 경로에서
+     // 시각 폭 0으로 처리해야 한다. display_text 로 바꾸면 이 0폭 규칙을
+     // 우회하므로 원문을 유지한다.
+-    if run.text.contains('\u{F081C}') {
++    // 한/글의 선 문자 묶음(U+F0800~F0849)도 원문으로 잰다. 한 글자가 반칸이라, 화면에 쓰는
++    // `─`(온칸)로 재면 줄이 두 배로 길어진다.
++    if run
++        .text
++        .contains(|ch| matches!(ch, '\u{F0800}'..='\u{F0849}'))
++    {
+         return &run.text;
+     }
+     run.display_text.as_deref().unwrap_or(&run.text)
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index 1b2baf560..41be1be62 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -12,7 +12,9 @@ use crate::renderer::layout::{
+     is_cjk_char, resolved_letter_spacing, resolved_to_text_style,
+ };
+ use crate::renderer::layout_frame::{FrameRowMetrics, LayoutFrame, ParagraphBox, RowSegment};
+-use crate::renderer::style_resolver::{detect_lang_category, ResolvedStyleSet};
++use crate::renderer::style_resolver::{
++    detect_lang_category, script_font_slot, ResolvedStyleSet,
++};
+ use crate::renderer::{hwpunit_to_px, px_to_hwpunit};
+ use std::ops::Range;
+ 
+@@ -420,13 +422,12 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+                         i as u32
+                     };
+                     let style_id = find_active_char_shape(char_shapes, utf16_pos);
+-                    let lang = if is_lang_neutral(c) {
+-                        token_lang
++                    let lang = if let Some(slot) = script_font_slot(c) {
++                        token_lang = slot;
++                        current_lang = slot;
++                        slot
+                     } else {
+-                        let detected = detect_lang_category(c);
+-                        token_lang = detected;
+-                        current_lang = detected;
+-                        detected
++                        token_lang
+                     };
+                     let ts = resolved_to_text_style(styles, style_id, lang);
+                     let fs = if ts.font_size > 0.0 {
+@@ -454,12 +455,11 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+                         i as u32
+                     };
+                     let style_id = find_active_char_shape(char_shapes, utf16_pos);
+-                    let lang = if is_lang_neutral(c) {
+-                        current_lang
++                    let lang = if let Some(slot) = script_font_slot(c) {
++                        current_lang = slot;
++                        slot
+                     } else {
+-                        let detected = detect_lang_category(c);
+-                        current_lang = detected;
+-                        detected
++                        current_lang
+                     };
+                     let ts = resolved_to_text_style(styles, style_id, lang);
+                     let fs = if ts.font_size > 0.0 {
+@@ -588,11 +588,11 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+                         i as u32
+                     };
+                     let style_id = find_active_char_shape(char_shapes, utf16_pos);
+-                    let lang = if is_lang_neutral(c) {
+-                        current_lang
++                    let lang = if let Some(slot) = script_font_slot(c) {
++                        current_lang = slot;
++                        slot
+                     } else {
+-                        current_lang = 1; // English
+-                        1
++                        current_lang
+                     };
+                     let ts = resolved_to_text_style(styles, style_id, lang);
+                     let fs = if ts.font_size > 0.0 {
+@@ -627,7 +627,7 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+                                 ci as u32
+                             };
+                             let sid = find_active_char_shape(char_shapes, u16p);
+-                            let lang = if is_lang_neutral(c) { current_lang } else { 1 };
++                            let lang = script_font_slot(c).unwrap_or(current_lang);
+                             let ts = resolved_to_text_style(styles, sid, lang);
+                             estimate_text_width_unrounded(&c.to_string(), &ts)
+                                 + inline_width_px_at(inline_controls, ci)
+@@ -713,12 +713,11 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+                 i as u32
+             };
+             let style_id = find_active_char_shape(char_shapes, utf16_pos);
+-            let lang = if is_lang_neutral(ch) {
+-                current_lang
++            let lang = if let Some(slot) = script_font_slot(ch) {
++                current_lang = slot;
++                slot
+             } else {
+-                let detected = detect_lang_category(ch);
+-                current_lang = detected;
+-                detected
++                current_lang
+             };
+             let ts = resolved_to_text_style(styles, style_id, lang);
+             let fs = if ts.font_size > 0.0 {
+@@ -764,12 +763,11 @@ fn measure_token_width(
+             idx as u32
+         };
+         let style_id = find_active_char_shape(char_shapes, utf16_pos);
+-        let lang = if is_lang_neutral(ch) {
+-            current_lang
++        let lang = if let Some(slot) = script_font_slot(ch) {
++            current_lang = slot;
++            slot
+         } else {
+-            let detected = detect_lang_category(ch);
+-            current_lang = detected;
+-            detected
++            current_lang
+         };
+         let ts = resolved_to_text_style(styles, style_id, lang);
+         total += estimate_text_width_unrounded(&ch.to_string(), &ts)
+@@ -792,11 +790,7 @@ fn measure_char_width(
+         .copied()
+         .unwrap_or(char_idx as u32);
+     let style_id = find_active_char_shape(char_shapes, utf16_pos);
+-    let lang = if is_lang_neutral(ch) {
+-        default_lang
+-    } else {
+-        detect_lang_category(ch)
+-    };
++    let lang = script_font_slot(ch).unwrap_or(default_lang);
+     let style = resolved_to_text_style(styles, style_id, lang);
+     estimate_text_width_unrounded(&ch.to_string(), &style)
+         + inline_width_px_at(inline_controls, char_idx)
+@@ -841,12 +835,11 @@ fn prepare_paragraph_projection(
+     base_positions.push(pen);
+ 
+     for (index, character) in text_chars.iter().copied().enumerate() {
+-        let language_index = if is_lang_neutral(character) {
+-            current_lang
++        let language_index = if let Some(slot) = script_font_slot(character) {
++            current_lang = slot;
++            slot
+         } else {
+-            let detected = detect_lang_category(character);
+-            current_lang = detected;
+-            detected
++            current_lang
+         };
+         let utf16_pos = para
+             .char_offsets
+@@ -1232,8 +1225,8 @@ fn resolved_letter_spacing_px(
+         .iter()
+         .enumerate()
+         .map(|(idx, ch)| {
+-            if !is_lang_neutral(*ch) {
+-                lang = detect_lang_category(*ch);
++            if let Some(slot) = script_font_slot(*ch) {
++                lang = slot;
+             }
+             let utf16_pos = char_offsets.get(idx).copied().unwrap_or(idx as u32);
+             let style_id = find_active_char_shape(char_shapes, utf16_pos);
+@@ -2268,9 +2261,9 @@ fn reserve_paragraph_head_width(
+     para: &Paragraph,
+     styles: &ResolvedStyleSet,
+ ) {
+-    let Some(first) = para.text.chars().next() else {
++    if para.text.is_empty() {
+         return;
+-    };
++    }
+     let Some(head) = styles
+         .para_styles
+         .get(para.para_shape_id as usize)
+@@ -2285,14 +2278,10 @@ fn reserve_paragraph_head_width(
+     } else {
+         body_style_id
+     };
+-    let lang = detect_lang_category(first);
++    let lang = head.text.chars().find_map(script_font_slot).unwrap_or(0);
+     let head_style = resolved_to_text_style(styles, head_style_id, lang);
+-    let distance = if head.distance_is_value {
+-        crate::renderer::hwpunit_to_px(head.text_distance as i32, crate::renderer::DEFAULT_DPI)
+-    } else {
+-        head_style.font_size * f64::from(head.text_distance) / 100.0
+-    };
+-    let head_width = estimate_text_width(&head.text, &head_style) + distance.max(0.0);
++    let head_width =
++        estimate_text_width(&head.text, &head_style) + head.distance_px(head_style.font_size);
+     match tokens.first_mut() {
+         Some(BreakToken::Text {
+             base_width,
+diff --git a/src/renderer/composer/tests.rs b/src/renderer/composer/tests.rs
+index 30997cd05..403bdb966 100644
+--- a/src/renderer/composer/tests.rs
++++ b/src/renderer/composer/tests.rs
+@@ -2403,3 +2403,35 @@ fn owned_rowbreak_tac_height_selects_current_or_multirow_frames() {
+     let undersized = para_with_rows(4, 32_338);
+     assert_eq!(owned_rowbreak_tac_height(&undersized, 0), None);
+ }
++
++/// 부호는 앞 글자가 한글이어도 영문 글꼴로 재고 그린다. 언어마다 글꼴이 같으면 나누지 않는다.
++#[test]
++fn punctuation_uses_the_latin_font_after_hangul() {
++    use crate::renderer::style_resolver::{ResolvedCharStyle, ResolvedStyleSet};
++    let styles = |latin: &str| ResolvedStyleSet {
++        char_styles: vec![ResolvedCharStyle {
++            font_family: "휴먼명조".to_string(),
++            font_families: vec!["휴먼명조".to_string(), latin.to_string()],
++            ..Default::default()
++        }],
++        ..Default::default()
++    };
++    let run = ComposedTextRun {
++        text: "가 (나)-다".to_string(),
++        char_style_id: 0,
++        lang_index: 0,
++        char_overlap: None,
++        footnote_marker: None,
++        display_text: None,
++    };
++    let split = split_line_runs_by_font(&[run.clone()], &styles("HCI Poppy")).unwrap();
++    let parts: Vec<_> = split
++        .iter()
++        .map(|r| (r.text.as_str(), r.lang_index))
++        .collect();
++    assert_eq!(
++        parts,
++        [("가 ", 0), ("(", 1), ("나", 0), (")-", 1), ("다", 0)]
++    );
++    assert!(split_line_runs_by_font(&[run], &styles("휴먼명조")).is_none());
++}
+diff --git a/src/renderer/hancom_latin_widths.rs b/src/renderer/hancom_latin_widths.rs
+new file mode 100644
+index 000000000..aead437ae
+--- /dev/null
++++ b/src/renderer/hancom_latin_widths.rs
+@@ -0,0 +1,504 @@
++// 한/글의 옛 글꼴(HFT)로 쓴 영문·숫자·부호의 폭
++
++/// 표에 담은 글자. ASCII 다음에 영문 글꼴로 그리는 부호가 온다.
++const EXTRA: [char; 9] = ['·', '‘', '’', '“', '”', '±', '×', '÷', '°'];
++const COUNT: usize = 94 + EXTRA.len();
++
++/// 한/글 옛 글꼴의 영문 폭(1/1000em). 그릴 글꼴은 브라우저에 있는 다른 글꼴로 바꾸지만
++/// 폭까지 그 글꼴로 재면 줄 나눔이 달라지므로, 한/글 2024 에서 잰 값을 쓴다(50pt, 2026-12-30).
++pub(crate) fn hancom_latin_width(face: &str, ch: char) -> Option<u16> {
++    let index = match ch {
++        '!'..='~' => ch as usize - 0x21,
++        _ => 94 + EXTRA.iter().position(|&extra| extra == ch)?,
++    };
++    hancom_latin_widths(face).map(|widths| widths[index])
++}
++
++/// 굵게 하면 글자마다 0.05em 씩 넓어지는 옛 글꼴인지. 같은 옛 글꼴이라도 영문 전용
++/// (HCI·BT)과 일반 글꼴은 굵게 해도 폭이 그대로다(한/글 2024, 10·20·30pt·장평 80% 실측).
++pub(crate) fn widens_when_bold(face: &str) -> bool {
++    has_hancom_latin_widths(face) && !face.starts_with("HCI ") && !face.ends_with(" BT")
++}
++
++pub(crate) fn has_hancom_latin_widths(face: &str) -> bool {
++    hancom_latin_widths(face).is_some()
++}
++
++fn hancom_latin_widths(face: &str) -> Option<&'static [u16; COUNT]> {
++    Some(match face {
++        "명조" | "고딕" | "산세리프" | "필기" => &W0,
++        "HCI Poppy" => &W1,
++        "#세나루" => &W2,
++        "AmeriGarmnd BT" => &W3,
++        "신명 신신명조" => &W4,
++        "HCI Tulip" => &W5,
++        "HCI Hollyhock" => &W6,
++        "신명 디나루" => &W7,
++        "신명 세명조" => &W8,
++        "신명 신명조" => &W9,
++        "#디나루" => &W10,
++        "시스템" => &W11,
++        "신명 태고딕" => &W12,
++        "중간공한" => &W13,
++        "신명 신문명조" => &W14,
++        "신명 중명조" => &W15,
++        "#태고딕" => &W16,
++        "신명 중고딕" => &W17,
++        "신명 태명조" => &W18,
++        "타이프" => &W19,
++        "신명 신그래픽" => &W20,
++        "양재 튼튼B" => &W21,
++        "신명 견고딕" => &W22,
++        "신명 견명조" => &W23,
++        "#중고딕" => &W24,
++        "HCI Morning Glory" => &W25,
++        "HCI Centaurea" => &W26,
++        "HCI Bellflower" => &W27,
++        "HCI Hollyhock Narrow" => &W28,
++        "HCI Columbine" => &W29,
++        "HCI Acacia" => &W30,
++        "한양신명조" => &H0,
++        "한양중고딕" => &H1,
++        "한양견명조" => &H2,
++        "한양견고딕" => &H3,
++        _ => return None,
++    })
++}
++
++// 한양신명조
++#[rustfmt::skip]
++static H0: [u16; COUNT] = [
++    324, 422, 451, 602, 919, 813, 386, 396, 374, 523, 566, 235, 571, 242, 391, 500,
++    500, 500, 500, 500, 500, 500, 500, 500, 500, 276, 290, 729, 571, 734, 511, 921,
++    794, 703, 688, 748, 676, 655, 744, 784, 336, 449, 792, 645, 959, 777, 746, 628,
++    756, 703, 648, 775, 772, 780, 1036, 753, 768, 597, 362, 396, 353, 429, 500, 384,
++    509, 557, 485, 545, 482, 353, 588, 561, 276, 314, 557, 273, 859, 564, 516, 535,
++    547, 403, 487, 353, 561, 580, 840, 590, 573, 473, 417, 278, 420, 500, 384, 230,
++    230, 441, 441, 616, 616, 624, 408,
++];
++
++// 한양중고딕
++#[rustfmt::skip]
++static H1: [u16; COUNT] = [
++    247, 420, 535, 528, 866, 643, 240, 288, 281, 369, 518, 247, 518, 245, 264, 500,
++    500, 500, 500, 500, 500, 500, 500, 500, 500, 247, 245, 583, 518, 580, 523, 998,
++    631, 628, 698, 693, 648, 592, 751, 688, 247, 470, 631, 540, 804, 693, 748, 636,
++    753, 691, 636, 585, 688, 633, 904, 619, 619, 585, 254, 283, 252, 446, 500, 254,
++    535, 528, 482, 533, 533, 257, 528, 528, 194, 194, 473, 194, 808, 528, 537, 535,
++    530, 309, 480, 257, 530, 477, 696, 470, 465, 485, 309, 237, 307, 500, 381, 225,
++    225, 377, 374, 667, 619, 619, 422,
++];
++
++// 한양견명조
++#[rustfmt::skip]
++static H2: [u16; COUNT] = [
++    405, 492, 465, 628, 947, 837, 389, 405, 384, 528, 638, 283, 640, 314, 420, 561,
++    561, 561, 564, 561, 561, 561, 564, 561, 561, 336, 338, 739, 640, 736, 561, 936,
++    818, 806, 748, 796, 722, 698, 813, 828, 379, 511, 856, 693, 981, 813, 796, 676,
++    811, 746, 684, 818, 818, 804, 1067, 801, 794, 648, 393, 420, 386, 422, 500, 381,
++    547, 595, 521, 580, 521, 434, 626, 597, 312, 324, 597, 307, 892, 614, 557, 583,
++    585, 446, 525, 381, 597, 628, 868, 631, 612, 511, 456, 312, 453, 500, 384, 302,
++    302, 525, 523, 616, 616, 624, 408,
++];
++
++// 한양견고딕
++#[rustfmt::skip]
++static H3: [u16; COUNT] = [
++    333, 482, 580, 561, 907, 712, 261, 369, 377, 417, 518, 326, 518, 324, 338, 564,
++    561, 561, 564, 561, 561, 561, 564, 561, 561, 321, 324, 722, 518, 700, 609, 1000,
++    722, 722, 720, 722, 667, 612, 777, 722, 278, 557, 722, 609, 832, 720, 777, 664,
++    768, 722, 667, 609, 722, 667, 943, 667, 667, 612, 336, 343, 336, 427, 500, 266,
++    557, 612, 554, 612, 557, 333, 612, 609, 278, 278, 557, 278, 888, 609, 612, 612,
++    612, 389, 557, 333, 612, 557, 777, 557, 557, 500, 401, 300, 401, 500, 333, 300,
++    300, 549, 549, 813, 811, 811, 437,
++];
++
++// 명조, 고딕, 산세리프, 필기
++#[rustfmt::skip]
++static W0: [u16; COUNT] = [
++    500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500,
++    500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500,
++    500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500,
++    500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500,
++    500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500,
++    500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500,
++    500, 500, 500, 500, 500, 500, 500,
++];
++
++// HCI Poppy
++#[rustfmt::skip]
++static W1: [u16; COUNT] = [
++    278, 369, 604, 500, 840, 777, 278, 333, 331, 389, 604, 249, 331, 247, 607, 500,
++    500, 500, 497, 500, 500, 500, 497, 500, 500, 249, 247, 604, 604, 604, 444, 746,
++    777, 609, 708, 775, 609, 554, 760, 830, 336, 331, 724, 609, 945, 830, 784, 602,
++    784, 667, 525, 612, 777, 722, 998, 667, 667, 667, 333, 604, 331, 604, 500, 276,
++    500, 554, 444, 609, 477, 331, 554, 583, 290, 233, 554, 290, 883, 583, 547, 600,
++    561, 396, 425, 324, 602, 564, 832, 516, 554, 500, 333, 604, 331, 604, 386, 278,
++    278, 500, 497, 616, 614, 621, 408,
++];
++
++// #세나루
++#[rustfmt::skip]
++static W2: [u16; COUNT] = [
++    218, 398, 640, 480, 844, 676, 209, 331, 333, 333, 998, 209, 333, 209, 500, 480,
++    480, 480, 477, 480, 480, 480, 477, 480, 480, 209, 206, 480, 991, 480, 477, 991,
++    595, 595, 655, 657, 542, 542, 686, 655, 209, 439, 614, 564, 751, 657, 708, 595,
++    708, 595, 542, 542, 655, 592, 864, 583, 636, 521, 333, 500, 333, 333, 998, 209,
++    542, 542, 480, 542, 480, 281, 542, 542, 209, 209, 477, 209, 760, 542, 542, 542,
++    542, 324, 439, 259, 521, 427, 645, 427, 427, 427, 333, 252, 333, 969, 379, 209,
++    209, 401, 398, 667, 619, 619, 422,
++];
++
++// AmeriGarmnd BT
++#[rustfmt::skip]
++static W3: [u16; COUNT] = [
++    273, 329, 768, 494, 823, 660, 168, 276, 276, 500, 832, 249, 329, 249, 273, 494,
++    494, 494, 497, 494, 494, 494, 497, 494, 494, 273, 276, 832, 832, 832, 381, 986,
++    657, 607, 602, 734, 547, 500, 727, 772, 331, 386, 715, 494, 828, 768, 739, 547,
++    739, 597, 441, 602, 715, 660, 993, 712, 662, 604, 329, 273, 329, 1000, 500, 500,
++    410, 494, 384, 492, 396, 273, 494, 492, 235, 235, 497, 249, 768, 500, 449, 494,
++    494, 331, 329, 326, 494, 444, 662, 439, 441, 386, 500, 500, 500, 832, 249, 218,
++    218, 384, 381, 832, 832, 832, 329,
++];
++
++// 신명 신신명조
++#[rustfmt::skip]
++static W4: [u16; COUNT] = [
++    500, 398, 600, 600, 1000, 1000, 398, 500, 500, 500, 1000, 398, 500, 398, 500, 600,
++    600, 600, 600, 600, 600, 600, 600, 600, 600, 500, 500, 500, 1000, 500, 600, 1000,
++    804, 849, 777, 825, 775, 744, 828, 885, 441, 612, 808, 727, 993, 864, 835, 724,
++    835, 780, 688, 722, 864, 772, 1015, 756, 758, 669, 500, 500, 500, 500, 500, 401,
++    619, 616, 513, 640, 564, 384, 580, 667, 362, 350, 657, 367, 933, 669, 566, 638,
++    614, 521, 535, 461, 669, 600, 825, 597, 597, 552, 500, 500, 500, 998, 384, 199,
++    199, 300, 300, 616, 616, 624, 408,
++];
++
++// HCI Tulip
++#[rustfmt::skip]
++static W5: [u16; COUNT] = [
++    331, 405, 500, 497, 832, 777, 333, 331, 331, 497, 564, 247, 331, 247, 278, 497,
++    500, 500, 497, 500, 500, 500, 497, 500, 500, 278, 276, 564, 564, 564, 444, 919,
++    722, 667, 667, 722, 609, 554, 722, 722, 331, 389, 722, 609, 888, 722, 722, 554,
++    722, 667, 554, 609, 722, 722, 943, 722, 722, 609, 331, 276, 331, 468, 500, 331,
++    444, 500, 441, 500, 444, 333, 500, 500, 278, 278, 497, 278, 777, 500, 500, 497,
++    500, 333, 389, 278, 500, 500, 722, 497, 500, 444, 477, 199, 477, 537, 384, 331,
++    331, 441, 444, 616, 614, 621, 408,
++];
++
++// HCI Hollyhock
++#[rustfmt::skip]
++static W6: [u16; COUNT] = [
++    278, 355, 554, 554, 888, 667, 221, 333, 331, 389, 580, 278, 331, 276, 278, 554,
++    554, 554, 554, 554, 554, 554, 554, 554, 554, 278, 278, 580, 583, 583, 554, 1015,
++    667, 667, 722, 722, 667, 609, 777, 722, 278, 500, 667, 554, 832, 722, 777, 669,
++    777, 722, 667, 609, 722, 667, 943, 667, 667, 609, 276, 278, 278, 470, 554, 221,
++    554, 554, 500, 554, 554, 278, 554, 554, 221, 221, 500, 221, 832, 554, 554, 554,
++    554, 331, 497, 278, 554, 500, 722, 500, 500, 500, 333, 259, 333, 583, 381, 221,
++    221, 331, 331, 669, 619, 621, 425,
++];
++
++// 신명 디나루
++#[rustfmt::skip]
++static W7: [u16; COUNT] = [
++    500, 398, 660, 660, 1000, 1000, 398, 500, 500, 500, 1000, 398, 500, 398, 500, 660,
++    660, 660, 660, 660, 660, 660, 660, 660, 660, 500, 500, 500, 1000, 500, 660, 1000,
++    782, 712, 763, 770, 760, 729, 818, 772, 341, 585, 710, 688, 871, 768, 818, 720,
++    818, 765, 712, 746, 770, 724, 988, 684, 715, 741, 500, 500, 500, 500, 500, 401,
++    662, 621, 564, 624, 619, 480, 621, 628, 295, 295, 561, 295, 895, 626, 621, 621,
++    621, 465, 573, 456, 626, 566, 784, 573, 559, 648, 500, 500, 500, 998, 381, 201,
++    199, 300, 300, 667, 619, 619, 422,
++];
++
++// 신명 세명조
++#[rustfmt::skip]
++static W8: [u16; COUNT] = [
++    500, 398, 619, 619, 1000, 1000, 398, 500, 500, 500, 1000, 398, 500, 398, 500, 619,
++    619, 619, 621, 619, 619, 619, 621, 619, 619, 500, 500, 500, 1000, 500, 619, 998,
++    787, 739, 727, 772, 657, 660, 760, 780, 336, 485, 775, 645, 928, 789, 756, 602,
++    768, 724, 693, 672, 765, 768, 976, 748, 756, 626, 500, 500, 500, 500, 500, 401,
++    552, 564, 518, 573, 554, 372, 559, 580, 266, 312, 571, 319, 844, 588, 564, 573,
++    564, 381, 485, 345, 597, 626, 842, 600, 588, 535, 500, 500, 500, 998, 384, 199,
++    199, 300, 300, 616, 616, 624, 408,
++];
++
++// 신명 신명조
++#[rustfmt::skip]
++static W9: [u16; COUNT] = [
++    500, 398, 640, 640, 1000, 1000, 398, 500, 500, 500, 1000, 398, 500, 398, 500, 638,
++    640, 640, 638, 640, 640, 640, 638, 640, 640, 500, 500, 500, 1000, 500, 640, 1000,
++    777, 780, 782, 837, 780, 751, 835, 895, 434, 612, 818, 729, 1007, 876, 840, 732,
++    842, 787, 691, 724, 873, 777, 1034, 763, 763, 669, 500, 500, 500, 500, 500, 401,
++    619, 619, 509, 638, 561, 374, 580, 672, 355, 338, 660, 357, 947, 674, 564, 640,
++    612, 482, 528, 456, 672, 602, 835, 600, 600, 547, 500, 500, 500, 998, 384, 199,
++    199, 300, 300, 616, 616, 624, 408,
++];
++
++// #디나루
++#[rustfmt::skip]
++static W10: [u16; COUNT] = [
++    269, 444, 580, 578, 1039, 655, 288, 259, 259, 365, 624, 288, 403, 288, 500, 578,
++    578, 578, 580, 578, 578, 578, 580, 578, 578, 288, 290, 624, 624, 624, 578, 830,
++    674, 712, 751, 732, 636, 597, 789, 751, 269, 540, 693, 578, 904, 751, 789, 674,
++    789, 710, 674, 595, 751, 636, 964, 636, 674, 636, 259, 500, 259, 600, 1000, 290,
++    559, 616, 559, 616, 559, 307, 595, 580, 230, 230, 540, 233, 885, 578, 597, 616,
++    616, 396, 518, 326, 578, 518, 789, 540, 521, 500, 333, 221, 333, 600, 381, 288,
++    288, 441, 444, 669, 619, 619, 422,
++];
++
++// 시스템
++#[rustfmt::skip]
++static W11: [u16; COUNT] = [
++    187, 281, 516, 511, 640, 592, 209, 300, 249, 329, 485, 199, 405, 180, 389, 485,
++    485, 485, 485, 485, 485, 485, 485, 485, 485, 235, 235, 434, 456, 372, 475, 693,
++    588, 592, 602, 619, 552, 521, 628, 614, 189, 427, 585, 475, 748, 628, 628, 573,
++    628, 600, 564, 552, 607, 580, 808, 566, 557, 521, 300, 398, 247, 379, 458, 211,
++    441, 492, 456, 494, 463, 269, 497, 477, 175, 233, 434, 168, 739, 477, 480, 494,
++    500, 297, 427, 300, 477, 434, 638, 415, 432, 410, 300, 168, 245, 470, 381, 201,
++    199, 321, 324, 667, 619, 619, 422,
++];
++
++// 신명 태고딕
++#[rustfmt::skip]
++static W12: [u16; COUNT] = [
++    500, 398, 691, 691, 1000, 1000, 398, 500, 500, 500, 1000, 398, 500, 398, 500, 688,
++    691, 691, 688, 691, 691, 691, 688, 691, 691, 500, 500, 500, 1000, 500, 691, 1000,
++    849, 768, 825, 828, 763, 732, 880, 825, 360, 628, 768, 688, 936, 820, 883, 789,
++    878, 828, 768, 705, 823, 794, 1075, 792, 780, 710, 500, 500, 500, 500, 500, 401,
++    640, 688, 590, 643, 645, 417, 643, 648, 314, 312, 588, 314, 931, 648, 645, 648,
++    648, 434, 597, 379, 648, 595, 816, 621, 571, 580, 500, 500, 500, 998, 381, 201,
++    199, 398, 401, 669, 619, 619, 422,
++];
++
++// 중간공한
++#[rustfmt::skip]
++static W13: [u16; COUNT] = [
++    441, 386, 566, 525, 660, 583, 254, 331, 367, 405, 592, 242, 585, 242, 710, 480,
++    295, 425, 451, 446, 468, 449, 403, 477, 458, 698, 698, 273, 600, 295, 571, 799,
++    592, 504, 657, 602, 425, 386, 758, 566, 192, 317, 487, 331, 880, 640, 784, 410,
++    756, 415, 456, 398, 477, 509, 844, 500, 485, 545, 295, 489, 283, 482, 410, 257,
++    475, 485, 413, 482, 453, 257, 482, 415, 154, 158, 381, 158, 578, 403, 458, 477,
++    473, 302, 295, 254, 384, 441, 688, 398, 408, 429, 252, 230, 249, 645, 384, 257,
++    257, 410, 408, 616, 616, 624, 408,
++];
++
++// 신명 신문명조
++#[rustfmt::skip]
++static W14: [u16; COUNT] = [
++    500, 500, 500, 1000, 1000, 1000, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500,
++    500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 1000,
++    657, 684, 686, 763, 657, 604, 736, 763, 343, 396, 710, 580, 947, 763, 763, 607,
++    763, 631, 554, 631, 736, 657, 947, 631, 631, 578, 500, 500, 500, 500, 500, 500,
++    475, 554, 475, 554, 500, 288, 554, 578, 264, 237, 552, 264, 842, 552, 528, 525,
++    552, 393, 449, 309, 552, 473, 710, 525, 500, 446, 500, 500, 500, 500, 384, 201,
++    199, 300, 300, 616, 616, 624, 408,
++];
++
++// 신명 중명조
++#[rustfmt::skip]
++static W15: [u16; COUNT] = [
++    500, 398, 619, 619, 1000, 1000, 398, 500, 500, 500, 1000, 398, 500, 398, 500, 619,
++    619, 619, 621, 619, 619, 619, 621, 619, 619, 500, 500, 500, 1000, 500, 619, 998,
++    820, 816, 823, 888, 818, 787, 878, 938, 463, 648, 859, 770, 1055, 919, 880, 770,
++    883, 828, 727, 765, 919, 820, 1084, 806, 804, 708, 500, 500, 500, 500, 500, 401,
++    655, 655, 537, 674, 595, 386, 628, 710, 379, 362, 698, 381, 998, 708, 595, 674,
++    648, 516, 561, 485, 710, 636, 878, 636, 636, 580, 500, 500, 500, 998, 384, 199,
++    199, 300, 300, 616, 616, 624, 408,
++];
++
++// #태고딕
++#[rustfmt::skip]
++static W16: [u16; COUNT] = [
++    264, 422, 528, 528, 950, 616, 264, 278, 278, 350, 568, 264, 369, 264, 500, 475,
++    475, 475, 475, 475, 475, 475, 475, 475, 475, 278, 278, 571, 571, 571, 528, 684,
++    571, 602, 616, 616, 540, 509, 648, 616, 237, 461, 585, 492, 760, 616, 650, 571,
++    650, 602, 554, 506, 616, 523, 808, 554, 554, 540, 297, 500, 295, 600, 998, 264,
++    475, 523, 475, 523, 475, 269, 506, 489, 206, 206, 458, 206, 744, 492, 509, 523,
++    523, 302, 444, 285, 492, 444, 664, 461, 444, 427, 295, 221, 295, 600, 379, 264,
++    264, 422, 422, 667, 619, 619, 422,
++];
++
++// 신명 중고딕
++#[rustfmt::skip]
++static W17: [u16; COUNT] = [
++    500, 398, 679, 679, 1000, 1000, 398, 500, 500, 500, 1000, 398, 500, 398, 500, 679,
++    679, 679, 681, 679, 679, 679, 681, 679, 679, 500, 500, 500, 1000, 500, 679, 998,
++    816, 772, 775, 784, 715, 679, 888, 832, 319, 652, 787, 652, 1065, 895, 888, 712,
++    854, 775, 768, 717, 888, 777, 1149, 847, 732, 698, 500, 500, 500, 500, 500, 401,
++    643, 693, 585, 696, 643, 456, 698, 703, 324, 324, 597, 321, 1051, 700, 696, 693,
++    693, 458, 583, 381, 705, 636, 928, 650, 636, 528, 500, 500, 500, 998, 381, 201,
++    199, 300, 300, 667, 619, 619, 422,
++];
++
++// 신명 태명조
++#[rustfmt::skip]
++static W18: [u16; COUNT] = [
++    500, 398, 710, 710, 1000, 1000, 398, 500, 500, 500, 1000, 398, 500, 398, 500, 710,
++    710, 710, 710, 710, 710, 710, 710, 710, 710, 500, 500, 500, 1000, 500, 710, 1000,
++    724, 799, 789, 847, 770, 691, 852, 847, 374, 655, 770, 645, 959, 792, 844, 657,
++    854, 753, 712, 672, 835, 744, 969, 768, 688, 684, 500, 500, 500, 500, 500, 401,
++    648, 705, 607, 708, 604, 389, 619, 744, 372, 372, 703, 372, 1027, 748, 645, 705,
++    662, 500, 607, 451, 768, 607, 859, 643, 698, 564, 500, 500, 500, 998, 384, 199,
++    199, 398, 401, 616, 616, 624, 408,
++];
++
++// 타이프
++#[rustfmt::skip]
++static W19: [u16; COUNT] = [
++    614, 614, 616, 614, 614, 614, 616, 614, 614, 614, 616, 614, 614, 614, 616, 614,
++    614, 614, 616, 614, 614, 614, 616, 614, 614, 614, 616, 614, 614, 614, 616, 614,
++    614, 614, 616, 614, 614, 614, 616, 614, 614, 614, 616, 614, 614, 614, 616, 614,
++    614, 614, 616, 614, 614, 614, 616, 614, 614, 614, 616, 614, 614, 614, 616, 614,
++    614, 614, 616, 614, 614, 614, 616, 614, 614, 614, 616, 614, 614, 614, 616, 614,
++    614, 614, 616, 614, 614, 614, 616, 614, 614, 614, 616, 614, 614, 614, 333, 614,
++    614, 614, 616, 811, 811, 811, 437,
++];
++
++// 신명 신그래픽
++#[rustfmt::skip]
++static W20: [u16; COUNT] = [
++    500, 398, 619, 619, 1000, 1000, 398, 500, 500, 500, 1000, 398, 500, 398, 500, 619,
++    619, 619, 621, 619, 619, 619, 621, 619, 619, 500, 500, 500, 1000, 500, 619, 998,
++    780, 696, 756, 760, 693, 662, 811, 756, 300, 559, 698, 619, 866, 751, 813, 720,
++    808, 758, 698, 657, 753, 724, 1010, 720, 710, 640, 500, 500, 500, 500, 500, 401,
++    571, 619, 521, 619, 576, 401, 571, 578, 245, 245, 518, 242, 859, 578, 573, 578,
++    576, 362, 528, 317, 576, 523, 748, 549, 500, 511, 500, 500, 500, 998, 374, 230,
++    230, 410, 410, 832, 832, 832, 374,
++];
++
++// 양재 튼튼B
++#[rustfmt::skip]
++static W21: [u16; COUNT] = [
++    331, 326, 770, 597, 708, 626, 178, 345, 345, 506, 832, 307, 832, 307, 290, 597,
++    597, 597, 597, 597, 597, 597, 597, 597, 597, 331, 331, 832, 832, 832, 549, 995,
++    621, 667, 669, 672, 607, 580, 710, 691, 285, 410, 645, 513, 760, 681, 708, 602,
++    739, 640, 638, 590, 662, 609, 866, 612, 557, 568, 348, 290, 345, 995, 506, 509,
++    528, 552, 525, 554, 533, 293, 547, 545, 247, 252, 521, 249, 811, 547, 545, 552,
++    552, 357, 523, 300, 545, 458, 717, 473, 458, 487, 509, 506, 509, 832, 333, 326,
++    326, 461, 463, 811, 811, 811, 437,
++];
++
++// 신명 견고딕
++#[rustfmt::skip]
++static W22: [u16; COUNT] = [
++    500, 398, 691, 691, 1000, 1000, 398, 500, 500, 500, 1000, 398, 500, 398, 500, 688,
++    691, 691, 688, 691, 691, 691, 688, 691, 691, 500, 500, 500, 1000, 500, 691, 1000,
++    775, 775, 772, 835, 715, 660, 813, 832, 329, 652, 787, 662, 1072, 895, 895, 734,
++    854, 770, 772, 717, 895, 844, 1147, 847, 789, 717, 500, 500, 500, 500, 500, 401,
++    657, 705, 588, 700, 648, 420, 700, 708, 333, 336, 652, 333, 1084, 712, 700, 705,
++    703, 475, 590, 475, 705, 652, 955, 648, 652, 583, 500, 500, 500, 998, 381, 201,
++    199, 398, 401, 669, 619, 619, 422,
++];
++
++// 신명 견명조
++#[rustfmt::skip]
++static W23: [u16; COUNT] = [
++    500, 398, 679, 679, 1000, 1000, 398, 500, 500, 500, 1000, 398, 500, 398, 500, 679,
++    679, 679, 681, 679, 679, 679, 681, 679, 679, 500, 500, 500, 1000, 500, 679, 998,
++    756, 808, 782, 847, 789, 756, 837, 861, 456, 681, 854, 748, 995, 823, 835, 765,
++    835, 835, 691, 744, 832, 763, 986, 739, 751, 703, 500, 500, 500, 500, 500, 401,
++    724, 758, 636, 751, 672, 451, 722, 808, 439, 415, 792, 420, 1067, 796, 705, 775,
++    748, 621, 600, 547, 792, 715, 991, 729, 727, 664, 500, 500, 500, 998, 384, 199,
++    199, 398, 401, 616, 616, 624, 408,
++];
++
++// #중고딕
++#[rustfmt::skip]
++static W24: [u16; COUNT] = [
++    249, 300, 988, 500, 988, 636, 252, 500, 500, 374, 988, 300, 500, 300, 500, 500,
++    500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 1000, 500, 500, 988,
++    561, 614, 624, 657, 564, 552, 676, 657, 249, 331, 676, 540, 832, 676, 655, 583,
++    655, 624, 626, 549, 592, 583, 823, 552, 583, 530, 500, 500, 500, 389, 1000, 252,
++    561, 561, 477, 552, 530, 324, 542, 552, 249, 300, 500, 252, 832, 552, 521, 552,
++    552, 386, 500, 355, 525, 475, 696, 475, 475, 427, 333, 271, 333, 991, 379, 249,
++    249, 300, 300, 667, 619, 619, 422,
++];
++
++// HCI Morning Glory
++#[rustfmt::skip]
++static W25: [u16; COUNT] = [
++    295, 389, 554, 554, 832, 816, 204, 333, 331, 497, 604, 276, 331, 276, 278, 554,
++    554, 554, 554, 554, 554, 554, 554, 554, 554, 278, 278, 604, 604, 604, 444, 734,
++    722, 722, 722, 777, 722, 667, 777, 830, 405, 554, 777, 667, 943, 813, 777, 667,
++    777, 722, 631, 667, 813, 722, 979, 703, 703, 609, 331, 604, 331, 604, 500, 201,
++    554, 554, 444, 573, 500, 333, 537, 609, 314, 295, 592, 314, 888, 609, 497, 571,
++    554, 444, 463, 389, 609, 537, 777, 537, 537, 482, 331, 604, 331, 604, 386, 204,
++    204, 389, 389, 616, 614, 621, 408,
++];
++
++// HCI Centaurea
++#[rustfmt::skip]
++static W26: [u16; COUNT] = [
++    278, 218, 679, 439, 679, 777, 237, 259, 218, 420, 518, 218, 278, 218, 338, 439,
++    439, 439, 439, 439, 439, 439, 439, 439, 439, 259, 237, 521, 518, 518, 379, 700,
++    619, 600, 518, 698, 619, 578, 619, 679, 379, 398, 660, 578, 840, 698, 600, 537,
++    600, 600, 461, 500, 739, 640, 878, 561, 561, 619, 240, 477, 319, 518, 500, 237,
++    420, 420, 341, 439, 341, 321, 398, 439, 237, 218, 439, 237, 619, 461, 398, 439,
++    398, 300, 319, 321, 461, 439, 679, 420, 398, 439, 237, 518, 237, 518, 386, 237,
++    237, 338, 360, 616, 614, 621, 408,
++];
++
++// HCI Bellflower
++#[rustfmt::skip]
++static W27: [u16; COUNT] = [
++    300, 379, 600, 619, 897, 799, 218, 300, 300, 439, 600, 319, 398, 319, 600, 619,
++    619, 619, 619, 619, 619, 619, 619, 619, 619, 319, 319, 600, 600, 600, 540, 820,
++    679, 739, 741, 799, 720, 640, 799, 799, 341, 600, 722, 600, 919, 739, 799, 619,
++    820, 722, 660, 619, 780, 700, 959, 722, 640, 640, 300, 600, 300, 600, 497, 218,
++    578, 619, 518, 619, 518, 319, 540, 660, 300, 300, 619, 302, 938, 660, 559, 619,
++    578, 439, 518, 379, 679, 518, 780, 559, 540, 480, 278, 600, 278, 600, 384, 218,
++    218, 398, 398, 616, 614, 621, 408,
++];
++
++// HCI Hollyhock Narrow
++#[rustfmt::skip]
++static W28: [u16; COUNT] = [
++    225, 290, 456, 453, 729, 547, 182, 273, 273, 319, 480, 225, 273, 225, 225, 456,
++    456, 456, 453, 456, 456, 456, 453, 456, 456, 228, 225, 477, 477, 477, 456, 830,
++    547, 547, 592, 592, 547, 500, 636, 590, 225, 410, 547, 453, 684, 592, 636, 547,
++    636, 590, 547, 500, 592, 547, 775, 547, 547, 500, 225, 225, 225, 384, 456, 180,
++    456, 456, 410, 453, 456, 228, 456, 456, 182, 182, 410, 180, 684, 456, 453, 456,
++    456, 273, 410, 228, 456, 410, 592, 410, 410, 410, 273, 213, 273, 477, 379, 182,
++    182, 273, 273, 669, 619, 621, 425,
++];
++
++// HCI Columbine
++#[rustfmt::skip]
++static W29: [u16; COUNT] = [
++    600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600,
++    600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600,
++    600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600,
++    600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600,
++    600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600,
++    600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 500, 600,
++    600, 600, 600, 500, 500, 500, 500,
++];
++
++// HCI Acacia
++#[rustfmt::skip]
++static W30: [u16; COUNT] = [
++    295, 309, 722, 552, 775, 758, 353, 367, 367, 425, 607, 276, 331, 276, 434, 554,
++    552, 552, 554, 552, 552, 552, 554, 552, 552, 273, 276, 607, 604, 604, 592, 864,
++    739, 571, 813, 744, 535, 485, 871, 681, 225, 482, 592, 461, 916, 739, 868, 592,
++    868, 604, 497, 425, 655, 700, 959, 609, 592, 480, 350, 604, 350, 672, 497, 350,
++    681, 681, 645, 684, 650, 312, 672, 609, 199, 204, 500, 199, 938, 609, 655, 681,
++    681, 300, 389, 338, 607, 552, 830, 477, 535, 425, 353, 672, 350, 604, 381, 350,
++    350, 500, 482, 667, 619, 621, 425,
++];
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn old_hancom_faces_use_measured_widths() {
++        // 명조·고딕은 영문이 모두 반각이다.
++        assert_eq!(hancom_latin_width("명조", 'W'), Some(500));
++        assert_eq!(hancom_latin_width("고딕", '.'), Some(500));
++        assert_eq!(hancom_latin_width("HCI Poppy", '('), Some(333));
++        assert!(hancom_latin_width("HCI Poppy", '“').is_some());
++        assert_eq!(hancom_latin_width("HCI Poppy", '가'), None);
++        assert_eq!(hancom_latin_width("맑은 고딕", 'A'), None);
++        assert!(widens_when_bold("한양중고딕") && widens_when_bold("명조"));
++        assert!(!widens_when_bold("HCI Poppy") && !widens_when_bold("맑은 고딕"));
++    }
++}
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index 4ada13bb1..7bacbc480 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -9,7 +9,7 @@ use super::super::kerning::{
+ };
+ use super::super::page_layout::LayoutRect;
+ use super::super::render_tree::*;
+-use super::super::style_resolver::ResolvedStyleSet;
++use super::super::style_resolver::{script_font_slot, ResolvedStyleSet};
+ use super::super::{
+     format_number, hwpunit_to_px, px_to_hwpunit, AutoNumberCounter, NumberFormat as NumFmt,
+     ShapeStyle, TabStop, TextStyle,
+@@ -21,7 +21,8 @@ use super::text_measurement::{
+ };
+ use super::utils::{
+     expand_numbering_format, extract_shape_transform, find_bin_data_bytes,
+-    numbering_format_to_number_format, picture_display_size_hu, resolve_numbering_id,
++    numbering_format_to_number_format, paragraph_head_sample, picture_display_size_hu,
++    resolve_numbering_id,
+ };
+ use super::{CellContext, LayoutEngine};
+ use crate::model::bin_data::BinDataContent;
+@@ -569,16 +570,34 @@ fn empty_no_lineseg_paragraph_metrics(
+     Some((line_height, line_spacing_px, font_size))
+ }
+ 
+-fn numbering_marker_text_style(
++/// 문단 머리(번호·글머리표)의 글자 모양과, 본문이 시작하는 자리까지의 폭.
++/// 줄 나눔이 머리 자리를 비우는 셈(`reserve_paragraph_head_width`)과 같다.
++fn numbering_marker_style_and_width(
+     styles: &ResolvedStyleSet,
+     para: Option<&Paragraph>,
++    para_style_id: u16,
+     first_run: Option<&ComposedTextRun>,
+-) -> TextStyle {
+-    if let Some(run) = first_run {
+-        resolved_to_text_style(styles, run.char_style_id, run.lang_index)
+-    } else {
+-        paragraph_active_text_style(styles, para, 0).0
+-    }
++    marker: &str,
++) -> (TextStyle, f64) {
++    let head = styles
++        .para_styles
++        .get(para_style_id as usize)
++        .and_then(|style| paragraph_head_sample(style, styles));
++    let lang = marker.chars().find_map(script_font_slot).unwrap_or(0);
++    let style = match (head.as_ref().map(|h| h.char_shape_id), first_run) {
++        (Some(id), _) if (id as usize) < styles.char_styles.len() => {
++            resolved_to_text_style(styles, id, lang)
++        }
++        (_, Some(run)) => resolved_to_text_style(styles, run.char_style_id, lang),
++        _ => paragraph_active_text_style(styles, para, 0).0,
++    };
++    let width = match head {
++        Some(head) => {
++            estimate_text_width(marker.trim_end(), &style) + head.distance_px(style.font_size)
++        }
++        None => estimate_text_width(marker, &style),
++    };
++    (style, width)
+ }
+ 
+ fn para_float_horz_intersects_column(
+@@ -3507,6 +3526,8 @@ impl LayoutEngine {
+         bin_data_content: Option<&[BinDataContent]>,
+         wrap_anchor: Option<&crate::renderer::pagination::WrapAnchorRef>,
+     ) -> f64 {
++        let split_by_font = crate::renderer::composer::split_runs_by_font(composed, styles);
++        let composed = split_by_font.as_ref().unwrap_or(composed);
+         let mut y = y_start;
+         let end = end_line.min(composed.lines.len());
+         // [#4968 R4D-1] 한 문단의 모든 최종 emitted run이 같은 registry
+@@ -3702,12 +3723,14 @@ impl LayoutEngine {
+         // 개요 번호/글머리표 마커 폭 사전 계산 (첫 줄 가용폭 차감용)
+         let numbering_width = if start_line == 0 {
+             if let Some(ref num_text) = composed.numbering_text {
+-                let num_style = numbering_marker_text_style(
++                numbering_marker_style_and_width(
+                     styles,
+                     para,
++                    composed.para_style_id,
+                     composed.lines.first().and_then(|l| l.runs.first()),
+-                );
+-                estimate_text_width(num_text, &num_style)
++                    num_text,
++                )
++                .1
+             } else {
+                 0.0
+             }
+@@ -5072,9 +5095,13 @@ impl LayoutEngine {
+             // 개요 번호/글머리표: 첫 줄에서 별도 TextRunNode로 렌더링 (char_start: None)
+             if line_idx == start_line && start_line == 0 {
+                 if let Some(ref num_text) = composed.numbering_text {
+-                    let num_style =
+-                        numbering_marker_text_style(styles, para, comp_line.runs.first());
+-                    let num_width = estimate_text_width(num_text, &num_style);
++                    let (num_style, num_width) = numbering_marker_style_and_width(
++                        styles,
++                        para,
++                        composed.para_style_id,
++                        comp_line.runs.first(),
++                        num_text,
++                    );
+                     let num_id = tree.next_id();
+                     let num_node = RenderNode::new(
+                         num_id,
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+index a424004ff..167f182ba 100644
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -1,6 +1,7 @@
+ //! 텍스트 폭 측정, 문자 클러스터 분할, CJK 판별 관련 함수
+ 
+ use super::super::font_metrics_data;
++use super::super::hancom_latin_widths::{hancom_latin_width, widens_when_bold};
+ use super::super::kerning::{ExactFontSourceHandle, KerningRunMeasurement, KerningSourceSession};
+ use super::super::style_resolver::ResolvedStyleSet;
+ use super::super::{TabLeaderInfo, TabStop, TextStyle};
+@@ -990,6 +991,17 @@ fn measure_char_width_embedded_decision<'a>(
+         .trim()
+         .trim_matches('\'')
+         .trim_matches('"');
++    if let Some(w) = font_family
++        .split(',')
++        .find_map(|face| hancom_latin_width(face.trim(), c))
++    {
++        return EmbeddedWidthDecision {
++            width_px: Some(quantize_hwp_px(w as f64 * font_size / 1000.0)),
++            width_source: "hancomLatinTable",
++            metric: None,
++            character_match: "hit",
++        };
++    }
+     if let Some(w) = kopub_char_width(primary_name, c, font_size) {
+         return EmbeddedWidthDecision {
+             width_px: Some(w),
+@@ -1014,6 +1026,25 @@ fn measure_char_width_embedded_decision<'a>(
+         (mm.metric.em_size / 2, "metricHalfSpace")
+     } else {
+         let Some(glyph_w) = mm.metric.get_width(c) else {
++            // 글꼴에 없는 기호는 한/글이 한컴바탕으로 그린다. 옛 글꼴은 온칸을 쓴다.
++            if matches!(c, '\u{2010}'..='\u{2BFF}')
++                && !is_narrow_punctuation(c)
++                && primary_name != "한컴바탕"
++            {
++                if font_family.split(',').any(|face| widens_when_bold(face.trim())) {
++                    return EmbeddedWidthDecision {
++                        width_px: Some(font_size),
++                        width_source: "hancomLatinTable",
++                        metric: None,
++                        character_match: "hit",
++                    };
++                }
++                let fallback =
++                    measure_char_width_embedded_decision("한컴바탕", bold, italic, c, font_size);
++                if fallback.width_px.is_some() {
++                    return fallback;
++                }
++            }
+             return EmbeddedWidthDecision {
+                 width_px: None,
+                 width_source: "metricCharacterMiss",
+@@ -1081,7 +1112,8 @@ pub(crate) fn char_width_decision<'a>(
+         };
+     }
+     if c == '\u{2007}' {
+-        let base_width_px = font_size * 0.5;
++        // 한/글의 고정폭 빈칸은 글꼴·크기와 상관없이 0.25em 이다(한/글 2024, 글꼴 7종 실측).
++        let base_width_px = font_size * 0.25;
+         let final_width_px = base_width_px * ratio
+             + glyph_letter_spacing(style.letter_spacing, base_width_px * ratio, font_size)
+             + style.extra_char_spacing;
+@@ -1164,6 +1196,16 @@ pub(crate) fn char_width_decision<'a>(
+             )
+         }
+     };
++    let base_width_raw = if style.bold
++        && style
++            .font_family
++            .split(',')
++            .any(|face| widens_when_bold(face.trim()))
++    {
++        base_width_raw + font_size * 0.05
++    } else {
++        base_width_raw
++    };
+     let dash_leader = is_dash_leader_run(chars, i);
+     let base_width_px = if dash_leader {
+         base_width_raw.min(font_size * 0.3)
+@@ -1890,7 +1932,7 @@ mod tests {
+             }
+         }
+         // 실측 스팟 체크 (tools/task2430/measured/ ladder 실측 = 커밋 테이블):
+-        // 명조·중고딕 계열 숫자 0.497em, 견 계열 0.565em.
++        // 명조·중고딕 계열 숫자 0.497em, 견 계열은 한/글 2024 실측 0.561·0.564em.
+         let w = |fam: &str, c: char| measure_char_width_embedded(fam, false, false, c, fs).unwrap();
+         assert!(
+             (w("한양신명조", '0') - fs * 0.497).abs() < 0.05,
+@@ -1903,7 +1945,7 @@ mod tests {
+             w("휴먼명조", '0')
+         );
+         assert!(
+-            (w("한양견명조", '0') - fs * 0.565).abs() < 0.05,
++            (w("한양견명조", '0') - fs * 0.561).abs() < 0.05,
+             "견명조 '0' {}",
+             w("한양견명조", '0')
+         );
+@@ -1914,6 +1956,25 @@ mod tests {
+         );
+     }
+ 
++    /// 한/글 2024 실측: 옛 한/글 글꼴은 진하게에서 글자마다 0.05em 넓어지고 설치 글꼴은 그대로다.
++    /// 고정폭 빈칸(U+2007)은 0.25em 이다.
++    #[test]
++    fn hancom_bold_and_fixed_space_widths() {
++        let width = |face: &str, bold: bool, text: &str| {
++            let style = TextStyle {
++                font_family: face.to_string(),
++                font_size: 100.0,
++                bold,
++                ratio: 1.0,
++                ..Default::default()
++            };
++            estimate_text_width_unrounded(text, &style)
++        };
++        assert!((width("한양신명조", true, "가나") - width("한양신명조", false, "가나") - 10.0).abs() < 0.01);
++        assert!((width("바탕", true, "가나") - width("바탕", false, "가나")).abs() < 0.01);
++        assert!((width("바탕", false, "\u{2007}") - 25.0).abs() < 0.01);
++    }
++
+     /// 띄어쓰기는 글꼴·크기와 상관없이 0.5em 이다(한/글 2024 실측). #3820 이 PDF 한 쪽에서
+     /// 역산해 쓰던 한양중고딕 550/1024 · 한양신명조(12pt 이상) 411/1024 는 저장된 줄 나눔과 어긋났다.
+     #[test]
+diff --git a/src/renderer/layout/utils.rs b/src/renderer/layout/utils.rs
+index a61ccd335..0c6af6898 100644
+--- a/src/renderer/layout/utils.rs
++++ b/src/renderer/layout/utils.rs
+@@ -196,6 +196,21 @@ pub(crate) struct ParagraphHeadSample {
+     pub char_shape_id: u32,
+ }
+ 
++impl ParagraphHeadSample {
++    /// 머리와 본문 사이의 거리(px).
++    pub fn distance_px(&self, font_size: f64) -> f64 {
++        let distance = if self.distance_is_value {
++            crate::renderer::hwpunit_to_px(
++                self.text_distance as i32,
++                crate::renderer::DEFAULT_DPI,
++            )
++        } else {
++            font_size * f64::from(self.text_distance) / 100.0
++        };
++        distance.max(0.0)
++    }
++}
++
+ pub(crate) fn paragraph_head_sample(
+     para_style: &crate::renderer::style_resolver::ResolvedParaStyle,
+     styles: &crate::renderer::style_resolver::ResolvedStyleSet,
+diff --git a/src/renderer/layout_frame.rs b/src/renderer/layout_frame.rs
+index 32ef6a84f..29178faf4 100644
+--- a/src/renderer/layout_frame.rs
++++ b/src/renderer/layout_frame.rs
+@@ -211,6 +211,25 @@ impl ParagraphBox {
+         }
+     }
+ 
++    /// 번호·글머리표 문단의 저장 줄이 이 상자의 것인지. 이 문단들은 상자의 시작을 0 으로 내보내므로
++    /// (`with_derivable_origin`) 프레임과 견주면 들여 쓴 만큼 늘 어긋난다. 여기서는 들여쓰기를
++    /// 담은 원래 자리로 견준다. 머리가 내어 쓰이면 줄은 왼쪽 여백보다 앞에서 시작할 수 있다.
++    pub(crate) fn admits_list_rows(&self, rows: &[LineSeg]) -> bool {
++        !self.origin_is_derivable
++            && rows.first().is_some_and(|first| {
++                (0..=self.horizontal.start).contains(&first.column_start)
++                    && rows.iter().all(|row| {
++                        row.is_first_segment()
++                            && row.is_last_segment()
++                            && row.column_start == first.column_start
++                            && row.column_start + row.segment_width == self.horizontal.end
++                    })
++                    && rows
++                        .windows(2)
++                        .all(|pair| pair[0].text_start <= pair[1].text_start)
++            })
++    }
++
+     pub(crate) fn width_hwp(&self) -> i32 {
+         let effective = self.effective();
+         effective.end.saturating_sub(effective.start)
+@@ -820,6 +839,24 @@ mod tests {
+         }
+     }
+ 
++    /// 번호·글머리표 문단은 들여 쓴 저장 줄을 그대로 받아들이고, 폭이 다르면 받지 않는다.
++    #[test]
++    fn list_box_admits_indented_stored_rows() {
++        let row = |text_start, column_start, segment_width| LineSeg {
++            text_start,
++            column_start,
++            segment_width,
++            tag: LineSeg::TAG_SINGLE_SEGMENT_LINE,
++            ..Default::default()
++        };
++        let list = ParagraphBox::column(1000..40000).with_derivable_origin(false);
++        assert!(list.admits_list_rows(&[row(0, 1000, 39000), row(47, 1000, 39000)]));
++        assert!(!list.admits_list_rows(&[row(0, 1000, 38000)]));
++        assert!(!list.admits_list_rows(&[row(0, 1000, 39000), row(47, 0, 40000)]));
++        assert!(!list.admits_list_rows(&[]));
++        assert!(!ParagraphBox::column(1000..40000).admits_list_rows(&[row(0, 1000, 39000)]));
++    }
++
+     /// **Every body route builds the same box for the same paragraph.**
+     ///
+     /// The origin blocker lives in `body_for_style`, so a route calling bare
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index efe91ff95..a1323532f 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -27,6 +27,7 @@ pub(crate) mod form_caption;
+ // native-skia 와 같은 방식으로 선택적 게이팅해 CI는 GPU 없이도 컴파일된다.
+ #[cfg(all(not(target_arch = "wasm32"), feature = "gpu"))]
+ pub mod gpu;
++pub(crate) mod hancom_latin_widths;
+ pub(crate) mod hancom_pua;
+ pub mod height_cursor;
+ pub mod height_measurer;
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+index 0a5b532f9..91b1c6831 100644
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -14,6 +14,7 @@ use crate::model::ColorRef;
+ use crate::renderer::font_rule_layout_name_projection::{
+     find_font_rule_layout_name, GeneratedFontRuleProjection,
+ };
++use crate::renderer::hancom_latin_widths::has_hancom_latin_widths;
+ 
+ /// HWP 언어 카테고리 수 (한국어, 영어, 한자, 일본어, 기타, 기호, 사용자)
+ pub const LANG_COUNT: usize = 7;
+@@ -473,6 +474,22 @@ pub fn detect_lang_category(ch: char) -> usize {
+     }
+ }
+ 
++/// 글자를 그릴 언어별 글꼴 칸. 공백·제어문자는 앞 글자를 따르므로 `None` 이다.
++///
++/// 한/글 2024 는 부호의 글꼴을 앞 글자와 상관없이 고른다. ASCII·Latin-1 부호와 굽은 따옴표는
++/// 영문 글꼴, 그 밖의 일반 부호와 글자꼴 기호는 기호 글꼴이다(언어마다 다른 글꼴을 준 새 문서로 확인).
++/// 런을 나누는 [`detect_lang_category`] 는 이 부호들을 앞 글자에 묶어 두므로, 실제 폭과 글꼴은
++/// 이 함수로 정한다.
++pub(crate) fn script_font_slot(ch: char) -> Option<usize> {
++    match ch as u32 {
++        0x0000..=0x0020 | 0x007F..=0x00A0 => None,
++        0x0021..=0x007E | 0x00A1..=0x00BF | 0x00D7 | 0x00F7 | 0x2018..=0x201F => Some(1),
++        0x2010..=0x2017 | 0x2020..=0x205E | 0x20A0..=0x20CF | 0x2100..=0x218F
++        | 0x3300..=0x33FF | 0xFF01..=0xFF5E | 0xFFE0..=0xFFE6 => Some(5),
++        _ => Some(detect_lang_category(ch)),
++    }
++}
++
+ /// FontFace 테이블에서 폰트 이름 조회 + 폰트 치환 적용
+ ///
+ /// HWP 문서의 폰트 이름을 웹/SVG에서 렌더링 가능한 폰트로 치환한다.
+@@ -568,6 +585,10 @@ pub(crate) fn lookup_font_name_decision(
+                 decision.subst_font = Some(face.clone());
+                 decision.css_family_chain.push(face);
+             }
++            // 그릴 글꼴은 첫 이름이고, 한/글 옛 글꼴의 이름은 폭을 재려고 끝에 남긴다.
++            if resolved != *name && has_hancom_latin_widths(name) {
++                decision.css_family_chain.push(name.clone());
++            }
+         }
+     }
+     decision
+diff --git a/src/wasm_api/tests.rs b/src/wasm_api/tests.rs
+index 0e4cbbf6c..d755abf81 100644
+--- a/src/wasm_api/tests.rs
++++ b/src/wasm_api/tests.rs
+@@ -25722,10 +25722,10 @@ fn issue2214_assert_cut_continuity(label: &str, state: &str, cuts: &[Issue2214Ta
+ /// giant-cell target 문단 끝에 ASCII `1`을 몇 개 넣어야 fifth line이 생기는가.
+ ///
+ /// [hwpRo] 한/글 2024는 HWP·HWPX 모두 55번째에서 넘기고, 다섯째 줄은 `다.` 부터다(줄 머리에
+-/// 못 오는 `.` 가 앞 글자를 데리고 내려간다). 엔진은 숫자 폭 차이로 하나 늦은 56번째다.
++/// 못 오는 `.` 가 앞 글자를 데리고 내려간다).
+ fn issue2214_flow_boundary_insert_count(label: &str) -> usize {
+     match label {
+-        "hwp" | "hwpx" => 56,
++        "hwp" | "hwpx" => 55,
+         other => panic!("unknown #2214 fixture label: {other}"),
+     }
+ }
+diff --git a/tests/cases/issue_6128_wraparound_para_flow_advance.rs b/tests/cases/issue_6128_wraparound_para_flow_advance.rs
+index 47eebd5d9..8bad8525f 100644
+--- a/tests/cases/issue_6128_wraparound_para_flow_advance.rs
++++ b/tests/cases/issue_6128_wraparound_para_flow_advance.rs
+@@ -43,11 +43,21 @@ fn issue_6128_following_paragraph_clears_the_wrapped_line() {
+     );
+ }
+ 
+-/// `needle` 을 포함한 첫 텍스트 줄의 (위끝, 아래끝).
++/// `needle` 을 포함한 첫 텍스트 줄의 (위끝, 아래끝). 부호가 다른 글꼴이면 한 줄이 여러 런이라 이어서 본다.
+ fn line_bounds(node: &RenderNode, needle: &str) -> Option<(f64, f64)> {
+-    if let RenderNodeType::TextRun(run) = &node.node_type {
+-        if run.text.contains(needle) {
+-            return Some((node.bbox.y, node.bbox.y + node.bbox.height));
++    if matches!(node.node_type, RenderNodeType::TextLine(_)) {
++        let runs: Vec<_> = node
++            .children
++            .iter()
++            .filter_map(|child| match &child.node_type {
++                RenderNodeType::TextRun(run) => Some((run.text.as_str(), &child.bbox)),
++                _ => None,
++            })
++            .collect();
++        let text: String = runs.iter().map(|(text, _)| *text).collect();
++        if text.contains(needle) {
++            let bbox = runs[0].1;
++            return Some((bbox.y, bbox.y + bbox.height));
+         }
+     }
+     node.children

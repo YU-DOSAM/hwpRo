@@ -96,11 +96,6 @@ describe('편집 후 줄 수 유지 (문단 끝에서 글자를 넣었다 지우
 
 // 모든 테스트 문서의 여러 줄 본문 문단마다 글자를 넣었다 지운 뒤, 줄 시작 위치의 "종류"(첫 줄 위치, 이어지는 줄 위치)가
 // 그대로인지 본다. 줄 수가 달라지는 문제(줄 나눔 폭 차이)는 별개라서 위치 종류만 비교한다.
-// 처음 열 때의 배치가 한/글과 다르고 고친 뒤가 한/글 2024 와 같은 문단([399]). 2px 옮겨지는 것이 맞는 방향이다
-const OPEN_DIFFERS: Record<string, string[]> = {
-  'samples/SO-SUEOP.hwpx': ['문단 96: [173.4,186.7] → [175.4,188.7]'],
-};
-
 describe('편집 후 들여쓰기·내어쓰기 유지 (문서 전체 훑기)', () => {
   const docs = ['samples', 'private'].flatMap((dir) => {
     const url = new URL('.', fixtureUrl(`${dir}/x`)); // 그 폴더
@@ -129,7 +124,7 @@ describe('편집 후 들여쓰기·내어쓰기 유지 (문서 전체 훑기)', 
     } finally {
       doc.free();
     }
-    expect(changed).toEqual(OPEN_DIFFERS[name] ?? []);
+    expect(changed).toEqual([]);
   }, 300_000);
 });
 
@@ -191,7 +186,8 @@ describe.skipIf(!existsSync(POST))('다른 편집 경로의 내어쓰기 유지 
       }
       return [...byLine.entries()].sort((a, b) => a[0] - b[0]).map(([, x]) => Math.round(x * 10) / 10);
     };
-    const CELL_LINES = [109, 205.8];
+    // 첫 줄 폭 567px 은 한/글 2024 PDF 실측과 같다(엔진 패치 0054, 그 전에는 가운뎃점을 넓게 재 572px)
+    const CELL_LINES = [111.5, 205.8];
 
     it('원본 줄 시작 위치', () => {
       expect(cellStarts(open())).toEqual(CELL_LINES);

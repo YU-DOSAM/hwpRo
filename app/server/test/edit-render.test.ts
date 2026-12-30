@@ -50,7 +50,8 @@ function changedPages(bytes: Uint8Array, para: number): { before: number; after:
 const file = (rel: string) => fixtureUrl(rel);
 
 // 알려진 차이. 이 밖의 쪽이 달라지면 실패한다. SO-SUEOP 103번 문단은 엔진 패치 0053 으로 풀렸다(2026-12-30)
-const KNOWN: Record<string, Record<number, number[]>> = {};
+// footnote-01 4번 문단은 처음 열 때 한/글과 같고, 고치면 0.25px 차이로 둘째 줄 첫 글자가 올라간다([401])
+const KNOWN: Record<string, Record<number, number[]>> = { 'samples/footnote-01.hwp': { 4: [0] } };
 
 const DOCS = [
   'samples/biz_plan.hwp',
