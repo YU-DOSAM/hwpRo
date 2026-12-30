@@ -1,0 +1,395 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 기호 곁 줄 나눔·번호와 글머리표 폭·최소 공백을 한/글에 맞춘다
+
+- 닫는 따옴표 뒤, 기호끼리 맞닿은 자리, 숫자와 기호 사이, 한글을 여는 괄호 앞에서도 줄을 나눈다. 줄 머리·꼬리 금칙 글자를 더한다.
+- 번호·글머리표 폭: '실제 너비에 맞춤' 이 꺼져 있으면 글꼴과 상관없이 반 칸이나 한 칸으로 세고, 켜져 있으면 마지막 글자의 자간을 뺀다. 거리는 음수도 쓴다. 줄 나눔과 그리기가 같은 셈을 쓴다.
+- '최소 공백' 은 자간을 뺀 띄어쓰기 폭의 % 만큼 줄인다.
+---
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index 0068d1ae4..f46ce574e 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -200,10 +200,14 @@ pub(crate) fn is_line_start_forbidden(ch: char) -> bool {
+             | '\u{2103}'
+             | '\u{00B0}'
+             | '\u{FF05}'
++            | '\u{2024}'
++            | '\u{FF65}'
++            | '\u{FF63}'
++            | '\u{FF5E}'
++            | '\u{F0855}'
+     )
+ }
+ 
+-/// 줄 꼬리 금칙: 줄 끝에 올 수 없는 문자
+ /// 이 글 토큰 뒤에서 줄을 나눌 수 있는지. 한글을 글자 단위로 나누는 문단이면 한글 글자 뒤는
+ /// 물론, 영문·숫자·기호 뒤에 한글이 바로 이어지는 자리(`120▮세제곱미터`)에서도 나눈다.
+ /// 저장된 줄 51,690문단에서 1,367문단이 새로 맞고 311문단이 어긋났다(2026-12-30).
+@@ -222,9 +226,33 @@ fn can_break_after_token(
+             && (!is_hangul(last) || korean_break_unit == 1)
+             && !next.is_some_and(is_line_start_forbidden);
+     }
+-    korean_break_unit == 1 && next.is_some_and(is_hangul) && !is_line_end_forbidden(last)
++    let Some(next) = next else { return false };
++    if korean_break_unit != 1 || next.is_whitespace() || is_line_start_forbidden(next) {
++        return false;
++    }
++    // 곧은 따옴표는 여닫는 모양이 같다. 앞에 글이 붙어 있으면 닫는 것이라 그 뒤에서 나눈다.
++    if matches!(last, '"' | '\'') && is_hangul(next) {
++        return end >= 2
++            && !text_chars[end - 2].is_whitespace()
++            && !is_line_end_forbidden(text_chars[end - 2]);
++    }
++    if is_line_end_forbidden(last) {
++        return false;
++    }
++    is_hangul(next)
++        || opens_hangul(text_chars, end)
++        || (last.is_ascii_digit() && !next.is_ascii() && !is_latin(next))
++        || (!last.is_ascii() && !is_latin(last) && !is_latin(next))
++}
++
++/// `(변경분` 처럼 한글을 여는 괄호 자리인지. 한/글은 영문·숫자·기호 뒤라도 그 앞에서 줄을 나눈다.
++fn opens_hangul(text_chars: &[char], idx: usize) -> bool {
++    text_chars.get(idx).copied().is_some_and(|ch| {
++        is_line_end_forbidden(ch) && !matches!(ch, '"' | '\'' | '$')
++    }) && text_chars.get(idx + 1).copied().is_some_and(is_hangul)
+ }
+ 
++/// 줄 꼬리 금칙: 줄 끝에 올 수 없는 문자
+ pub(crate) fn is_line_end_forbidden(ch: char) -> bool {
+     matches!(
+         ch,
+@@ -242,6 +270,7 @@ pub(crate) fn is_line_end_forbidden(ch: char) -> bool {
+             | '\u{3008}'
+             | '\u{FF1C}'
+             | '\u{226A}'
++            | '<'
+             | '\u{FF3B}'
+             | '\u{301D}'
+             | '\u{2018}'
+@@ -580,6 +609,9 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+                     if !is_latin(c) && !is_lang_neutral(c) {
+                         break;
+                     }
++                    if korean_break_unit == 1 && i > start && opens_hangul(text_chars, i) {
++                        break;
++                    }
+                     // 하이픈 모드: 하이픈에서 분할 (하이픈 포함 후 분리)
+                     if english_break_unit == 1 && c == '-' && !token_text.is_empty() {
+                         let utf16_pos = if i < char_offsets.len() {
+@@ -1186,7 +1218,15 @@ fn to_hwp(px: f64) -> i32 {
+     (px * 75.0 + 0.01_f64.copysign(px)) as i32
+ }
+ 
+-fn condense_space_savings_hwp(space_width_hwp: i32, condense_min_space: u8) -> i32 {
++/// '최소 공백' 으로 띄어쓰기 하나가 줄어드는 폭. 자간을 뺀 폭의 % 다(한/글 2024 실측 —
++/// 자간 -10% 에서 448 이 아니라 500 의 10% 가 줄었다).
++fn condense_space_savings_hwp(
++    space_width_hwp: i32,
++    letter_spacing_px: &[f64],
++    idx: usize,
++    condense_min_space: u8,
++) -> i32 {
++    let space_width_hwp = space_width_hwp - letter_spacing_px.get(idx).map_or(0, |s| to_hwp(*s));
+     if condense_min_space == 0 || space_width_hwp <= 0 {
+         return 0;
+     }
+@@ -1596,7 +1636,7 @@ fn fill_one_interval(
+                 cursor.lw += space_hwp;
+                 if !is_leading_space(text_chars, cursor.line_start_idx, *idx) {
+                     cursor.line_space_savings +=
+-                        condense_space_savings_hwp(space_hwp, condense_min_space);
++                        condense_space_savings_hwp(space_hwp, letter_spacing_px, *idx, condense_min_space);
+                 }
+                 cursor.token_index += 1;
+             }
+@@ -1736,6 +1776,7 @@ fn fill_one_interval(
+                                 tokens,
+                                 ti,
+                                 next_start,
++                                letter_spacing_px,
+                                 condense_min_space,
+                             );
+                             cursor.line_max_fs = *max_font_size;
+@@ -1956,7 +1997,7 @@ fn fill_lines_before_cursor(
+                 let space_hwp = to_hwp(*width);
+                 lw += space_hwp;
+                 if !is_leading_space(text_chars, line_start_idx, *idx) {
+-                    line_space_savings += condense_space_savings_hwp(space_hwp, condense_min_space);
++                    line_space_savings += condense_space_savings_hwp(space_hwp, &[], *idx, condense_min_space);
+                 }
+             }
+             BreakToken::Text {
+@@ -2018,6 +2059,7 @@ fn fill_lines_before_cursor(
+                                 tokens,
+                                 ti,
+                                 next_start,
++                                &[],
+                                 condense_min_space,
+                             );
+                             line_max_fs = *max_font_size;
+@@ -2133,6 +2175,7 @@ fn recalc_space_savings_hwp(
+     tokens: &[BreakToken],
+     current_token_idx: usize,
+     new_line_start: usize,
++    letter_spacing_px: &[f64],
+     condense_min_space: u8,
+ ) -> i32 {
+     let mut w = 0i32;
+@@ -2144,7 +2187,7 @@ fn recalc_space_savings_hwp(
+                 max_font_size,
+             } if *idx >= new_line_start => {
+                 let space_hwp = to_hwp(*width);
+-                w += condense_space_savings_hwp(space_hwp, condense_min_space);
++                w += condense_space_savings_hwp(space_hwp, letter_spacing_px, *idx, condense_min_space);
+             }
+             _ => {}
+         }
+@@ -2286,10 +2329,7 @@ fn paragraph_head_width(para: &Paragraph, styles: &ResolvedStyleSet) -> Option<(
+     };
+     let lang = head.text.chars().find_map(script_font_slot).unwrap_or(0);
+     let head_style = resolved_to_text_style(styles, head_style_id, lang);
+-    Some((
+-        estimate_text_width(&head.text, &head_style) + head.distance_px(head_style.font_size),
+-        head.auto_indent,
+-    ))
++    Some((head.width_px(&head.text, &head_style), head.auto_indent))
+ }
+ 
+ /// 자동 내어쓰기가 켜진 문단 머리는 둘째 줄부터도 머리 폭만큼 자리를 비운다.
+diff --git a/src/renderer/composer/tests.rs b/src/renderer/composer/tests.rs
+index 19581ba03..a7dca8a94 100644
+--- a/src/renderer/composer/tests.rs
++++ b/src/renderer/composer/tests.rs
+@@ -1038,6 +1038,11 @@ fn condensed_spaces_count_only_the_ones_between_words() {
+     // 앞머리 띄어쓰기 둘(1200)은 그대로 남는다
+     assert_eq!(first("  가 나 다라", 3900.0), "  가 나 ");
+     assert_eq!(first("  가 나 다라", 3896.0), "  가 ");
++    // 자간 -10%: 가 1080 + 사이 540 + 나 1200, 줄임은 자간을 뺀 띄어쓰기 600 의 절반이다.
++    styles.char_styles[0].letter_spacing = -1.6;
++    let first = |text: &str, hwp: f64| wrapped_lines(text, hwp / 75.0, &styles)[0].clone();
++    assert_eq!(first("가 나 다라", 2520.0), "가 나 ");
++    assert_eq!(first("가 나 다라", 2516.0), "가 ");
+ }
+ 
+ /// 한글을 글자 단위로 나누는 문단은 숫자·영문 바로 뒤, 한글 앞에서도 나눈다(`120▮세제곱`).
+@@ -1048,7 +1053,14 @@ fn line_breaks_between_latin_and_hangul() {
+     styles.para_styles[0].korean_break_unit = 1;
+     // 가나 32 + 띄어쓰기 8 + 120 24 = 64px, 다음 `세` 는 80px 이라 넘친다.
+     assert_eq!(wrapped_lines("가나 120세제곱", 70.0, &styles)[0], "가나 120");
+-    assert_eq!(wrapped_lines("가나 12(세제곱", 70.0, &styles)[0], "가나 ");
++    // 한글을 여는 괄호는 앞에서 나누고 괄호 뒤에서는 나누지 않는다.
++    assert_eq!(wrapped_lines("가나 12(세제곱", 70.0, &styles)[0], "가나 12");
++    // 닫는 따옴표 뒤에서는 나누고, 여는 따옴표는 다음 글과 함께 내린다.
++    assert_eq!(wrapped_lines("'가나'다라마", 56.0, &styles)[0], "'가나'");
++    assert_eq!(wrapped_lines("가나 '다라마", 56.0, &styles)[0], "가나 ");
++    // 닫는 괄호와 여는 따옴표처럼 기호끼리 맞닿은 자리, 숫자와 기호 사이에서도 나눈다.
++    assert_eq!(wrapped_lines("가나」“다라마", 60.0, &styles)[0], "가나」");
++    assert_eq!(wrapped_lines("가나12㎡다라", 60.0, &styles)[0], "가나12");
+     styles.para_styles[0].korean_break_unit = 0;
+     assert_eq!(wrapped_lines("가나 120세제곱", 70.0, &styles)[0], "가나 ");
+ }
+@@ -1920,12 +1932,15 @@ fn test_geumchik_functions() {
+     assert!(is_line_start_forbidden(','));
+     assert!(is_line_start_forbidden('!'));
+     assert!(is_line_start_forbidden('%'));
++    assert!(is_line_start_forbidden('～'));
++    assert!(is_line_start_forbidden('\u{FF65}'));
+     assert!(!is_line_start_forbidden('가'));
+     assert!(!is_line_start_forbidden('A'));
+ 
+     // 줄 꼬리 금칙: 줄 끝에 올 수 없는 문자
+     assert!(is_line_end_forbidden('('));
+     assert!(is_line_end_forbidden('['));
++    assert!(is_line_end_forbidden('<'));
+     assert!(is_line_end_forbidden('$'));
+     assert!(is_line_end_forbidden('\u{20A9}')); // ₩
+     assert!(!is_line_end_forbidden('가'));
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index 5944fab97..f172b66ed 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -593,7 +593,13 @@ fn numbering_marker_style_and_width(
+     };
+     let width = match head {
+         Some(head) => {
+-            estimate_text_width(marker.trim_end(), &style) + head.distance_px(style.font_size)
++            // 거리가 있으면 그릴 글 끝에 띄어쓰기 하나가 붙어 온다. 폭에는 거리 값을 쓴다.
++            let text = if head.text_distance > 0 {
++                marker.strip_suffix(' ').unwrap_or(marker)
++            } else {
++                marker
++            };
++            head.width_px(text, &style)
+         }
+         None => estimate_text_width(marker, &style),
+     };
+diff --git a/src/renderer/layout/utils.rs b/src/renderer/layout/utils.rs
+index 10ac53974..abf74ea30 100644
+--- a/src/renderer/layout/utils.rs
++++ b/src/renderer/layout/utils.rs
+@@ -3,8 +3,9 @@
+ use super::super::page_layout::LayoutRect;
+ use super::super::render_tree::*;
+ use super::super::{
+-    format_number, ArrowStyle, LineStyle, NumberFormat as NumFmt, ShapeStyle, StrokeDash,
++    format_number, ArrowStyle, LineStyle, NumberFormat as NumFmt, ShapeStyle, StrokeDash, TextStyle,
+ };
++use super::text_measurement::{estimate_text_width_unrounded, trailing_letter_spacing};
+ use crate::model::bin_data::BinDataContent;
+ use crate::model::image::Picture;
+ use crate::model::style::{HeadType, Numbering};
+@@ -195,6 +196,10 @@ pub(crate) struct ParagraphHeadSample {
+     /// 본문과의 거리: 글자 크기에 대한 비율(%) 또는 HWPUNIT 값.
+     pub text_distance: i16,
+     pub distance_is_value: bool,
++    /// 번호 너비를 실제 글자 너비에 맞추는가.
++    pub fits_marker: bool,
++    /// 글머리표 원래 문자(표시용으로 바꾸기 전). 번호면 `None`.
++    pub bullet_char: Option<char>,
+     /// 너비 조정(HWPUNIT).
+     pub width_adjust: i16,
+     /// 자동 내어쓰기: 둘째 줄부터 본문 시작 자리에 맞춘다.
+@@ -204,21 +209,44 @@ pub(crate) struct ParagraphHeadSample {
+ }
+ 
+ impl ParagraphHeadSample {
+-    /// 머리와 본문 사이의 거리(px). 너비 조정을 포함한다.
+-    pub fn distance_px(&self, font_size: f64) -> f64 {
++    /// 머리가 차지하는 폭(px). 본문과의 거리와 너비 조정을 포함한다(한/글 2024 실측 120가지).
++    ///
++    /// - '번호 너비를 실제 너비에 맞춤' 이 꺼져 있으면(글머리표는 보통 꺼져 있다) 글꼴·장평·자간과
++    ///   상관없이 코드 256 미만은 반 칸, 나머지는 한 칸으로 센다.
++    /// - 켜져 있으면 실제 글자 폭을 더하고 마지막 글자의 자간은 뺀다.
++    /// - 거리 % 는 머리 글자 크기의 % 이고 음수도 그대로 쓴다.
++    pub fn width_px(&self, marker: &str, style: &TextStyle) -> f64 {
++        const UNIT_PX: f64 = 4.0 / 75.0;
++        let glyphs = if self.fits_marker {
++            let trailing = marker
++                .chars()
++                .last()
++                .map_or(0.0, |c| trailing_letter_spacing(c, style));
++            estimate_text_width_unrounded(marker, style) - trailing
++        } else {
++            let em_units = (style.font_size / UNIT_PX + 1e-6).floor();
++            let units = |c: char| {
++                if (c as u32) < 0x100 {
++                    (em_units / 2.0).floor()
++                } else {
++                    em_units
++                }
++            };
++            UNIT_PX
++                * match self.bullet_char {
++                    Some(c) => units(c),
++                    None => marker.chars().map(units).sum(),
++                }
++        };
++        let to_px = |hu: i16| {
++            crate::renderer::hwpunit_to_px(i32::from(hu), crate::renderer::DEFAULT_DPI)
++        };
+         let distance = if self.distance_is_value {
+-            crate::renderer::hwpunit_to_px(
+-                self.text_distance as i32,
+-                crate::renderer::DEFAULT_DPI,
+-            )
++            to_px(self.text_distance)
+         } else {
+-            font_size * f64::from(self.text_distance) / 100.0
++            style.font_size * f64::from(self.text_distance) / 100.0
+         };
+-        distance.max(0.0)
+-            + crate::renderer::hwpunit_to_px(
+-                self.width_adjust as i32,
+-                crate::renderer::DEFAULT_DPI,
+-            )
++        glyphs + distance + to_px(self.width_adjust)
+     }
+ }
+ 
+@@ -226,7 +254,7 @@ pub(crate) fn paragraph_head_sample(
+     para_style: &crate::renderer::style_resolver::ResolvedParaStyle,
+     styles: &crate::renderer::style_resolver::ResolvedStyleSet,
+ ) -> Option<ParagraphHeadSample> {
+-    let (text, attr, text_distance, width_adjust, char_shape_id) = match para_style.head_type {
++    let (text, attr, text_distance, width_adjust, char_shape_id, bullet_char) = match para_style.head_type {
+         HeadType::None => return None,
+         HeadType::Outline | HeadType::Number => {
+             let default_outline;
+@@ -259,6 +287,7 @@ pub(crate) fn paragraph_head_sample(
+                 head.text_distance,
+                 head.width_adjust,
+                 head.char_shape_id,
++                None,
+             )
+         }
+         HeadType::Bullet => {
+@@ -273,6 +302,7 @@ pub(crate) fn paragraph_head_sample(
+                 bullet.text_distance,
+                 bullet.width_adjust,
+                 bullet.char_shape_id,
++                Some(bullet.bullet_char),
+             )
+         }
+     };
+@@ -280,6 +310,8 @@ pub(crate) fn paragraph_head_sample(
+         text,
+         text_distance,
+         distance_is_value: attr & 0x10 != 0,
++        fits_marker: attr & 0x04 != 0,
++        bullet_char,
+         width_adjust,
+         auto_indent: attr & 0x08 != 0,
+         char_shape_id,
+@@ -679,6 +711,50 @@ mod tests {
+     use crate::model::bin_data::BinDataContent;
+     use crate::model::image::Picture;
+ 
++    /// 문단 머리 폭은 '실제 너비에 맞춤' 여부로 갈린다(한/글 2024 실측, 글자 크기 1000).
++    #[test]
++    fn paragraph_head_width_follows_hancom() {
++        let style = |ratio: f64, spacing: f64| crate::renderer::TextStyle {
++            font_family: "휴먼명조".to_string(),
++            font_size: 1000.0 / 75.0,
++            ratio,
++            letter_spacing: spacing / 75.0,
++            ..Default::default()
++        };
++        let head = |fits_marker, bullet_char, distance, distance_is_value, width_adjust| {
++            super::ParagraphHeadSample {
++                text: String::new(),
++                text_distance: distance,
++                distance_is_value,
++                fits_marker,
++                bullet_char,
++                width_adjust,
++                auto_indent: false,
++                char_shape_id: u32::MAX,
++            }
++        };
++        let hu = |head: super::ParagraphHeadSample, marker: &str, style: &crate::renderer::TextStyle| {
++            (head.width_px(marker, style) * 75.0).round() as i32
++        };
++        let plain = style(1.0, 0.0);
++        // 고정 폭: 장평·자간과 상관없이 반 칸이나 한 칸이다.
++        for s in [&plain, &style(0.8, -100.0)] {
++            assert_eq!(hu(head(false, Some('-'), 50, false, 0), "-", s), 1000);
++            assert_eq!(hu(head(false, Some('\u{f09f}'), 50, false, 0), "•", s), 1500);
++            assert_eq!(hu(head(false, None, 50, false, 0), "1.", s), 1500);
++            assert_eq!(hu(head(false, None, 50, false, 0), "가.", s), 2000);
++        }
++        // 거리는 % 나 값이고 음수도 되며, 너비 조정을 더한다.
++        assert_eq!(hu(head(false, Some('-'), -20, false, 0), "-", &plain), 300);
++        assert_eq!(hu(head(false, Some('-'), 800, true, 0), "-", &plain), 1300);
++        assert_eq!(hu(head(false, Some('-'), 50, false, 600), "-", &plain), 1600);
++        // 실제 폭: 마지막 글자의 자간은 빼므로 한 글자면 자간이 폭을 바꾸지 않는다.
++        let one = |s| hu(head(true, None, 50, false, 0), "가", s);
++        assert_eq!(one(&plain), 1500);
++        assert_eq!(one(&style(1.0, -100.0)), 1500);
++        assert_eq!(hu(head(true, None, 50, false, 0), "가가", &style(1.0, -100.0)), 2400);
++    }
++
+     fn mk(id: u16, ext: &str) -> BinDataContent {
+         BinDataContent {
+             id,
