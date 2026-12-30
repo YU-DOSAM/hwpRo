@@ -1,0 +1,159 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 이어진 하이픈·여는 부호 앞·진한 글자의 줄 나눔을 한/글에 맞춘다
+
+- 영문을 글자 단위로 나누는 문단은 이어진 하이픈도 줄을 채운다.
+- 마침표 뒤에 여는 부호가 오면 그 부호까지 들어갈 때만 마침표 뒤에서 나눈다.
+- 진하게를 줘도 띄어쓰기는 넓어지지 않고, 설치 글꼴은 보통 글꼴의 폭으로 센다.
+- HCI Poppy 를 TTF 로 적은 문서는 Palatino Linotype 의 폭을 쓴다.
+---
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index a35eae431..44aa78a66 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -229,12 +229,13 @@ fn can_break_after_token(
+     }
+     let Some(next) = next else { return false };
+     // 영문을 '글자 단위'로 나누는 문단이면 낱말 안에서도 나눈다(`Anyti▮me`, `(S▮ecurity`).
++    // 법령 대비표처럼 이어진 `-----` 도 줄을 채운다.
+     if english_break_unit == 2
+         && start > line_start
+         && !next.is_whitespace()
+         && !is_line_start_forbidden(next)
+         && !is_line_end_forbidden(last)
+-        && (is_latin(last) || is_latin(next))
++        && (is_latin(last) || is_latin(next) || (last == '-' && next == '-'))
+     {
+         return true;
+     }
+@@ -1749,7 +1750,21 @@ fn fill_one_interval(
+                 // admitted the same glyph on 36966 − 980 = 35708 ≤ 36587. Sharing
+                 // `text_token_fits_line_hwp` makes all six rows of that cell
+                 // character-identical to the HWP 2024 PDF.
++                // `다.<개정` 에서 `<` 가 들어가면 그 앞에서 나누고, 안 들어가면 `한▮다.<` 로 나눈다
++                // (한/글 2024 가 다시 나눈 줄 9곳에서 확인).
++                let opener_overflows = matches!(text_chars[*end_idx - 1], '.' | ',' | ':' | ')' | '%')
++                    && text_chars
++                        .get(*end_idx)
++                        .is_some_and(|c| c.is_ascii() && is_line_end_forbidden(*c))
++                    && matches!(tokens.get(ti + 1), Some(BreakToken::Text { base_width, .. })
++                        if !text_token_fits_line_hwp(
++                            cursor.lw + w_hwp,
++                            FitWidthHwp(to_hwp(*base_width)),
++                            cursor.line_space_savings,
++                            effective_width,
++                        ));
+                 if token_fits
++                    && !opener_overflows
+                     && can_break_after_token(
+                         text_chars,
+                         *start_idx,
+diff --git a/src/renderer/composer/tests.rs b/src/renderer/composer/tests.rs
+index a7fcb4f2d..e36413201 100644
+--- a/src/renderer/composer/tests.rs
++++ b/src/renderer/composer/tests.rs
+@@ -1225,6 +1225,29 @@ fn a_range_tilde_may_end_a_line_before_a_number() {
+     assert_eq!(line_starts_after_reflow("가나10～20다", 70.0, &styles), [0, 5]);
+ }
+ 
++/// 법령 대비표처럼 이어진 `-` 는 영문을 글자 단위로 나누는 문단에서 줄을 채운다.
++#[test]
++fn a_hyphen_run_fills_the_line_when_latin_splits_by_character() {
++    let mut styles = make_styles_with_font_size(16.0);
++    styles.para_styles[0].korean_break_unit = 1;
++    let starts = |styles: &ResolvedStyleSet| line_starts_after_reflow("가나 ------------", 60.0, styles);
++    assert_eq!(starts(&styles)[1], 3);
++    styles.para_styles[0].english_break_unit = 2;
++    assert!(starts(&styles)[1] > 3);
++}
++
++/// `다.<개정` 은 `<` 까지 들어가면 그 앞에서, 안 들어가면 `한▮다.<` 로 나눈다.
++#[test]
++fn a_full_stop_ends_the_line_only_if_the_opener_after_it_fits() {
++    use crate::renderer::layout::{estimate_text_width_unrounded, resolved_to_text_style};
++    let mut styles = make_styles_with_font_size(16.0);
++    styles.para_styles[0].korean_break_unit = 1;
++    let start = |width: f64| line_starts_after_reflow("가나다.<개정한다", width, &styles)[1];
++    let needed = estimate_text_width_unrounded("가나다.<", &resolved_to_text_style(&styles, 0, 0));
++    assert_eq!(start(needed + 0.5), 4);
++    assert_eq!(start(needed - 1.0), 2);
++}
++
+ /// 글머리표(16px)와 본문 사이 간격(50% = 8px)만큼 첫 줄에 글을 덜 넣는다.
+ #[test]
+ fn a_bullet_takes_its_width_from_the_first_line_only() {
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+index e634a4032..8b63533e7 100644
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -1112,7 +1112,8 @@ fn measure_char_width_embedded_decision<'a>(
+             character_match: "hit",
+         };
+     }
+-    let Some(mm) = font_metrics_data::find_metric_decision(primary_name, bold, italic) else {
++    // 진하게를 줘도 설치 글꼴은 보통 글꼴의 폭으로 센다(한/글 2024 가 다시 나눈 맑은 고딕 93줄에서 확인).
++    let Some(mm) = font_metrics_data::find_metric_decision(primary_name, false, italic) else {
+         if is_old_face
+             && matches!(c, '\u{2010}'..='\u{2BFF}' | '\u{3001}'..='\u{303F}')
+             && !is_narrow_punctuation(c)
+@@ -1388,7 +1389,9 @@ pub(crate) fn char_width_decision<'a>(
+             )
+         }
+     };
++    // 진하게를 줘도 띄어쓰기는 넓어지지 않는다(한/글 2024 가 다시 나눈 진한 줄 57개에서 확인).
+     let base_width_raw = if style.bold
++        && c != ' '
+         && style
+             .font_family
+             .split(',')
+@@ -2169,6 +2172,8 @@ mod tests {
+         };
+         assert!((width("한양신명조", true, "가나") - width("한양신명조", false, "가나") - 10.0).abs() < 0.06);
+         assert!((width("바탕", true, "가나") - width("바탕", false, "가나")).abs() < 0.01);
++        assert!((width("맑은 고딕", true, "12(AB)") - width("맑은 고딕", false, "12(AB)")).abs() < 0.01);
++        assert!((width("한양신명조", true, " ") - width("한양신명조", false, " ")).abs() < 0.01);
+         assert!((width("바탕", false, "\u{2007}") - 25.0).abs() < 0.06);
+     }
+ 
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+index abb01067f..17ab5eeb5 100644
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -663,8 +663,7 @@ pub(crate) fn lookup_font_name_decision(
+ /// 옛 글꼴(HFT)의 이름을 TTF 로 적은 문서에서 한/글이 실제로 쓰는 글꼴, 곧 문서에 적힌 대체 글꼴. 대체 글꼴이
+ /// 없거나 다시 옛 글꼴이거나 한/글이 모르는 영문 이름(Batang)이면 `None` 이고 옛 글꼴의 폭이다(한/글 2024, 조합 30가지 실측).
+ fn old_face_declared_as_ttf(font: &crate::model::style::Font) -> Option<&str> {
+-    // HCI Poppy 는 대체 글꼴이 무엇이든 옛 글꼴과 폭이 같은 Palatino Linotype 을 쓴다.
+-    if font.name == "HCI Poppy" || !has_hancom_latin_widths(&font.name) {
++    if !has_hancom_latin_widths(&font.name) {
+         return None;
+     }
+     font.subst_font
+@@ -677,6 +676,8 @@ fn old_face_declared_as_ttf(font: &crate::model::style::Font) -> Option<&str> {
+                 && !has_hancom_latin_widths(face)
+                 && !matches!(*face, "Batang" | "Dotum" | "Gulim" | "Gungsuh")
+         })
++        // HCI Poppy 는 대체 글꼴이 무엇이든 Palatino Linotype 이다. 옛 글꼴과 `·`·`/`·`+` 등의 폭이 다르다.
++        .map(|face| if font.name == "HCI Poppy" { "Palatino Linotype" } else { face })
+ }
+ 
+ fn lookup_font_name(doc_info: &DocInfo, lang_index: usize, font_id: u16) -> String {
+@@ -1124,6 +1125,19 @@ mod tests {
+         assert_eq!(family("한양중고딕", 1, Some("한컴바탕")), "한컴바탕");
+         assert_eq!(family("한양신명조", 1, Some("HY신명조")), "HY신명조");
+         assert_eq!(family("명조", 1, Some("HY견명조")), "HY견명조");
++        let latin = |alt_type: u8, substitute: Option<&str>| {
++            let font = Font {
++                name: "HCI Poppy".to_string(),
++                alt_type,
++                alt_name: substitute.map(str::to_string),
++                ..Default::default()
++            };
++            let doc = DocInfo { font_faces: vec![vec![], vec![font]], ..Default::default() };
++            lookup_font_name(&doc, 1, 0)
++        };
++        assert_eq!(latin(1, Some("한컴바탕")), "Palatino Linotype");
++        assert_eq!(latin(1, Some("Batang")), "Palatino Linotype,HCI Poppy");
++        assert_eq!(latin(2, None), "Palatino Linotype,HCI Poppy");
+         // 대체 글꼴이 없거나 한/글이 모르는 이름이면, 또 옛 글꼴(HFT)로 적혔으면 옛 글꼴의 폭 그대로다.
+         for (name, alt_type, substitute) in [
+             ("신명 중명조", 1, None),
