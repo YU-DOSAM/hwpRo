@@ -1,0 +1,832 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 문단 머리 내어쓰기와 줄 나눔 자리, 기호 폭을 한/글에 맞춘다
+
+- 자동 내어쓰기가 켜진 번호·글머리표 문단은 둘째 줄부터도 머리 폭만큼 들여 쓴다. 쪽이 넘어간 줄도 같다.
+- HWPX 문단 머리의 자동 내어쓰기·너비 따름·정렬·거리 단위를 읽는다. HWP 로 저장할 때도 남는다.
+- 새로 만드는 번호·글머리표는 한/글 기본값(자동 내어쓰기, 거리 50%)으로 만든다.
+- 글자 단위 문단은 영문·숫자·기호 바로 뒤, 한글 앞에서도 줄을 나눈다.
+- KoPub 글꼴과 줄임표·가운뎃점·낫표·따옴표 폭을 한/글 2024 실측값으로 잰다.
+- 온칸으로 잰 가운뎃점·따옴표는 대체 글꼴로 그려도 칸 안에서 한/글과 같은 쪽에 놓는다.
+---
+diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
+index 8c26e1eb1..657542f10 100644
+--- a/src/parser/hwpx/header.rs
++++ b/src/parser/hwpx/header.rs
+@@ -2075,11 +2075,24 @@ fn apply_bullet_para_head_attrs(bullet: &mut Bullet, e: &quick_xml::events::Byte
+             b"charPrIDRef" => bullet.char_shape_id = parse_u32(&attr),
+             b"widthAdjust" => bullet.width_adjust = parse_i16(&attr),
+             b"textOffset" => bullet.text_distance = parse_i16(&attr),
+-            _ => {}
++            _ => bullet.attr |= para_head_attr_bits(&attr),
+         }
+     }
+ }
+ 
++/// 문단 머리의 정렬·너비 따름·자동 내어쓰기·본문과의 거리 단위를 HWP5 문단 머리 정보의 속성 비트로 옮긴다.
++/// 버리면 둘째 줄부터의 들여쓰기를 모르고, HWP 로 저장할 때도 설정이 사라진다.
++fn para_head_attr_bits(attr: &quick_xml::events::attributes::Attribute) -> u32 {
++    match (attr.key.as_ref().as_bytes(), attr_str(attr).as_str()) {
++        (b"align", "CENTER") => 1,
++        (b"align", "RIGHT") => 2,
++        (b"useInstWidth", "1" | "true") => 0x04,
++        (b"autoIndent", "1" | "true") => 0x08,
++        (b"textOffsetType", "HWPUNIT") => 0x10,
++        _ => 0,
++    }
++}
++
+ fn parse_numbering(
+     e: &quick_xml::events::BytesStart,
+     reader: &mut Reader<&[u8]>,
+@@ -2171,7 +2184,7 @@ fn parse_numbering_para_head_attrs(
+             b"charPrIDRef" => head.char_shape_id = parse_u32(&attr),
+             b"widthAdjust" => head.width_adjust = parse_i16(&attr),
+             b"textOffset" => head.text_distance = parse_i16(&attr),
+-            _ => {}
++            _ => head.attr |= para_head_attr_bits(&attr),
+         }
+     }
+ 
+@@ -2404,6 +2417,24 @@ fn parse_border_width(attr: &quick_xml::events::attributes::Attribute) -> u8 {
+ mod tests {
+     use super::*;
+ 
++    /// 문단 머리의 자동 내어쓰기·너비 따름·정렬이 HWP5 속성 비트로 옮겨진다.
++    #[test]
++    fn numbering_para_head_settings_become_attr_bits() {
++        let head = |attrs: &str| {
++            let xml = format!(
++                r##"<?xml version="1.0" encoding="UTF-8"?>
++<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head"><hh:refList><hh:numberings itemCnt="1">
++<hh:numbering id="1" start="0"><hh:paraHead start="1" level="1" {attrs} widthAdjust="0" textOffset="50" numFormat="DIGIT" charPrIDRef="4294967295" checkable="0">^1.</hh:paraHead></hh:numbering>
++</hh:numberings></hh:refList></hh:head>"##
++            );
++            parse_hwpx_header(&xml).unwrap().0.numberings[0].heads[0].attr
++        };
++        let on = r#"align="LEFT" useInstWidth="1" autoIndent="1" textOffsetType="PERCENT""#;
++        let off = r#"align="RIGHT" useInstWidth="0" autoIndent="0" textOffsetType="HWPUNIT""#;
++        assert_eq!(head(on) & 0x1f, 0x0c);
++        assert_eq!(head(off) & 0x1f, 0x12);
++    }
++
+     #[test]
+     fn parse_memo_line_type_dot_is_distinct_from_solid() {
+         // OWPML memoPr lineType 은 SOLID 와 DOT 이 서로 다른 값이다.
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index 41be1be62..64d013932 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -204,6 +204,27 @@ pub(crate) fn is_line_start_forbidden(ch: char) -> bool {
+ }
+ 
+ /// 줄 꼬리 금칙: 줄 끝에 올 수 없는 문자
++/// 이 글 토큰 뒤에서 줄을 나눌 수 있는지. 한글을 글자 단위로 나누는 문단이면 한글 글자 뒤는
++/// 물론, 영문·숫자·기호 뒤에 한글이 바로 이어지는 자리(`120▮세제곱미터`)에서도 나눈다.
++/// 저장된 줄 51,690문단에서 1,367문단이 새로 맞고 311문단이 어긋났다(2026-12-30).
++fn can_break_after_token(
++    text_chars: &[char],
++    start: usize,
++    end: usize,
++    line_start: usize,
++    korean_break_unit: u8,
++) -> bool {
++    let next = text_chars.get(end).copied();
++    let last = text_chars[end - 1];
++    if end - start == 1 && (is_hangul(last) || is_cjk_ideograph(last)) {
++        // 다음 글자가 줄 머리에 올 수 없으면 이 글자 뒤에서 끊지 않는다(`원)` 을 함께 내린다).
++        return start > line_start
++            && (!is_hangul(last) || korean_break_unit == 1)
++            && !next.is_some_and(is_line_start_forbidden);
++    }
++    korean_break_unit == 1 && next.is_some_and(is_hangul) && !is_line_end_forbidden(last)
++}
++
+ pub(crate) fn is_line_end_forbidden(ch: char) -> bool {
+     matches!(
+         ch,
+@@ -1673,25 +1694,14 @@ fn fill_one_interval(
+                 // admitted the same glyph on 36966 − 980 = 35708 ≤ 36587. Sharing
+                 // `text_token_fits_line_hwp` makes all six rows of that cell
+                 // character-identical to the HWP 2024 PDF.
+-                if *end_idx - *start_idx == 1 && *start_idx > cursor.line_start_idx && token_fits {
+-                    let c = text_chars[*start_idx];
+-                    let allow_break = if is_hangul(c) {
+-                        // [#2185] bit7=1 = 글자 단위 break 허용 (위 주석 참조)
+-                        korean_break_unit == 1
+-                    } else {
+-                        is_cjk_ideograph(c)
+-                    };
+-                    // 다음 글자가 줄 머리에 올 수 없으면 이 글자 뒤에서 끊지 않는다(`원)` 을 함께 내린다).
+-                    let glued_to_next = text_chars
+-                        .get(*end_idx)
+-                        .is_some_and(|next| is_line_start_forbidden(*next));
+-                    if allow_break && !glued_to_next {
+-                        cursor.last_break_token_idx = Some(ti);
+-                        cursor.last_break_char_idx = *end_idx; // 이 글자 다음 (이 글자 포함)
+-                        cursor.width_at_last_break = cursor.lw + w_hwp; // 이 글자 폭 포함
+-                        cursor.space_savings_at_last_break = cursor.line_space_savings;
+-                        cursor.fs_at_last_break = cursor.line_max_fs;
+-                    }
++                if token_fits
++                    && can_break_after_token(text_chars, *start_idx, *end_idx, cursor.line_start_idx, korean_break_unit)
++                {
++                    cursor.last_break_token_idx = Some(ti);
++                    cursor.last_break_char_idx = *end_idx; // 이 글자 다음 (이 글자 포함)
++                    cursor.width_at_last_break = cursor.lw + w_hwp; // 이 글자 폭 포함
++                    cursor.space_savings_at_last_break = cursor.line_space_savings;
++                    cursor.fs_at_last_break = cursor.line_max_fs;
+                 }
+                 if !token_fits {
+                     if *start_idx > cursor.line_start_idx {
+@@ -1964,25 +1974,14 @@ fn fill_lines_before_cursor(
+                         effective_width,
+                     );
+                 // Same single predicate as the live fill — see the note there.
+-                if *end_idx - *start_idx == 1 && *start_idx > line_start_idx && token_fits {
+-                    let c = text_chars[*start_idx];
+-                    let allow_break = if is_hangul(c) {
+-                        // [#2185] bit7=1 = 글자 단위 break 허용 (위 주석 참조)
+-                        korean_break_unit == 1
+-                    } else {
+-                        is_cjk_ideograph(c)
+-                    };
+-                    // 다음 글자가 줄 머리에 올 수 없으면 이 글자 뒤에서 끊지 않는다(`원)` 을 함께 내린다).
+-                    let glued_to_next = text_chars
+-                        .get(*end_idx)
+-                        .is_some_and(|next| is_line_start_forbidden(*next));
+-                    if allow_break && !glued_to_next {
+-                        last_break_token_idx = Some(ti);
+-                        last_break_char_idx = *end_idx; // 이 글자 다음 (이 글자 포함)
+-                        width_at_last_break = lw + w_hwp; // 이 글자 폭 포함
+-                        space_savings_at_last_break = line_space_savings;
+-                        fs_at_last_break = line_max_fs;
+-                    }
++                if token_fits
++                    && can_break_after_token(text_chars, *start_idx, *end_idx, line_start_idx, korean_break_unit)
++                {
++                    last_break_token_idx = Some(ti);
++                    last_break_char_idx = *end_idx; // 이 글자 다음 (이 글자 포함)
++                    width_at_last_break = lw + w_hwp; // 이 글자 폭 포함
++                    space_savings_at_last_break = line_space_savings;
++                    fs_at_last_break = line_max_fs;
+                 }
+                 if !token_fits {
+                     if *start_idx > line_start_idx {
+@@ -2253,24 +2252,15 @@ fn inline_control_size_hwp(ctrl: &Control) -> Option<(i32, i32)> {
+     }
+ }
+ 
+-/// 문단 번호·글머리표가 첫 줄에서 차지하는 폭을 첫 토큰에 더한다. 한/글은 번호 뒤 남은 폭에만
+-/// 글을 넣는다. 번호 값은 앞 문단들을 세어야 알 수 있어 한 자리(1)로 재므로, 두 자리 번호는
+-/// 숫자 한 글자만큼 좁게 잡힌다.
+-fn reserve_paragraph_head_width(
+-    tokens: &mut [BreakToken],
+-    para: &Paragraph,
+-    styles: &ResolvedStyleSet,
+-) {
++/// 문단 머리(번호·글머리표)가 차지하는 폭(px)과 자동 내어쓰기 여부.
++fn paragraph_head_width(para: &Paragraph, styles: &ResolvedStyleSet) -> Option<(f64, bool)> {
+     if para.text.is_empty() {
+-        return;
++        return None;
+     }
+-    let Some(head) = styles
++    let head = styles
+         .para_styles
+         .get(para.para_shape_id as usize)
+-        .and_then(|style| crate::renderer::layout::paragraph_head_sample(style, styles))
+-    else {
+-        return;
+-    };
++        .and_then(|style| crate::renderer::layout::paragraph_head_sample(style, styles))?;
+     let start = para.char_offsets.first().copied().unwrap_or(0);
+     let body_style_id = find_active_char_shape(&para.char_shapes, start);
+     let head_style_id = if (head.char_shape_id as usize) < styles.char_styles.len() {
+@@ -2280,8 +2270,32 @@ fn reserve_paragraph_head_width(
+     };
+     let lang = head.text.chars().find_map(script_font_slot).unwrap_or(0);
+     let head_style = resolved_to_text_style(styles, head_style_id, lang);
+-    let head_width =
+-        estimate_text_width(&head.text, &head_style) + head.distance_px(head_style.font_size);
++    Some((
++        estimate_text_width(&head.text, &head_style) + head.distance_px(head_style.font_size),
++        head.auto_indent,
++    ))
++}
++
++/// 자동 내어쓰기가 켜진 문단 머리는 둘째 줄부터도 머리 폭만큼 자리를 비운다.
++/// 한/글은 이때 들여쓰기에서 머리 폭을 뺀 값을 실제 들여쓰기로 쓴다(한/글 2024 실측 17가지).
++fn effective_indent_px(para: &Paragraph, styles: &ResolvedStyleSet, indent_px: f64) -> f64 {
++    match paragraph_head_width(para, styles) {
++        Some((width, true)) => indent_px - width,
++        _ => indent_px,
++    }
++}
++
++/// 문단 번호·글머리표가 첫 줄에서 차지하는 폭을 첫 토큰에 더한다. 한/글은 번호 뒤 남은 폭에만
++/// 글을 넣는다. 번호 값은 앞 문단들을 세어야 알 수 있어 한 자리(1)로 재므로, 두 자리 번호는
++/// 숫자 한 글자만큼 좁게 잡힌다.
++fn reserve_paragraph_head_width(
++    tokens: &mut [BreakToken],
++    para: &Paragraph,
++    styles: &ResolvedStyleSet,
++) {
++    let Some((head_width, _)) = paragraph_head_width(para, styles) else {
++        return;
++    };
+     match tokens.first_mut() {
+         Some(BreakToken::Text {
+             base_width,
+@@ -2625,7 +2639,11 @@ fn layout_paragraph_in_frame_impl(
+ 
+     let text_chars = para.text.chars().collect::<Vec<_>>();
+     let para_style = styles.para_styles.get(para.para_shape_id as usize);
+-    let indent_px = para_style.map(|style| style.indent).unwrap_or(0.0);
++    let indent_px = effective_indent_px(
++        para,
++        styles,
++        para_style.map(|style| style.indent).unwrap_or(0.0),
++    );
+     let english_break_unit = para_style
+         .map(|style| style.english_break_unit)
+         .unwrap_or(0);
+@@ -3552,7 +3570,11 @@ fn reflow_line_segs_impl(
+         .map(|s| s.line_spacing_type)
+         .unwrap_or(LineSpacingType::Percent);
+     let ls_value = para_style.map(|s| s.line_spacing).unwrap_or(160.0);
+-    let indent_for_tags = para_style.map(|s| s.indent).unwrap_or(0.0);
++    let indent_for_tags = effective_indent_px(
++        para,
++        styles,
++        para_style.map(|s| s.indent).unwrap_or(0.0),
++    );
+     let stored_indent_bits = stored_indentation_bits(&para.line_segs);
+     // [hwpRo] 줄 간격 0%: 한/글은 줄 간격을 -(줄 높이)로 저장한다. compute_line_spacing_hwp 는 0 을 결손 값으로
+     // 보므로, 저장 줄이 정말 0% 일 때만 그대로 따른다. 종전엔 글을 고치면 문단이 한 줄만큼 커졌다.
+@@ -3709,7 +3731,11 @@ fn reflow_line_segs_impl(
+ 
+     // 문단 스타일에서 들여쓰기 및 줄 나눔 설정 조회
+     let para_style = styles.para_styles.get(para.para_shape_id as usize);
+-    let indent_px = para_style.map(|s| s.indent).unwrap_or(0.0);
++    let indent_px = effective_indent_px(
++        para,
++        styles,
++        para_style.map(|s| s.indent).unwrap_or(0.0),
++    );
+     let english_break_unit = para_style.map(|s| s.english_break_unit).unwrap_or(0);
+     let korean_break_unit = para_style.map(|s| s.korean_break_unit).unwrap_or(0);
+     let condense_min_space = para_style.map(|s| s.condense_min_space).unwrap_or(0);
+diff --git a/src/renderer/composer/tests.rs b/src/renderer/composer/tests.rs
+index 403bdb966..98366fc03 100644
+--- a/src/renderer/composer/tests.rs
++++ b/src/renderer/composer/tests.rs
+@@ -1,5 +1,6 @@
+ use super::*;
+ use crate::model::paragraph::{CharShapeRef, LineSeg, Paragraph};
++use crate::renderer::style_resolver::ResolvedStyleSet;
+ 
+ /// [#2632] NO_LS 문단에 글자모양이 섞여 있으면 compose_lines fallback 이 만든
+ /// 단일 run 을 char shape 별로 재분할해야 한다 — 측정이 렌더와 같은 값을 내려면
+@@ -1000,6 +1001,70 @@ fn make_styles_with_font_size(font_size: f64) -> ResolvedStyleSet {
+     }
+ }
+ 
++/// 16px 글꼴로 `text` 를 `width` 칸에 나눠 줄마다의 글을 돌려준다.
++fn wrapped_lines(text: &str, width: f64, styles: &ResolvedStyleSet) -> Vec<String> {
++    let mut para = Paragraph {
++        text: text.to_string(),
++        char_offsets: (0..text.chars().count() as u32).collect(),
++        char_count: text.chars().count() as u32 + 1,
++        char_shapes: vec![CharShapeRef {
++            start_pos: 0,
++            char_shape_id: 0,
++        }],
++        line_segs: vec![LineSeg::default()],
++        ..Default::default()
++    };
++    reflow_line_segs(
++        &mut para,
++        ParagraphBox::content_width_px(width, 96.0),
++        styles,
++        96.0,
++    );
++    let chars: Vec<char> = text.chars().collect();
++    let mut starts: Vec<usize> = para.line_segs.iter().map(|s| s.text_start as usize).collect();
++    starts.push(chars.len());
++    starts.windows(2).map(|w| chars[w[0]..w[1]].iter().collect()).collect()
++}
++
++/// 한글을 글자 단위로 나누는 문단은 숫자·영문 바로 뒤, 한글 앞에서도 나눈다(`120▮세제곱`).
++/// 여는 괄호 뒤에서는 나누지 않고, 어절 단위 문단도 그대로 둔다.
++#[test]
++fn line_breaks_between_latin_and_hangul() {
++    let mut styles = make_styles_with_font_size(16.0);
++    styles.para_styles[0].korean_break_unit = 1;
++    // 가나 32 + 띄어쓰기 8 + 120 24 = 64px, 다음 `세` 는 80px 이라 넘친다.
++    assert_eq!(wrapped_lines("가나 120세제곱", 70.0, &styles)[0], "가나 120");
++    assert_eq!(wrapped_lines("가나 12(세제곱", 70.0, &styles)[0], "가나 ");
++    styles.para_styles[0].korean_break_unit = 0;
++    assert_eq!(wrapped_lines("가나 120세제곱", 70.0, &styles)[0], "가나 ");
++}
++
++/// 자동 내어쓰기가 켜진 글머리표는 둘째 줄부터도 머리 폭만큼 좁고, 끄면 첫 줄만 좁다.
++#[test]
++fn bullet_auto_indent_narrows_following_lines() {
++    use crate::model::style::{Bullet, HeadType};
++    let lines = |attr: u32| {
++        let mut styles = make_styles_with_font_size(16.0);
++        styles.para_styles[0].korean_break_unit = 1;
++        styles.para_styles[0].head_type = HeadType::Bullet;
++        styles.para_styles[0].numbering_id = 1;
++        styles.bullets = vec![Bullet {
++            attr,
++            text_distance: 50,
++            char_shape_id: u32::MAX,
++            bullet_char: '■',
++            ..Default::default()
++        }];
++        // 머리는 ■ 16 + 거리 8 = 24px, 칸은 글자 5개(80px)와 조금.
++        wrapped_lines("가나다라마바사아자차카타", 82.0, &styles)
++            .iter()
++            .map(|line| line.chars().count())
++            .collect::<Vec<_>>()
++    };
++    assert_eq!(lines(0x0c), [3, 3, 3, 3]);
++    assert_eq!(lines(0x04), [3, 5, 4]);
++}
++
+ /// 짧은 텍스트 → 1줄
+ #[test]
+ fn test_reflow_short_text_single_line() {
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index 7bacbc480..dd3c1c5c1 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -3721,22 +3721,24 @@ impl LayoutEngine {
+             .map_or(true, |slice| slice.iter().all(|l| l.runs.is_empty()));
+ 
+         // 개요 번호/글머리표 마커 폭 사전 계산 (첫 줄 가용폭 차감용)
+-        let numbering_width = if start_line == 0 {
+-            if let Some(ref num_text) = composed.numbering_text {
+-                numbering_marker_style_and_width(
+-                    styles,
+-                    para,
+-                    composed.para_style_id,
+-                    composed.lines.first().and_then(|l| l.runs.first()),
+-                    num_text,
+-                )
+-                .1
+-            } else {
+-                0.0
+-            }
++        let numbering_width = if let Some(ref num_text) = composed.numbering_text {
++            numbering_marker_style_and_width(
++                styles,
++                para,
++                composed.para_style_id,
++                composed.lines.first().and_then(|l| l.runs.first()),
++                num_text,
++            )
++            .1
+         } else {
+             0.0
+         };
++        // 자동 내어쓰기: 둘째 줄부터(쪽을 넘긴 줄도) 본문 시작 자리에 맞춘다. 첫 줄 들여쓰기는 머리 폭을
++        // 품으므로 그만큼 줄어든다. 꺼져 있으면 머리는 첫 줄 자리만 차지한다(한/글 2024 실측).
++        let numbering_auto_indent = numbering_width > 0.0
++            && para_style
++                .and_then(|style| paragraph_head_sample(style, styles))
++                .is_some_and(|head| head.auto_indent);
+ 
+         // 배경/테두리 렌더링을 위한 시작 위치 기록
+         // 문단 경계 = 이전 문단 끝 = y_start (spacing_before 적용 전)
+@@ -4271,6 +4273,8 @@ impl LayoutEngine {
+                     });
+             let line_indent = if stored_seg_denies_indent {
+                 0.0
++            } else if numbering_auto_indent && indent > 0.0 && line_idx == 0 {
++                (indent - numbering_width).max(0.0)
+             } else {
+                 crate::renderer::equation_tac_flow::paragraph_line_indent(indent, line_idx)
+             };
+@@ -4661,9 +4665,11 @@ impl LayoutEngine {
+             } else {
+                 0.0
+             };
+-            // 번호/글머리표 마커: 모든 줄에서 마커 폭만큼 가용폭 차감 (행잉 인덴트)
+-            let num_offset = if numbering_width > 0.0 {
++            // 번호/글머리표 마커: 첫 줄은 마커 폭, 자동 내어쓰기면 나머지 줄도 그만큼 가용폭 차감
++            let num_offset = if line_idx == 0 {
+                 numbering_width
++            } else if numbering_auto_indent {
++                (numbering_width - indent.max(0.0)).max(0.0)
+             } else {
+                 0.0
+             };
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+index 167f182ba..5b8897405 100644
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -895,55 +895,73 @@ fn quantize_hwp_px(px: f64) -> f64 {
+     hwp as f64 / 75.0
+ }
+ 
++/// KoPub 글꼴의 ASCII 폭(1/1000em, `!`~`~`). 글꼴 파일의 값이고 굵기 셋이 같다.
++#[rustfmt::skip]
++const KOPUB_BATANG_ASCII: [u16; 94] = [
++    312, 312, 573, 573, 745, 789, 312, 312, 312, 419, 648, 312, 503, 312, 468, 573,
++    573, 573, 573, 573, 573, 573, 573, 573, 573, 312, 312, 484, 556, 484, 468, 834,
++    668, 640, 708, 770, 590, 554, 768, 770, 352, 358, 746, 552, 874, 778, 812, 612,
++    816, 672, 532, 652, 740, 686, 954, 708, 706, 638, 312, 468, 312, 477, 540, 312,
++    558, 606, 536, 592, 548, 360, 548, 624, 324, 282, 564, 288, 900, 612, 612, 632,
++    596, 416, 432, 350, 604, 506, 772, 588, 516, 476, 312, 468, 312, 648,
++];
++#[rustfmt::skip]
++const KOPUB_DOTUM_ASCII: [u16; 94] = [
++    300, 320, 590, 590, 874, 706, 180, 310, 310, 446, 590, 300, 570, 300, 446, 563,
++    563, 563, 563, 563, 563, 563, 563, 563, 563, 316, 316, 425, 590, 425, 486, 882,
++    662, 664, 664, 713, 609, 555, 712, 718, 283, 500, 609, 555, 872, 718, 758, 609,
++    758, 664, 601, 555, 718, 621, 990, 609, 609, 555, 310, 446, 310, 434, 490, 291,
++    506, 562, 506, 562, 562, 341, 562, 562, 232, 232, 506, 232, 891, 562, 549, 562,
++    562, 341, 506, 341, 562, 504, 802, 506, 504, 451, 310, 386, 310, 527,
++];
++
+ fn kopub_char_width(primary_name: &str, c: char, font_size: f64) -> Option<f64> {
+     let lower = primary_name.to_lowercase();
+-    let is_dotum = primary_name.contains("KoPub돋움체") || lower.contains("kopub dotum");
+-    let is_batang = primary_name.contains("KoPub바탕체") || lower.contains("kopub batang");
++    let is_dotum = ["kopub돋움체", "kopubworld돋움체", "kopub dotum", "kopubworld dotum"]
++        .iter()
++        .any(|name| lower.contains(name));
++    let is_batang = ["kopub바탕체", "kopubworld바탕체", "kopub batang", "kopubworld batang"]
++        .iter()
++        .any(|name| lower.contains(name));
+     if !is_dotum && !is_batang {
+         return None;
+     }
+ 
+-    if c == ' ' {
+-        return Some(quantize_hwp_px(font_size * 0.5));
+-    }
+-    if is_narrow_punctuation(c) {
+-        return Some(quantize_hwp_px(font_size * 0.3));
+-    }
+-    // [#2239] 괄호 — KoPub 경로는 86712 한컴 PDF 글리프 직독 실측(13px 문서
+-    // 괄호 4px ≈ 0.3em, #2195 stage23)으로 narrow 유지. is_narrow_punctuation
+-    // 의 괄호가 폰트 한정(is_narrow_paren_for_font)으로 빠지면서 여기서 보존.
+-    if matches!(c, '(' | ')') {
+-        return Some(quantize_hwp_px(font_size * 0.3));
+-    }
+-    if c.is_ascii() {
+-        return Some(quantize_hwp_px(font_size * 0.5));
+-    }
+-    if is_cjk_char(c) || is_fullwidth_symbol(c) {
+-        // [#6389] KoPub돋움체 한글 전각은 872/1000em — 편람 kopub 오라클 PDF 의
+-        // 임베드 서브셋 CIDFont /W 직독(Light 601·Medium 319·Bold 283 글리프
+-        // 전원 872). 재구성도 맞는다: 한글 줄폭 = 872×장평0.98−자간 = 825HU/자
+-        // ≈ 오라클 잉크 실측 829. 종전 1.0 은 #2195 stage57 이 86712 한컴 PDF
+-        // 에서 실측한 값인데, 그 PDF 는 KoPub 미설치 환경이라 한글이 바탕으로
+-        // **치환해** 그린 것 — 치환 글꼴(전각 1.0em)의 폭이 KoPub face 상수로
+-        // 들어와 있었다. 치환 환경 문서군의 폭은 face 상수가 아니라 치환 경로가
+-        // 소유해야 한다. 그보다 전의 0.84 도 실물(0.872)과 미세하게 어긋나
+-        // r27 을 -11줄 과소시켰다. 바탕체 0.94 는 같은 방법 실측 936/1000 과
+-        // 사실상 일치해 유지한다.
+-        let factor = if is_dotum { 0.872 } else { 0.94 };
+-        return Some(quantize_hwp_px(font_size * factor));
+-    }
+-
+-    None
++    // 글꼴 파일의 폭이다(2026-12-30). KoPubWorld 도 저장된 줄 633문단에서 같은 폭일 때 가장 잘 맞는다. 빈칸만 한/글이 글꼴과 상관없이 0.5em 으로 둔다.
++    let pick = |batang: u16, dotum: u16| if is_dotum { dotum } else { batang };
++    let width = match c {
++        ' ' => 500,
++        '!'..='~' => pick(
++            KOPUB_BATANG_ASCII[c as usize - 0x21],
++            KOPUB_DOTUM_ASCII[c as usize - 0x21],
++        ),
++        '가'..='힣' | 'ㄱ'..='ㅣ' => pick(936, 872),
++        '‘' | '’' => pick(312, 290),
++        '“' | '”' => pick(404, 410),
++        '·' | '°' | '§' | '′' | '″' | '、' | '。' | '〈'..='】' | '〔' | '〕' => 450,
++        'α'..='ω' => 650,
++        // 글꼴에 없어 한/글이 한컴바탕으로 그리는 글자
++        '․' | '‧' => 174,
++        '–' => 432,
++        '•' => 468,
++        '∙' | '･' | '｢' | '｣' => 504,
++        '—' => 864,
++        '±' | '×' | '÷' | '―' | '‥' | '…' | '※' | '\u{2100}'..='\u{25FF}' => 900,
++        _ if is_narrow_punctuation(c) => 300,
++        _ if is_cjk_char(c) || is_fullwidth_symbol(c) => 900,
++        _ => return None,
++    };
++    Some(quantize_hwp_px(width as f64 * font_size / 1000.0))
+ }
+ 
+ /// ㆍ(U+318D) 폭은 글꼴과 상관없이 한글 음절 한 칸이다. 한/글 2024 에서 글꼴 31종
+ /// (맑은 고딕·바탕·HY 계열·한양 HFT 계열·명조·고딕·함초롬·한컴·나눔·Arial 등)의
+ /// PDF 글자 자리로 쟀다. 종전에는 한양신명조만 전각, 나머지는 반각으로 어림해(#2070)
+ /// '시장ㆍ군수' 같은 줄에서 한 글자를 더 넣었다. 음절 폭이 1em 이 아닌 글꼴
+-/// (함초롬 0.97, 나눔 0.94~0.95)은 embedded 메트릭에 맡긴다 (None 반환).
++/// (함초롬 0.97, 나눔 0.94~0.95, KoPub 0.9)은 embedded 메트릭에 맡긴다 (None 반환).
+ pub(crate) fn area_dot_fallback_width(font_family: &str, font_size: f64) -> Option<f64> {
+     let fam = font_family.split(',').next().unwrap_or("").trim();
+-    if ["함초롬", "HCR", "한컴", "Haansoft", "나눔", "Nanum"]
++    if ["함초롬", "HCR", "한컴", "Haansoft", "나눔", "Nanum", "KoPub"]
+         .iter()
+         .any(|name| fam.contains(name))
+     {
+@@ -1052,16 +1070,29 @@ fn measure_char_width_embedded_decision<'a>(
+                 character_match: "miss",
+             };
+         };
+-        let is_halfwidth_punct = matches!(c, '\u{2018}'..='\u{2027}');
+-        let is_narrow_unicode_punct = matches!(c, '\u{2018}' | '\u{2019}' | '\u{2027}');
+-        let is_b7_notdef_artifact =
+-            c == '\u{00B7}' && glyph_w >= mm.metric.em_size && !is_monospace_metric(mm.metric);
+-        if (is_narrow_unicode_punct && glyph_w >= mm.metric.em_size) || is_b7_notdef_artifact {
++        let is_halfwidth_punct = matches!(c, '\u{2018}'..='\u{2024}' | '\u{2027}');
++        let is_narrow_unicode_punct = matches!(c, '\u{2018}' | '\u{2019}');
++        // 돋움체·바탕체·굴림체는 따옴표도 온칸이다(한/글 2024 실측). 가운뎃점은 휴먼명조·HY 계열처럼
++        // 비례폭 글꼴이라도 글꼴 값이 온칸이면 온칸이다(같은 실측, 저장된 줄에서 139문단이 새로 맞음).
++        let keeps_full_quote =
++            matches!(c, '‘' | '’' | '“' | '”') && is_monospace_metric(mm.metric);
++        if c == '\u{2027}' && glyph_w >= mm.metric.em_size {
++            // 옛 한글 글꼴은 반칸, 나머지는 한컴바탕의 좁은 가운뎃점이다(한/글 2024, 글꼴 27종 실측).
++            let per_mille = if font_family.split(',').any(|face| widens_when_bold(face.trim())) {
++                500
++            } else {
++                174
++            };
++            (
++                (mm.metric.em_size as u32 * per_mille / 1000) as u16,
++                "metricNarrowPunctuationOverlay",
++            )
++        } else if is_narrow_unicode_punct && glyph_w >= mm.metric.em_size && !keeps_full_quote {
+             (
+                 (mm.metric.em_size as f64 * 0.3) as u16,
+                 "metricNarrowPunctuationOverlay",
+             )
+-        } else if is_halfwidth_punct && glyph_w >= mm.metric.em_size {
++        } else if is_halfwidth_punct && glyph_w >= mm.metric.em_size && !keeps_full_quote {
+             (mm.metric.em_size / 2, HALFWIDTH_PUNCTUATION_WIDTH_SOURCE)
+         } else {
+             (glyph_w, "embeddedMetric")
+@@ -1520,6 +1551,7 @@ fn is_fullwidth_symbol(c: char) -> bool {
+     matches!(c,
+         '\u{20A9}' |                   // ₩ WON SIGN
+         '\u{20AC}' |                   // € EURO SIGN
++        '\u{2103}' |                   // ℃ DEGREE CELSIUS
+         '\u{00A3}' |                   // £ POUND SIGN
+         '\u{00A5}'                     // ¥ YEN SIGN
+     )
+@@ -2581,31 +2613,30 @@ mod tests {
+         }
+     }
+ 
+-    /// [U+00B7 .notdef 위장값 정정] 비례폰트(휴먼명조)에서 `·`(U+00B7) 글리프
+-    /// 부재로 cmap 이 .notdef(em_size) 로 위장 → 전각 측정되던 것을 narrow 로
+-    /// 정정한다. 한컴은 점 글리프를 가진 대체 폰트(바탕 ≈0.33em)로 `·` 를
+-    /// 렌더하므로 한컴 PDF 정합. 고정폭 폰트(돋움체)는 영향 없음 —
+-    /// test_630_middle_dot_full_width_in_registered_font 가 전각 보존을 가드.
++    /// 휴먼명조·HY 계열의 `·` 는 글꼴 값대로 온칸이고, 돋움체·바탕체·굴림체는 따옴표도 온칸이다
++    /// (한/글 2024 에서 `가·가`·`가‘가` 를 PDF 로 저장해 글자 자리로 쟀다, 2026-12-30).
+     #[test]
+-    fn test_b7_notdef_artifact_narrow_in_proportional_font() {
+-        let m = EmbeddedTextMeasurer;
+-        let style = TextStyle {
+-            font_family: "휴먼명조".to_string(),
+-            font_size: 20.0,
+-            ratio: 1.0,
+-            ..Default::default()
++    fn full_width_dot_and_quotes_follow_the_font() {
++        let width = |face: &str, c: char| {
++            let style = TextStyle {
++                font_family: face.to_string(),
++                font_size: 20.0,
++                ratio: 1.0,
++                ..Default::default()
++            };
++            let p = EmbeddedTextMeasurer.compute_char_positions(&format!("가{c}나"), &style);
++            (p[2] - p[1]) / 20.0
+         };
+-        let positions = m.compute_char_positions("가\u{00B7}나", &style);
+-        assert!(positions.len() >= 3, "positions should have ≥ 3 entries");
+-        let dot_advance = positions[2] - positions[1];
+-        // 비례폰트의 .notdef 위장 전각(≈20px) 이 아니라 narrow(0.3em ≈ 6px) 여야 함.
+-        assert!(
+-            dot_advance <= style.font_size * 0.4,
+-            "휴먼명조의 `·` (U+00B7) 는 .notdef 위장 전각이 아니라 narrow \
+-             (≤ font_size * 0.4 = {:.2}) 로 측정되어야 함, got {:.2}",
+-            style.font_size * 0.4,
+-            dot_advance
+-        );
++        for face in ["휴먼명조", "HY신명조", "HY중고딕", "HY견고딕"] {
++            assert!((width(face, '·') - 1.0).abs() < 0.02, "{face} ·");
++        }
++        for face in ["돋움체", "바탕체", "굴림체"] {
++            for c in ['‘', '’', '“', '”'] {
++                assert!((width(face, c) - 1.0).abs() < 0.02, "{face} {c}");
++            }
++        }
++        assert!(width("바탕", '·') < 0.4);
++        assert!(width("바탕", '‘') < 0.4);
+     }
+ 
+     // Stage 4 검증으로 native tab_type 정정 (정정 2) 은 회귀 발견되어 철회.
+diff --git a/src/renderer/layout/utils.rs b/src/renderer/layout/utils.rs
+index 0c6af6898..10ac53974 100644
+--- a/src/renderer/layout/utils.rs
++++ b/src/renderer/layout/utils.rs
+@@ -182,6 +182,9 @@ pub(crate) fn default_outline_numbering() -> Numbering {
+     }
+     n.start_number = 1;
+     n.level_start_numbers = [1; 7];
++    for head in n.heads.iter_mut() {
++        head.attr = 0x0c; // 한/글 기본값: 너비 따름 + 자동 내어쓰기
++    }
+     n
+ }
+ 
+@@ -192,12 +195,16 @@ pub(crate) struct ParagraphHeadSample {
+     /// 본문과의 거리: 글자 크기에 대한 비율(%) 또는 HWPUNIT 값.
+     pub text_distance: i16,
+     pub distance_is_value: bool,
++    /// 너비 조정(HWPUNIT).
++    pub width_adjust: i16,
++    /// 자동 내어쓰기: 둘째 줄부터 본문 시작 자리에 맞춘다.
++    pub auto_indent: bool,
+     /// 머리 전용 글자 모양(없으면 `u32::MAX`).
+     pub char_shape_id: u32,
+ }
+ 
+ impl ParagraphHeadSample {
+-    /// 머리와 본문 사이의 거리(px).
++    /// 머리와 본문 사이의 거리(px). 너비 조정을 포함한다.
+     pub fn distance_px(&self, font_size: f64) -> f64 {
+         let distance = if self.distance_is_value {
+             crate::renderer::hwpunit_to_px(
+@@ -208,6 +215,10 @@ impl ParagraphHeadSample {
+             font_size * f64::from(self.text_distance) / 100.0
+         };
+         distance.max(0.0)
++            + crate::renderer::hwpunit_to_px(
++                self.width_adjust as i32,
++                crate::renderer::DEFAULT_DPI,
++            )
+     }
+ }
+ 
+@@ -215,7 +226,7 @@ pub(crate) fn paragraph_head_sample(
+     para_style: &crate::renderer::style_resolver::ResolvedParaStyle,
+     styles: &crate::renderer::style_resolver::ResolvedStyleSet,
+ ) -> Option<ParagraphHeadSample> {
+-    let (text, attr, text_distance, char_shape_id) = match para_style.head_type {
++    let (text, attr, text_distance, width_adjust, char_shape_id) = match para_style.head_type {
+         HeadType::None => return None,
+         HeadType::Outline | HeadType::Number => {
+             let default_outline;
+@@ -242,7 +253,13 @@ pub(crate) fn paragraph_head_sample(
+                 level,
+             );
+             let head = &numbering.heads[level];
+-            (text, head.attr, head.text_distance, head.char_shape_id)
++            (
++                text,
++                head.attr,
++                head.text_distance,
++                head.width_adjust,
++                head.char_shape_id,
++            )
+         }
+         HeadType::Bullet => {
+             let bullet = (para_style.numbering_id as usize)
+@@ -254,6 +271,7 @@ pub(crate) fn paragraph_head_sample(
+                 ch.to_string(),
+                 bullet.attr,
+                 bullet.text_distance,
++                bullet.width_adjust,
+                 bullet.char_shape_id,
+             )
+         }
+@@ -262,6 +280,8 @@ pub(crate) fn paragraph_head_sample(
+         text,
+         text_distance,
+         distance_is_value: attr & 0x10 != 0,
++        width_adjust,
++        auto_indent: attr & 0x08 != 0,
+         char_shape_id,
+     })
+ }
+diff --git a/src/renderer/web_canvas.rs b/src/renderer/web_canvas.rs
+index 705610d89..272a279f1 100644
+--- a/src/renderer/web_canvas.rs
++++ b/src/renderer/web_canvas.rs
+@@ -2429,6 +2429,33 @@ impl Renderer for WebCanvasRenderer {
+                     continue;
+                 }
+ 
++                // 온칸으로 잰 가운뎃점·따옴표는 대체 글꼴의 글리프가 좁아도 한/글처럼 칸 안에
++                // 놓는다(가운뎃점은 가운데, 여는 따옴표는 오른쪽, 닫는 따옴표는 왼쪽).
++                if matches!(ch, '·' | '‘' | '’' | '“' | '”') && cluster_str.chars().count() == 1 {
++                    let cell = char_positions
++                        .get(*char_idx + 1)
++                        .map_or(0.0, |end| end - char_positions[*char_idx])
++                        - style.letter_spacing;
++                    if cell >= font_size * ratio * 0.9 {
++                        let glyph = self
++                            .ctx
++                            .measure_text(cluster_str)
++                            .map_or(cell, |metrics| metrics.width() * ratio);
++                        let slack = (cell - glyph).max(0.0);
++                        let shift = match ch {
++                            '·' => slack / 2.0,
++                            '‘' | '“' => slack,
++                            _ => 0.0,
++                        };
++                        self.ctx.save();
++                        self.ctx.translate(char_x + shift, y).unwrap_or(());
++                        self.ctx.scale(ratio, 1.0).unwrap_or(());
++                        let _ = self.ctx.fill_text(cluster_str, 0.0, 0.0);
++                        self.ctx.restore();
++                        continue;
++                    }
++                }
++
+                 // 반각 강제 구두점: 폰트 글리프가 전각이지만 반각 공간에 배치
+                 let needs_halfwidth_scale = (matches!(ch, '\u{2018}'..='\u{2027}' | '\u{00B7}')
+                     || forces_halfwidth_cjk_quote(
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index f57181091..e0e98bc95 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -7569,34 +7569,41 @@ impl HwpDocument {
+         ];
+         n.start_number = 1;
+         n.level_start_numbers = [1; 7];
++        // 한/글 기본값: 번호 너비를 글자에 맞추고 자동 내어쓰기, 본문과 50%, 글자 모양은 문단을 따른다.
++        let head = NumberingHead {
++            attr: 0x0c,
++            text_distance: 50,
++            char_shape_id: u32::MAX,
++            ..Default::default()
++        };
+         // 수준별 번호 형식 코드 설정
+         n.heads[0] = NumberingHead {
+             number_format: 0,
+-            ..Default::default()
++            ..head
+         }; // 1,2,3
+         n.heads[1] = NumberingHead {
+             number_format: 8,
+-            ..Default::default()
++            ..head
+         }; // 가,나,다
+         n.heads[2] = NumberingHead {
+             number_format: 0,
+-            ..Default::default()
++            ..head
+         }; // 1,2,3
+         n.heads[3] = NumberingHead {
+             number_format: 8,
+-            ..Default::default()
++            ..head
+         }; // 가,나,다
+         n.heads[4] = NumberingHead {
+             number_format: 1,
+-            ..Default::default()
++            ..head
+         }; // ①②③
+         n.heads[5] = NumberingHead {
+             number_format: 10,
+-            ..Default::default()
++            ..head
+         }; // ㄱ,ㄴ,ㄷ
+         n.heads[6] = NumberingHead {
+             number_format: 5,
+-            ..Default::default()
++            ..head
+         }; // a,b,c
+         self.core.document.doc_info.numberings.push(n);
+         1
+@@ -7647,6 +7654,9 @@ impl HwpDocument {
+                         }
+                         if let Ok(code) = part.trim().parse::<u8>() {
+                             n.heads[level] = NumberingHead {
++                                attr: 0x0c,
++                                text_distance: 50,
++                                char_shape_id: u32::MAX,
+                                 number_format: code,
+                                 ..Default::default()
+                             };
+@@ -7680,8 +7690,10 @@ impl HwpDocument {
+         // 없으면 새로 생성
+         use crate::model::style::Bullet;
+         let b = Bullet {
++            attr: 0x0c,
+             bullet_char: bullet_ch,
+             text_distance: 50,
++            char_shape_id: u32::MAX,
+             ..Default::default()
+         };
+         self.core.document.doc_info.bullets.push(b);
