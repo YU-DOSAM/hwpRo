@@ -1,0 +1,403 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 영문 글자 단위 줄 나눔·긴 낱말·글꼴에 없는 기호의 폭을 한/글에 맞춘다
+
+- 영문을 글자 단위로 나누는 문단은 낱말 안에서도 줄을 채운다. HWPX 의 breakLatinWord 를 attr1 에도 싣고, 편집한 값이 저장된다.
+- 줄보다 긴 낱말을 나눌 때 글자마다 자간·장평을 넣어 센다. 물결표(～∼)와 숫자 사이에서 나눈다.
+- 한/글 전용 기호의 온칸 묶음은 온칸, 겹쳐 쓰는 기호(⃞)는 폭이 없다. 폭을 모르는 글꼴은 적힌 대체 글꼴을 쓴다. 옛 글꼴 시스템의 한글은 0.875em 이다.
+---
+diff --git a/src/model/style.rs b/src/model/style.rs
+index 9428fd843..16f4780a2 100644
+--- a/src/model/style.rs
++++ b/src/model/style.rs
+@@ -1150,6 +1150,8 @@ impl ParaShapeMods {
+         }
+         if let Some(v) = self.english_break_unit {
+             ps.attr1 = (ps.attr1 & !(0x03 << 5)) | ((v as u32 & 0x03) << 5);
++            // 저장은 원문 값을 먼저 쓰므로 비워서 바뀐 비트를 따르게 한다.
++            ps.break_latin_word = None;
+         }
+         if let Some(v) = self.korean_break_unit {
+             ps.attr1 = (ps.attr1 & !(0x01 << 7)) | ((v as u32 & 0x01) << 7);
+@@ -1194,6 +1196,14 @@ mod tests {
+         assert_eq!(off.apply_to(&reread), base, "다시 읽은 모양에서 끄면 원래 모양과 달랐다");
+     }
+ 
++    #[test]
++    fn hwpro_edited_english_break_unit_replaces_the_stored_text() {
++        // [hwpRo] HWPX 에서 읽은 원문이 남아 있으면 저장할 때 바꾼 값 대신 그 원문이 나간다
++        let base = ParaShape { break_latin_word: Some("KEEP_WORD".into()), ..Default::default() };
++        let edited = ParaShapeMods { english_break_unit: Some(2), ..Default::default() }.apply_to(&base);
++        assert_eq!((edited.break_latin_word, (edited.attr1 >> 5) & 0x03), (None, 2));
++    }
++
+     #[test]
+     fn border_width_table_is_a_lossless_bijection() {
+         // 모든 enum index 가 mm 문자열로 나갔다가 최근접 매핑으로 같은 index 로 돌아와야 한다.
+diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
+index 657542f10..147499856 100644
+--- a/src/parser/hwpx/header.rs
++++ b/src/parser/hwpx/header.rs
+@@ -1082,7 +1082,15 @@ fn parse_para_shape_child(
+                         // [#1986] 값 3종(BREAK_WORD/KEEP_WORD/HYPHENATION) — 원문 보존.
+                         // 미보존 시 직렬화가 KEEP_WORD 로 고정해 꼬리말·표셀 재계산
+                         // 줄나눔이 바뀌고 레이아웃(페이지 수)이 갈린다.
+-                        ps.break_latin_word = Some(attr_str(&attr));
++                        let value = attr_str(&attr);
++                        // HWP5 ParaShape attr1 bits 5-6: 줄 나눔은 이 비트를 본다.
++                        let unit = match value.as_str() {
++                            "HYPHENATION" => 1,
++                            "BREAK_WORD" => 2,
++                            _ => 0,
++                        };
++                        ps.attr1 = (ps.attr1 & !(0x03 << 5)) | (unit << 5);
++                        ps.break_latin_word = Some(value);
+                     }
+                     b"breakNonLatinWord" => {
+                         // HWP5 ParaShape attr1 bit 7: non-Latin line-break unit.
+@@ -2911,6 +2919,9 @@ mod tests {
+             doc_info.para_shapes[2].break_latin_word.as_deref(),
+             Some("HYPHENATION")
+         );
++        // 줄 나눔이 보는 비트에도 싣는다(0 낱말, 1 하이픈, 2 글자).
++        assert_eq!((doc_info.para_shapes[1].attr1 >> 5) & 0x03, 0);
++        assert_eq!((doc_info.para_shapes[2].attr1 >> 5) & 0x03, 1);
+     }
+ 
+     #[test]
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index aa8e63cf6..a35eae431 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -216,6 +216,7 @@ fn can_break_after_token(
+     start: usize,
+     end: usize,
+     line_start: usize,
++    english_break_unit: u8,
+     korean_break_unit: u8,
+ ) -> bool {
+     let next = text_chars.get(end).copied();
+@@ -227,6 +228,16 @@ fn can_break_after_token(
+             && !next.is_some_and(is_line_start_forbidden);
+     }
+     let Some(next) = next else { return false };
++    // 영문을 '글자 단위'로 나누는 문단이면 낱말 안에서도 나눈다(`Anyti▮me`, `(S▮ecurity`).
++    if english_break_unit == 2
++        && start > line_start
++        && !next.is_whitespace()
++        && !is_line_start_forbidden(next)
++        && !is_line_end_forbidden(last)
++        && (is_latin(last) || is_latin(next))
++    {
++        return true;
++    }
+     if korean_break_unit != 1 || next.is_whitespace() || is_line_start_forbidden(next) {
+         return false;
+     }
+@@ -240,6 +251,7 @@ fn can_break_after_token(
+         return false;
+     }
+     is_hangul(next)
++        || (matches!(last, '～' | '∼') && next.is_ascii_digit())
+         || opens_hangul(text_chars, end)
+         || (last.is_ascii_digit() && !next.is_ascii() && !is_latin(next))
+         || (!last.is_ascii() && !is_latin(last) && !is_latin(next))
+@@ -519,23 +531,20 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+                         current_lang,
+                         inline_controls,
+                     );
+-                    let char_widths = if has_inline_control_in_range(inline_controls, start, i) {
+-                        (start..i)
+-                            .map(|ci| {
+-                                measure_char_width(
+-                                    text_chars[ci],
+-                                    ci,
+-                                    char_offsets,
+-                                    char_shapes,
+-                                    styles,
+-                                    current_lang,
+-                                    inline_controls,
+-                                )
+-                            })
+-                            .collect()
+-                    } else {
+-                        Vec::new()
+-                    };
++                    // 칸보다 긴 낱말을 글자 단위로 나눌 때 쓴다. 비워 두면 자간·장평 없이 센다.
++                    let char_widths: Vec<f64> = (start..i)
++                        .map(|ci| {
++                            measure_char_width(
++                                text_chars[ci],
++                                ci,
++                                char_offsets,
++                                char_shapes,
++                                styles,
++                                current_lang,
++                                inline_controls,
++                            )
++                        })
++                        .collect();
+                     tokens.push(BreakToken::Text {
+                         start_idx: start,
+                         end_idx: i,
+@@ -828,16 +837,6 @@ fn inline_width_px_at(inline_controls: &[FlowInlineControl], char_idx: usize) ->
+         .sum()
+ }
+ 
+-fn has_inline_control_in_range(
+-    inline_controls: &[FlowInlineControl],
+-    start: usize,
+-    end: usize,
+-) -> bool {
+-    inline_controls
+-        .iter()
+-        .any(|control| (start..end).contains(&control.char_position))
+-}
+-
+ /// 기존 scalar tokenization과 같은 문자별 base pen을 만든 뒤, 그 입력 전체를
+ /// transaction-shared paragraph measurement cache에 건넨다.
+ fn prepare_paragraph_projection(
+@@ -1388,6 +1387,7 @@ fn fill_lines(
+     available_width_px: f64,
+     indent_px: f64,
+     default_tab_width: f64,
++    english_break_unit: u8,
+     korean_break_unit: u8,
+     condense_min_space: u8,
+     letter_spacing_px: &[f64],
+@@ -1404,6 +1404,7 @@ fn fill_lines(
+         available_width_px,
+         indent_px,
+         default_tab_width,
++        english_break_unit,
+         korean_break_unit,
+         condense_min_space,
+         letter_spacing_px,
+@@ -1423,6 +1424,7 @@ fn fill_one_interval(
+     available_width_px: f64,
+     indent_px: f64,
+     default_tab_width: f64,
++    english_break_unit: u8,
+     korean_break_unit: u8,
+     condense_min_space: u8,
+     letter_spacing_px: &[f64],
+@@ -1674,7 +1676,8 @@ fn fill_one_interval(
+                         } else {
+                             candidate_base
+                         };
+-                        if candidate_width > current_width && ci > cursor.line_start_idx {
++                        let fit = FitWidthHwp::trimmed(candidate_width, letter_spacing_px, ci + 1).0;
++                        if fit > current_width && ci > cursor.line_start_idx {
+                             let result = LineBreakResult {
+                                 start_idx: cursor.line_start_idx,
+                                 end_idx: ci,
+@@ -1747,7 +1750,14 @@ fn fill_one_interval(
+                 // `text_token_fits_line_hwp` makes all six rows of that cell
+                 // character-identical to the HWP 2024 PDF.
+                 if token_fits
+-                    && can_break_after_token(text_chars, *start_idx, *end_idx, cursor.line_start_idx, korean_break_unit)
++                    && can_break_after_token(
++                        text_chars,
++                        *start_idx,
++                        *end_idx,
++                        cursor.line_start_idx,
++                        english_break_unit,
++                        korean_break_unit,
++                    )
+                 {
+                     cursor.last_break_token_idx = Some(ti);
+                     cursor.last_break_char_idx = *end_idx; // 이 글자 다음 (이 글자 포함)
+@@ -2030,7 +2040,7 @@ fn fill_lines_before_cursor(
+                     );
+                 // Same single predicate as the live fill — see the note there.
+                 if token_fits
+-                    && can_break_after_token(text_chars, *start_idx, *end_idx, line_start_idx, korean_break_unit)
++                    && can_break_after_token(text_chars, *start_idx, *end_idx, line_start_idx, 0, korean_break_unit)
+                 {
+                     last_break_token_idx = Some(ti);
+                     last_break_char_idx = *end_idx; // 이 글자 다음 (이 글자 포함)
+@@ -2861,6 +2871,7 @@ fn layout_paragraph_in_frame_impl(
+                         available_width_px,
+                         indent_px,
+                         default_tab_width,
++                        english_break_unit,
+                         korean_break_unit,
+                         condense_min_space,
+                         &letter_spacing_px,
+@@ -3964,6 +3975,7 @@ fn reflow_line_segs_impl(
+             available_width_px,
+             indent_px,
+             tab_width,
++            english_break_unit,
+             korean_break_unit,
+             condense_min_space,
+             &letter_spacing_px,
+@@ -3986,6 +3998,7 @@ fn reflow_line_segs_impl(
+             available_width_px,
+             indent_px,
+             tab_width,
++            english_break_unit,
+             korean_break_unit,
+             condense_min_space,
+             &letter_spacing_px,
+@@ -4431,6 +4444,7 @@ mod fill_cursor_tests {
+             available_width_px,
+             indent_px,
+             default_tab_width,
++            0,
+             korean_break_unit,
+             condense_min_space,
+             &[],
+@@ -4470,6 +4484,7 @@ mod fill_cursor_tests {
+             available_width_px,
+             indent_px,
+             default_tab_width,
++            0,
+             korean_break_unit,
+             condense_min_space,
+             &[],
+diff --git a/src/renderer/composer/tests.rs b/src/renderer/composer/tests.rs
+index a7dca8a94..a7fcb4f2d 100644
+--- a/src/renderer/composer/tests.rs
++++ b/src/renderer/composer/tests.rs
+@@ -1197,6 +1197,34 @@ fn a_line_start_forbidden_glyph_takes_its_predecessor_down() {
+     );
+ }
+ 
++/// 영문을 글자 단위로 나누는 문단은 낱말 안에서도 줄을 채운다.
++#[test]
++fn latin_words_split_by_character_when_the_paragraph_asks() {
++    let mut styles = make_styles_with_font_size(16.0);
++    styles.para_styles[0].korean_break_unit = 1;
++    let starts = |styles: &ResolvedStyleSet| line_starts_after_reflow("가나 abcdef", 60.0, styles);
++    assert_eq!(starts(&styles), [0, 3]);
++    styles.para_styles[0].english_break_unit = 2;
++    assert_eq!(starts(&styles), [0, 5]);
++}
++
++/// 줄보다 긴 낱말을 나눌 때 자간을 넣어 센다(한 글자 14.4px, 줄 끝 글자의 자간은 빼고 잰다).
++#[test]
++fn an_overlong_word_is_split_with_letter_spacing() {
++    let mut styles = make_styles_with_font_size(16.0);
++    styles.char_styles[0].letter_spacing = -1.6;
++    styles.char_styles[0].letter_spacings = vec![-1.6; 7];
++    assert_eq!(line_starts_after_reflow("가나다라마바사", 74.0, &styles), [0, 5]);
++}
++
++/// 범위 물결표와 숫자 사이에서는 나눈다(`10～│20`).
++#[test]
++fn a_range_tilde_may_end_a_line_before_a_number() {
++    let mut styles = make_styles_with_font_size(16.0);
++    styles.para_styles[0].korean_break_unit = 1;
++    assert_eq!(line_starts_after_reflow("가나10～20다", 70.0, &styles), [0, 5]);
++}
++
+ /// 글머리표(16px)와 본문 사이 간격(50% = 8px)만큼 첫 줄에 글을 덜 넣는다.
+ #[test]
+ fn a_bullet_takes_its_width_from_the_first_line_only() {
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+index e60b69654..e634a4032 100644
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -1068,6 +1068,15 @@ fn measure_char_width_embedded_decision<'a>(
+             character_match: "hit",
+         };
+     }
++    // 옛 글꼴 '시스템'은 한글이 온칸보다 좁다(한/글 2024 실측).
++    if ('가'..='힣').contains(&c) && font_family.split(',').any(|face| face.trim() == "시스템") {
++        return EmbeddedWidthDecision {
++            width_px: Some(font_size * 0.875),
++            width_source: "hancomLatinTable",
++            metric: None,
++            character_match: "hit",
++        };
++    }
+     let is_old_face = font_family.split(',').any(|face| widens_when_bold(face.trim()));
+     // 반각 사각형(￭)도 옛 글꼴은 다른 기호처럼 온칸이다(한/글 2024 실측).
+     if is_old_face && c == '\u{FFED}' {
+@@ -1115,6 +1124,10 @@ fn measure_char_width_embedded_decision<'a>(
+                 character_match: "hit",
+             };
+         }
++        // 폭을 모르는 글꼴은 문서가 함께 적어 둔 대체 글꼴의 폭을 쓴다.
++        if let Some((_, rest)) = font_family.split_once(',').filter(|_| !is_old_face) {
++            return measure_char_width_embedded_decision(rest, bold, italic, c, font_size);
++        }
+         return EmbeddedWidthDecision {
+             width_px: None,
+             width_source: "metricMiss",
+@@ -1195,6 +1208,19 @@ fn measure_char_width_embedded_decision<'a>(
+     }
+ }
+ 
++/// 한컴바탕에서 폭이 온칸인 한/글 전용 기호(U+F0000~F03F4 가운데 온칸이 아닌 것은 뺐다).
++fn is_fullwidth_hancom_pua(c: char) -> bool {
++    matches!(
++        c as u32,
++        0xF0000..=0xF02FB
++            | 0xF035F..=0xF036A
++            | 0xF036F..=0xF039D
++            | 0xF03A2..=0xF03A9
++            | 0xF03AB..=0xF03CE
++            | 0xF03D1..=0xF03F4
++    )
++}
++
+ /// 글꼴이 가진 빈칸 폭(em 비율). 글꼴 값을 모르면 `None` 이고 띄어쓰기는 반 칸으로 둔다.
+ pub(crate) fn font_space_em(font_family: &str, bold: bool, italic: bool) -> Option<f64> {
+     let mut faces = font_family.split(',').map(str::trim);
+@@ -1242,10 +1268,13 @@ pub(crate) fn char_width_decision<'a>(
+             negative_spacing_clamped: false,
+         };
+     }
+-    if c == '\u{FFFC}' || c == '\u{F081C}' {
++    // 겹쳐 쓰는 기호(⃞ 등)는 자리를 차지하지 않는다(한컴바탕 글꼴 값, 한/글 2024 줄 나눔 14문단).
++    if matches!(c, '\u{FFFC}' | '\u{F081C}' | '\u{20D0}'..='\u{20EA}') {
+         return CharWidthDecision {
+             width_source: if c == '\u{FFFC}' {
+                 "inlineObjectPlaceholder"
++            } else if c < '\u{FFFC}' {
++                "combiningMark"
+             } else {
+                 "hwpPuaFiller"
+             },
+@@ -1303,7 +1332,8 @@ pub(crate) fn char_width_decision<'a>(
+         // 간격이 균일해진다. 종전에는 이 대역이 아래 어느 분기에도 안 걸려 마지막
+         // 폴백(0.5em)으로 떨어졌고, 상자 폭(0.72em)보다 전진폭이 좁아 상자끼리
+         // 4.4pt 씩 겹쳤다 — 2599643 1쪽 "󰊲󰊰󰊰□-□□□" (20pt 에서 10.00pt vs □ 20.04pt).
+-        let c = if crate::renderer::boxed_pua_number(c).is_some() {
++        // 한/글 전용 기호의 다른 온칸 묶음(속 빈 네모 U+F03C5 등)도 같은 폭이다(한컴바탕 글꼴 값).
++        let c = if crate::renderer::boxed_pua_number(c).is_some() || is_fullwidth_hancom_pua(c) {
+             '\u{25A1}'
+         } else {
+             c
+@@ -2813,6 +2843,30 @@ mod tests {
+         assert!(width("바탕", '‘') < 0.4);
+     }
+ 
++    #[test]
++    fn symbols_missing_from_the_font_use_the_batang_advance() {
++        let em = |face: &str, c: char| {
++            let style = TextStyle {
++                font_family: face.to_string(),
++                font_size: 20.0,
++                ratio: 1.0,
++                ..Default::default()
++            };
++            estimate_text_width_unrounded(&c.to_string(), &style) / 20.0
++        };
++        for (face, c, want) in [
++            ("휴먼명조", '\u{F03C5}', 1.0),
++            ("휴먼명조", '\u{20DE}', 0.0),
++            ("시스템", '가', 0.875),
++            // 폭을 모르는 글꼴은 문서에 적힌 대체 글꼴을 따른다
++            ("가는각진제목체,한컴바탕", '「', 1.0),
++            ("가는각진제목체,한컴바탕", '․', 0.174),
++        ] {
++            let got = em(face, c);
++            assert!((got - want).abs() < 0.01, "{face} U+{:X}: {got}", c as u32);
++        }
++    }
++
+     // Stage 4 검증으로 native tab_type 정정 (정정 2) 은 회귀 발견되어 철회.
+     // HWP5 의 `tab_extended[0]` 가 이미 right-tab 결과 위치 (= 우측 끝 - 한컴_seg_w)
+     // 로 저장되어 있어 LEFT fallback 이 인코딩 의도와 정합. 본 테스트는 합성 데이터
