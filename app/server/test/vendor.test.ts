@@ -3,10 +3,10 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 
-// scripts/build-engine-pc.sh 빌드 (원본 f1f9c6ae5 + deepRFP 131개 + hwpRo 패치 59개, BUILD_INFO 참고). 바꿀 때는 context-notes.md에 이유를 남긴다
+// scripts/build-engine-pc.sh 빌드 (원본 f1f9c6ae5 + deepRFP 131개 + hwpRo 패치 61개, BUILD_INFO 참고). 바꿀 때는 context-notes.md에 이유를 남긴다
 const expected = {
   'rhwp.js': '7e5576ea867fa8bb543e592ea07354e0f945e8f21c0f5dfed813cb79da5923b7',
-  'rhwp_bg.wasm': '1d1be309280a19d6b1ecb9847f25102fa2eede7bd2b241aebcc5c17d00db792d',
+  'rhwp_bg.wasm': '56f0c4df62eafffe95fa00f2948eebad3711ff8247542f78ab808c9713de92c4',
 };
 
 it.each(Object.entries(expected))('%s 해시가 기록값과 같다', (file, hash) => {

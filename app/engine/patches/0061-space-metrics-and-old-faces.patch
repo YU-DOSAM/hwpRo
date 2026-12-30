@@ -1,0 +1,767 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 띄어쓰기의 자간·이어진 빈칸·옛 글꼴 이름·옛한글 줄 나눔을 한/글에 맞춘다
+
+- 띄어쓰기는 앞 글자의 언어와 상관없이 한글 크기·장평과 영문 자간을 쓴다. '글꼴에 어울리는 빈칸' 과 TTF 영문 글꼴을 쓸 때만 크기·장평이 앞 글자를 따른다.
+- 이어진 빈칸은 둘까지 줄 끝에 붙고, 셋째부터는 줄 폭을 넘으면 다음 줄로 간다.
+- 옛 글꼴의 이름을 TTF 로 적은 문서는 적힌 대체 글꼴로 쓴다. 옛한글 자모 묶음은 한 글자로 센다. 옛 글꼴의 ￭ 는 온칸이다.
+- 상대 크기(0059)를 쓰는 글상자를 줄일 때 언어별 크기도 함께 줄인다.
+- 대체 글꼴의 이름과 유형을 HWP·HWPX 어느 쪽으로 저장해도 남긴다.
+---
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+index 5cb3681db..24be1059b 100644
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -910,6 +910,7 @@ impl DocumentCore {
+             bin_item_id_ref: String::new(),
+             resolved_bin_data_id: None,
+             alt_name: None,
++            alt_name_type: 0,
+             type_info: None,
+             default_name: None,
+             subst_font: None,
+@@ -960,6 +961,7 @@ impl DocumentCore {
+             bin_item_id_ref: String::new(),
+             resolved_bin_data_id: None,
+             alt_name: None,
++            alt_name_type: 0,
+             type_info: None,
+             default_name: None,
+             subst_font: None,
+diff --git a/src/model/style.rs b/src/model/style.rs
+index cb73d0040..9428fd843 100644
+--- a/src/model/style.rs
++++ b/src/model/style.rs
+@@ -67,6 +67,8 @@ pub struct Font {
+     pub resolved_bin_data_id: Option<u16>,
+     /// 대체 글꼴 이름
+     pub alt_name: Option<String>,
++    /// `alt_name` 의 유형 (0: 알 수 없음, 1: TTF, 2: HFT). 원래 글꼴의 유형(`alt_type`)과 다를 수 있다.
++    pub alt_name_type: u8,
+     /// 글꼴 유형 정보 (HWP5 FACE_NAME type info 10바이트)
+     pub type_info: Option<[u8; 10]>,
+     /// 기본 글꼴 이름
+diff --git a/src/paint/shaping_glyph.rs b/src/paint/shaping_glyph.rs
+index bba4e9ee0..18ad40eb8 100644
+--- a/src/paint/shaping_glyph.rs
++++ b/src/paint/shaping_glyph.rs
+@@ -360,6 +360,7 @@ fn run_surface_supported(run: &TextRunNode) -> bool {
+         && style.ratio > 0.0
+         && style.ratio <= 16.0
+         && style.letter_spacing.abs() <= f64::EPSILON
++        && style.space_metrics.is_none()
+         && style.extra_word_spacing.abs() <= f64::EPSILON
+         && style.extra_char_spacing.abs() <= f64::EPSILON
+         && style.extra_dash_advance.abs() <= f64::EPSILON
+diff --git a/src/paint/text_v2.rs b/src/paint/text_v2.rs
+index b97ebed95..b6b38dccf 100644
+--- a/src/paint/text_v2.rs
++++ b/src/paint/text_v2.rs
+@@ -771,6 +771,7 @@ fn line_break_risk_for_run(leaf_path: &str, run: &TextRunNode) -> Option<TextV2L
+         reasons.push("widthRatio");
+     }
+     if run.style.letter_spacing.abs() > f64::EPSILON
++        || run.style.space_metrics.is_some()
+         || run.style.extra_word_spacing.abs() > f64::EPSILON
+         || run.style.extra_char_spacing.abs() > f64::EPSILON
+         || run.style.extra_dash_advance.abs() > f64::EPSILON
+diff --git a/src/parser/doc_info.rs b/src/parser/doc_info.rs
+index 4115a2805..0c2527e13 100644
+--- a/src/parser/doc_info.rs
++++ b/src/parser/doc_info.rs
+@@ -294,8 +294,9 @@ pub(crate) fn parse_face_name(data: &[u8]) -> Result<Font, DocInfoError> {
+         .read_hwp_string()
+         .map_err(|e| DocInfoError::IoError(e.to_string()))?;
+ 
++    let mut alt_name_type = 0;
+     let alt_name = if attr & 0x80 != 0 {
+-        let _alt_type = r.read_u8().unwrap_or(0);
++        alt_name_type = r.read_u8().unwrap_or(0);
+         r.read_hwp_string().ok()
+     } else {
+         None
+@@ -331,6 +332,7 @@ pub(crate) fn parse_face_name(data: &[u8]) -> Result<Font, DocInfoError> {
+         bin_item_id_ref: String::new(),
+         resolved_bin_data_id: None,
+         alt_name,
++        alt_name_type,
+         type_info,
+         default_name,
+         // HWP5 FACE_NAME 에는 HWPX substFont 개념이 없다.
+@@ -970,10 +972,11 @@ mod tests {
+         // 않으면 HWPX→HWP5 저장에서 대체 글꼴이 통째로 사라진다.
+         let font = crate::model::style::Font {
+             name: "굴림".to_string(),
++            alt_type: 1,
+             alt_name: None,
+             subst_font: Some(SubstFont {
+                 face: "맑은 고딕".to_string(),
+-                font_type: 1,
++                font_type: 2,
+                 ..Default::default()
+             }),
+             ..Default::default()
+@@ -992,6 +995,11 @@ mod tests {
+             Some("맑은 고딕"),
+             "subst_font 의 대체 글꼴이 HWP5 왕복에서 보존돼야 함"
+         );
++        assert_eq!(
++            (parsed.alt_type, parsed.alt_name_type),
++            (1, 2),
++            "대체 글꼴의 유형은 원래 글꼴의 유형과 따로 보존돼야 함"
++        );
+     }
+ 
+     // 레코드 바이트 생성 헬퍼
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+index 61f35eb42..97ccb8dd0 100644
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -1665,16 +1665,20 @@ fn estimate_regenerated_line_text_width(
+ /// 0.5em 칸으로 측정한다. 이 함수는 둘 이상의 literal 선행 공백과 동일
+ /// 글꼴 metric/구간별 자간을 확인한 좁은 fallback 경로에서만 사용한다.
+ fn regenerated_half_space_width(style: &TextStyle) -> f64 {
+-    let font_size = style.font_size.max(0.0);
+-    let ratio = if style.ratio > 0.0 { style.ratio } else { 1.0 };
++    let (font_size, ratio, letter_spacing) =
++        style
++            .space_metrics
++            .unwrap_or((style.font_size, style.ratio, style.letter_spacing));
++    let font_size = font_size.max(0.0);
++    let ratio = if ratio > 0.0 { ratio } else { 1.0 };
+     let base = font_size * 0.5 * ratio;
+     let tracking = if font_size > 0.0 {
+-        style.letter_spacing * (base / font_size)
++        letter_spacing * (base / font_size)
+     } else {
+-        style.letter_spacing
++        letter_spacing
+     };
+     let mut width = base + tracking + style.extra_char_spacing + style.extra_word_spacing;
+-    if style.letter_spacing + style.extra_char_spacing < 0.0 {
++    if letter_spacing + style.extra_char_spacing < 0.0 {
+         width = width.max(base * 0.5);
+     }
+     width
+@@ -2738,6 +2742,9 @@ pub(crate) fn shrunk_cell_horizontal_padding(
+                 if ts.letter_spacing < 0.0 {
+                     ts.letter_spacing = 0.0;
+                 }
++                if let Some(space) = &mut ts.space_metrics {
++                    space.2 = space.2.max(0.0);
++                }
+                 // [Task #555] PUA 옛한글 변환 후 자모 시퀀스 폭 사용.
+                 // (estimate_text_width 는 ts.ratio 를 자체 반영함.)
+                 w += estimate_text_width(effective_text_for_metrics(run), &ts);
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index 56f6f6a07..aa8e63cf6 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -8,7 +8,7 @@ use crate::model::control::{Control, CTRL_CHAR_CODE_UNITS};
+ use crate::model::paragraph::{CharShapeRef, ColumnBreakType, LineSeg, Paragraph};
+ use crate::model::style::LineSpacingType;
+ use crate::renderer::layout::{
+-    estimate_text_width, estimate_text_width_unrounded, hancom_regenerated_space_width,
++    continues_jamo_cluster, estimate_text_width, estimate_text_width_unrounded, hancom_regenerated_space_width,
+     is_cjk_char, line_font_size, resolved_letter_spacing, resolved_to_text_style, trailing_letter_spacing,
+ };
+ use crate::renderer::layout_frame::{FrameRowMetrics, LayoutFrame, ParagraphBox, RowSegment};
+@@ -560,16 +560,21 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+                 let fs = line_font_size(styles, style_id);
+                 let w = estimate_text_width_unrounded(&ch.to_string(), &ts)
+                     + inline_width_px_at(inline_controls, i);
++                // 옛한글은 초성·중성·종성이 모여 한 글자다. 폭은 한 글자만큼이고 사이에서 나누지 않는다.
++                let start = i;
++                i += 1;
++                while i < text_len && continues_jamo_cluster(text_chars[i - 1], text_chars[i]) {
++                    i += 1;
++                }
+                 tokens.push(BreakToken::Text {
+-                    start_idx: i,
+-                    end_idx: i + 1,
++                    start_idx: start,
++                    end_idx: i,
+                     base_width: w,
+                     width: w,
+                     max_font_size: fs,
+                     base_char_widths: vec![],
+                     char_widths: vec![],
+                 });
+-                i += 1;
+                 continue;
+             }
+         }
+@@ -769,8 +774,13 @@ fn measure_token_width(
+ ) -> f64 {
+     let mut total = 0.0;
+     let mut current_lang = default_lang;
++    let mut prev = None;
+     for (offset, ch) in text.chars().enumerate() {
+         let idx = start_char_idx + offset;
++        if prev.replace(ch).is_some_and(|p| continues_jamo_cluster(p, ch)) {
++            total += inline_width_px_at(inline_controls, idx);
++            continue;
++        }
+         let utf16_pos = if idx < char_offsets.len() {
+             char_offsets[idx]
+         } else {
+@@ -1261,7 +1271,9 @@ fn resolved_letter_spacing_px(
+             let utf16_pos = char_offsets.get(idx).copied().unwrap_or(idx as u32);
+             let style_id = find_active_char_shape(char_shapes, utf16_pos);
+             // [#5678] 자간이 없으면 `TextStyle` 을 만들지 않는다.
+-            if resolved_letter_spacing(styles, style_id, lang) == 0.0 {
++            // 띄어쓰기의 자간은 영문 값이다.
++            let spacing_lang = if *ch == ' ' { 1 } else { lang };
++            if resolved_letter_spacing(styles, style_id, spacing_lang) == 0.0 {
+                 0.0
+             } else {
+                 trailing_letter_spacing(*ch, &resolved_to_text_style(styles, style_id, lang))
+@@ -1585,6 +1597,31 @@ fn fill_one_interval(
+                 width,
+                 max_font_size,
+             } => {
++                // 이어진 빈칸은 둘까지 줄 끝에 붙고, 셋째부터는 줄 폭을 이미 넘었으면 다음 줄로 간다
++                // (한/글 2024 가 다시 나눈 줄 12개 문서에서 확인).
++                if *idx >= cursor.line_start_idx + 3
++                    && text_chars[*idx - 2..*idx] == [' ', ' ']
++                    && !is_leading_space(text_chars, cursor.line_start_idx, *idx)
++                    && cursor.lw > eff_w(cursor.is_first_line)
++                {
++                    let line = LineBreakResult {
++                        start_idx: cursor.line_start_idx,
++                        end_idx: *idx,
++                        max_font_size: cursor.line_max_fs,
++                        has_line_break: false,
++                    };
++                    cursor.line_start_idx = *idx;
++                    cursor.lw = 0;
++                    cursor.line_space_savings = 0;
++                    cursor.line_max_fs = 0.0;
++                    cursor.is_first_line = false;
++                    cursor.last_break_token_idx = None;
++                    cursor.emitted_any = true;
++                    return Some(FilledInterval {
++                        line,
++                        termination: FillTermination::IntervalFull,
++                    });
++                }
+                 if *max_font_size > cursor.line_max_fs {
+                     cursor.line_max_fs = *max_font_size;
+                 }
+@@ -4719,6 +4756,37 @@ mod frame_reflow_tests {
+             .collect()
+     }
+ 
++    /// 옛한글 자모 셋은 한/글처럼 한 글자로 세고 사이에서 나누지 않는다(어절·글자 단위 모두).
++    #[test]
++    fn old_hangul_jamo_cluster_counts_as_one_syllable() {
++        let styles = styles(&[16.0]);
++        let measure = |text: &str, korean_break_unit| {
++            let para = paragraph(text, vec![]);
++            let chars: Vec<char> = text.chars().collect();
++            tokenize_paragraph(
++                &chars,
++                &para.char_offsets,
++                &para.char_shapes,
++                &styles,
++                0,
++                korean_break_unit,
++            )
++            .iter()
++            .map(|token| match token {
++                BreakToken::Text {
++                    start_idx,
++                    end_idx,
++                    width,
++                    ..
++                } => (*start_idx, *end_idx, *width),
++                _ => unreachable!(),
++            })
++            .collect::<Vec<_>>()
++        };
++        assert_eq!(measure("ᄒᆞᆫ글", 1), [(0, 3, 16.0), (3, 4, 16.0)]);
++        assert_eq!(measure("ᄒᆞᆫ글", 0), [(0, 4, 32.0)]);
++    }
++
+     #[test]
+     fn frame_reflow_projects_two_intervals_as_one_physical_row() {
+         let styles = styles(&[12.0]);
+diff --git a/src/renderer/composer/re_sample_gen.rs b/src/renderer/composer/re_sample_gen.rs
+index 59242f908..2817d6018 100644
+--- a/src/renderer/composer/re_sample_gen.rs
++++ b/src/renderer/composer/re_sample_gen.rs
+@@ -41,6 +41,7 @@ mod tests {
+                 bin_item_id_ref: String::new(),
+                 resolved_bin_data_id: None,
+                 alt_name: None,
++                alt_name_type: 0,
+                 type_info: None,
+                 default_name: None,
+                 subst_font: None,
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 8d183f8ab..c2354786f 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -2739,7 +2739,7 @@ pub(crate) use table_layout::border_style_has_diagonal;
+ // [#4149] 셀 커서 fast path 프로브 (document_core::queries::cursor_rect 전용)
+ pub(crate) use table_partial::{PartialTableCellProbe, ProbeCutPlan};
+ pub(crate) use text_measurement::{
+-    compute_char_positions, estimate_text_width, estimate_text_width_unrounded,
++    compute_char_positions, continues_jamo_cluster, estimate_text_width, estimate_text_width_unrounded,
+     extract_tab_leaders_with_extended, find_next_tab_stop, font_space_em,
+     hancom_regenerated_space_width, is_cjk_char, is_halfwidth_cjk_quote, line_font_size,
+     resolved_letter_spacing, resolved_to_text_style, split_into_clusters, trace_char_width_decisions, trailing_letter_spacing, CharWidthDecision,
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index 3b0b305a1..0a15fd294 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -157,6 +157,7 @@ fn horizontal_shaping_initial_lane_preflight(
+         && style.ratio > 0.0
+         && ratio_supported
+         && style.letter_spacing.abs() <= f64::EPSILON
++        && style.space_metrics.is_none()
+         && style.underline == UnderlineType::None
+         && !style.strikethrough
+         && style.outline_type == 0
+@@ -1913,6 +1914,9 @@ fn compute_line_extra_spacing(
+                     let mut ts = resolved_to_text_style(styles, r.char_style_id, r.lang_index);
+                     ts.default_tab_width = tab_width;
+                     ts.letter_spacing = 0.0;
++                    if let Some(space) = &mut ts.space_metrics {
++                        space.2 = 0.0;
++                    }
+                     estimate_text_width(&r.text, &ts)
+                 })
+                 .sum();
+diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
+index e3a8fdbe8..c6f289523 100644
+--- a/src/renderer/layout/shape_layout.rs
++++ b/src/renderer/layout/shape_layout.rs
+@@ -2729,6 +2729,9 @@ impl LayoutEngine {
+                 let mut local = styles.clone();
+                 for cs in local.char_styles.iter_mut() {
+                     cs.font_size *= inv;
++                    for size in cs.font_sizes.iter_mut() {
++                        *size *= inv;
++                    }
+                     cs.letter_spacing *= inv;
+                     for ls in cs.letter_spacings.iter_mut() {
+                         *ls *= inv;
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+index 21c20751a..e60b69654 100644
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -83,15 +83,30 @@ fn hancom_advance_px(
+ 
+ /// 글자 뒤에 붙는 자간(px). 줄 끝 글자의 자간은 줄 폭에 넣지 않는다.
+ pub(crate) fn trailing_letter_spacing(c: char, style: &TextStyle) -> f64 {
+-    if style.letter_spacing == 0.0 {
++    if style.letter_spacing == 0.0 && style.space_metrics.is_none() {
+         return 0.0;
+     }
+     let mut plain = style.clone();
+     plain.letter_spacing = 0.0;
++    if let Some(space) = &mut plain.space_metrics {
++        space.2 = 0.0;
++    }
+     let text = c.to_string();
+     estimate_text_width_unrounded(&text, style) - estimate_text_width_unrounded(&text, &plain)
+ }
+ 
++/// 띄어쓰기를 재는 스타일. run 의 값과 다른 크기·장평·자간을 쓸 때만 `Some`.
++fn space_style(style: &TextStyle) -> Option<TextStyle> {
++    let (font_size, ratio, letter_spacing) = style.space_metrics?;
++    Some(TextStyle {
++        font_size,
++        ratio,
++        letter_spacing,
++        space_metrics: None,
++        ..style.clone()
++    })
++}
++
+ /// 스타일에서 공통 파라미터 추출 (font_size, ratio, tab_w)
+ fn style_params(style: &TextStyle) -> (f64, f64, f64) {
+     let base_font_size = if style.font_size > 0.0 {
+@@ -812,6 +827,7 @@ pub(crate) fn resolved_to_text_style(
+             letter_spacing: resolved_letter_spacing(styles, char_style_id, lang_index),
+             ratio: cs.ratio_for_lang(lang_index),
+             space_em: cs.space_em,
++            space_metrics: cs.space_metrics_for_lang(lang_index),
+             default_tab_width: 0.0,
+             tab_stops: Vec::new(),
+             auto_tab_right: false,
+@@ -1053,6 +1069,15 @@ fn measure_char_width_embedded_decision<'a>(
+         };
+     }
+     let is_old_face = font_family.split(',').any(|face| widens_when_bold(face.trim()));
++    // 반각 사각형(￭)도 옛 글꼴은 다른 기호처럼 온칸이다(한/글 2024 실측).
++    if is_old_face && c == '\u{FFED}' {
++        return EmbeddedWidthDecision {
++            width_px: Some(font_size),
++            width_source: "hancomLatinTable",
++            metric: None,
++            character_match: "hit",
++        };
++    }
+     // 신명·한양견 계열은 이 두 부호가 없어 한컴바탕으로 그린다(한/글 2024 실측).
+     if matches!(c, '…' | '※')
+         && font_family.split(',').any(|face| {
+@@ -1192,6 +1217,18 @@ pub(crate) fn char_width_decision<'a>(
+     i: usize,
+     style: &'a TextStyle,
+ ) -> CharWidthDecision<'a> {
++    if let Some(space) = (chars[i] == ' ').then(|| space_style(style)).flatten() {
++        let decision = char_width_decision(chars, cluster_len, i, &space);
++        return CharWidthDecision {
++            width_source: decision.width_source,
++            base_width_px: decision.base_width_px,
++            final_width_px: decision.final_width_px,
++            metric: None,
++            character_match: decision.character_match,
++            dash_leader: decision.dash_leader,
++            negative_spacing_clamped: decision.negative_spacing_clamped,
++        };
++    }
+     let (font_size, ratio, _) = style_params(style);
+     let c = chars[i];
+     if cluster_len[i] == 0 {
+@@ -1424,6 +1461,9 @@ pub(crate) fn hancom_regenerated_space_width(style: &TextStyle) -> Option<f64> {
+     if style.space_em.is_some() {
+         return None;
+     }
++    if let Some(space) = space_style(style) {
++        return hancom_regenerated_space_width(&space);
++    }
+     let (font_size, ratio, _) = style_params(style);
+     let base_w = font_size * 0.5;
+     let mut width = hancom_advance_px(base_w, font_size, ratio, style.letter_spacing, true)
+@@ -1666,6 +1706,12 @@ fn is_hangul_jongseong(c: char) -> bool {
+     ('\u{11A8}'..='\u{11FF}').contains(&c) || ('\u{D7CB}'..='\u{D7FB}').contains(&c)
+ }
+ 
++/// `c` 가 앞 글자 `prev` 와 한 글자로 합쳐지는 옛한글 자모(중성·종성)인지.
++pub(crate) fn continues_jamo_cluster(prev: char, c: char) -> bool {
++    (is_hangul_jungseong(c) && is_hangul_choseong(prev))
++        || (is_hangul_jongseong(c) && is_hangul_jungseong(prev))
++}
++
+ /// 텍스트를 렌더링 클러스터 단위로 분할한다.
+ /// 한글 자모 조합 시퀀스(초+중+종)를 하나의 클러스터로 묶어
+ /// 옛한글(아래아 등)이 올바르게 합성될 수 있도록 한다.
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index 991ef9747..95c57a7cd 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -212,6 +212,9 @@ pub struct TextStyle {
+     pub letter_spacing: f64,
+     /// '글꼴에 어울리는 빈칸'의 폭(em 비율). 없으면 띄어쓰기는 반 칸이다.
+     pub space_em: Option<f64>,
++    /// 띄어쓰기에 쓰는 (크기 px, 장평, 자간 px). 이 run 의 값과 같으면 `None`.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub space_metrics: Option<(f64, f64, f64)>,
+     /// 장평 비율 (1.0 = 100%, 0.8 = 80%)
+     pub ratio: f64,
+     /// 기본 탭 간격 (px, 0이면 font_size 기반 fallback)
+@@ -418,6 +421,7 @@ impl Default for TextStyle {
+             kerning: false,
+             letter_spacing: 0.0,
+             space_em: None,
++            space_metrics: None,
+             ratio: 1.0,
+             default_tab_width: 0.0,
+             tab_stops: Vec::new(),
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+index 0cbb87f2d..abb01067f 100644
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -159,6 +159,38 @@ impl ResolvedCharStyle {
+         }
+     }
+ 
++    /// 띄어쓰기에 쓰는 (크기, 장평, 자간). 한/글은 앞뒤 글자와 상관없이 크기와 장평은 한글 값, 자간은
++    /// 영문 값을 쓴다. 영문 글꼴이 TTF 이고 '글꼴에 어울리는 빈칸' 을 켰을 때만 크기와 장평이 앞 글자의
++    /// 언어를 따른다(한/글 2024, 앞뒤 글자 9가지 × 언어 5가지 실측). 그 언어의 값과 같으면 `None`.
++    pub fn space_metrics_for_lang(&self, lang_index: usize) -> Option<(f64, f64, f64)> {
++        let follows_run = self.space_em.is_some()
++            && !self
++                .font_family_for_lang(1)
++                .split(',')
++                .any(|face| has_hancom_latin_widths(face.trim()));
++        let shape_lang = if follows_run { lang_index } else { 0 };
++        let (size, latin_size) = (
++            self.font_size_for_lang(shape_lang),
++            self.font_size_for_lang(1),
++        );
++        if latin_size <= 0.0 {
++            return None;
++        }
++        let space = (
++            size,
++            self.ratio_for_lang(shape_lang),
++            self.letter_spacing_for_lang(1) * size / latin_size,
++        );
++        let own = (
++            self.font_size_for_lang(lang_index),
++            self.ratio_for_lang(lang_index),
++            self.letter_spacing_for_lang(lang_index),
++        );
++        let differs = |a: f64, b: f64| (a - b).abs() > 1e-9;
++        (differs(space.0, own.0) || differs(space.1, own.1) || differs(space.2, own.2))
++            .then_some(space)
++    }
++
+     /// 지정 언어 카테고리의 장평 비율을 반환한다.
+     pub fn ratio_for_lang(&self, lang_index: usize) -> f64 {
+         if lang_index < self.ratios.len() {
+@@ -597,8 +629,11 @@ pub(crate) fn lookup_font_name_decision(
+             decision.embedded = Some(font.is_embedded);
+             // 폰트 치환: HFT 등 웹 미지원 폰트를 렌더링 가능한 폰트로 완전 대체
+             let substitution = resolve_font_substitution_decision(name, font.alt_type, lang_index);
+-            let resolved = substitution
+-                .map(|(face, _, _)| face)
++            let ttf_face = (font.alt_type == 1)
++                .then(|| old_face_declared_as_ttf(font))
++                .flatten();
++            let resolved = ttf_face
++                .or(substitution.map(|(face, _, _)| face))
+                 .unwrap_or(name)
+                 .to_string();
+             decision.normalized_face = Some(resolved.clone());
+@@ -617,7 +652,7 @@ pub(crate) fn lookup_font_name_decision(
+                 decision.css_family_chain.push(face);
+             }
+             // 그릴 글꼴은 첫 이름이고, 한/글 옛 글꼴의 이름은 폭을 재려고 끝에 남긴다.
+-            if resolved != *name && has_hancom_latin_widths(name) {
++            if resolved != *name && ttf_face.is_none() && has_hancom_latin_widths(name) {
+                 decision.css_family_chain.push(name.clone());
+             }
+         }
+@@ -625,6 +660,25 @@ pub(crate) fn lookup_font_name_decision(
+     decision
+ }
+ 
++/// 옛 글꼴(HFT)의 이름을 TTF 로 적은 문서에서 한/글이 실제로 쓰는 글꼴, 곧 문서에 적힌 대체 글꼴. 대체 글꼴이
++/// 없거나 다시 옛 글꼴이거나 한/글이 모르는 영문 이름(Batang)이면 `None` 이고 옛 글꼴의 폭이다(한/글 2024, 조합 30가지 실측).
++fn old_face_declared_as_ttf(font: &crate::model::style::Font) -> Option<&str> {
++    // HCI Poppy 는 대체 글꼴이 무엇이든 옛 글꼴과 폭이 같은 Palatino Linotype 을 쓴다.
++    if font.name == "HCI Poppy" || !has_hancom_latin_widths(&font.name) {
++        return None;
++    }
++    font.subst_font
++        .as_ref()
++        .map(|substitute| substitute.face.as_str())
++        .or(font.alt_name.as_deref())
++        .map(str::trim)
++        .filter(|face| {
++            !face.is_empty()
++                && !has_hancom_latin_widths(face)
++                && !matches!(*face, "Batang" | "Dotum" | "Gulim" | "Gungsuh")
++        })
++}
++
+ fn lookup_font_name(doc_info: &DocInfo, lang_index: usize, font_id: u16) -> String {
+     lookup_font_name_decision(doc_info, lang_index, font_id)
+         .css_family_chain
+@@ -1020,13 +1074,68 @@ mod tests {
+             [width("가", 0), width("A", 1), width(" ", 1), width(" ", 0)]
+         };
+         assert_eq!(widths("Times New Roman", shape(100, false)), [1148, 828, 572, 572]);
+-        assert_eq!(widths("Times New Roman", shape(106, false)), [1148, 880, 608, 572]);
++        assert_eq!(widths("Times New Roman", shape(106, false)), [1148, 880, 572, 572]);
+         assert_eq!(widths("Times New Roman", shape(100, true)), [1148, 828, 288, 288]);
+         // 옛 글꼴은 대신 그리는 글꼴이 아니라 원래 글꼴의 빈칸 폭이다.
+         assert_eq!(widths("신명 중명조", shape(100, true))[2], 460);
+         assert_eq!(widths("KoPub바탕체 Light", shape(100, true))[2], 360);
+     }
+ 
++    /// 띄어쓰기는 앞 글자의 언어와 상관없이 한글 장평과 영문 자간을 쓴다(한/글 2024 실측).
++    #[test]
++    fn space_uses_hangul_ratio_and_latin_tracking() {
++        use crate::renderer::layout::{estimate_text_width_unrounded, resolved_to_text_style};
++        let space_widths = |spacings: [i8; 7], ratios: [u8; 7]| {
++            let doc = DocInfo {
++                char_shapes: vec![CharShape {
++                    base_size: 1100,
++                    spacings,
++                    ratios,
++                    ..Default::default()
++                }],
++                ..Default::default()
++            };
++            let styles = resolve_styles(&doc, DEFAULT_DPI);
++            [0, 1, 5].map(|lang| {
++                let style = resolved_to_text_style(&styles, 0, lang);
++                (estimate_text_width_unrounded(" ", &style) * 75.0).round() as i32
++            })
++        };
++        assert_eq!(space_widths([-5, 0, 0, -5, -5, 0, -5], [95; 7]), [520; 3]);
++        assert_eq!(space_widths([-2, 3, 3, -2, -2, 3, -2], [95; 7]), [536; 3]);
++        assert_eq!(space_widths([0; 7], [80, 100, 100, 100, 100, 100, 100]), [440; 3]);
++    }
++
++    /// 옛 글꼴 이름을 TTF 로 적은 문서는 한/글처럼 HY 글꼴이나 대체 글꼴로 쓴다.
++    #[test]
++    fn old_face_declared_as_ttf_uses_its_ttf_counterpart() {
++        let family = |name: &str, alt_type: u8, substitute: Option<&str>| {
++            let doc = DocInfo {
++                font_faces: vec![vec![Font {
++                    name: name.to_string(),
++                    alt_type,
++                    alt_name: substitute.map(str::to_string),
++                    ..Default::default()
++                }]],
++                ..Default::default()
++            };
++            lookup_font_name(&doc, 0, 0)
++        };
++        assert_eq!(family("한양중고딕", 1, Some("한컴바탕")), "한컴바탕");
++        assert_eq!(family("한양신명조", 1, Some("HY신명조")), "HY신명조");
++        assert_eq!(family("명조", 1, Some("HY견명조")), "HY견명조");
++        // 대체 글꼴이 없거나 한/글이 모르는 이름이면, 또 옛 글꼴(HFT)로 적혔으면 옛 글꼴의 폭 그대로다.
++        for (name, alt_type, substitute) in [
++            ("신명 중명조", 1, None),
++            ("한양중고딕", 1, Some("한양중고딕")),
++            ("한양신명조", 1, Some("Batang")),
++            ("한양중고딕", 2, None),
++            ("한양신명조", 2, None),
++        ] {
++            assert!(family(name, alt_type, substitute).split(',').any(has_hancom_latin_widths));
++        }
++    }
++
+     fn make_doc_info_with_font() -> DocInfo {
+         DocInfo {
+             font_faces: vec![
+diff --git a/src/serializer/cfb_writer/tests.rs b/src/serializer/cfb_writer/tests.rs
+index 7fd0d6b8d..a76271ba1 100644
+--- a/src/serializer/cfb_writer/tests.rs
++++ b/src/serializer/cfb_writer/tests.rs
+@@ -141,6 +141,7 @@ fn test_full_roundtrip_uncompressed() {
+         bin_item_id_ref: String::new(),
+         resolved_bin_data_id: None,
+         alt_name: None,
++        alt_name_type: 0,
+         type_info: None,
+         default_name: None,
+         subst_font: None,
+diff --git a/src/serializer/doc_info.rs b/src/serializer/doc_info.rs
+index d32450171..f6d56ab96 100644
+--- a/src/serializer/doc_info.rs
++++ b/src/serializer/doc_info.rs
+@@ -456,12 +456,16 @@ pub fn serialize_face_name(font: &Font) -> Vec<u8> {
+     // subst_font(<hh:substFont face=...>)로 채우고 alt_name 은 None 으로 두므로,
+     // 여기서 두 출처를 합쳐야 HWPX→HWP5 저장에서 대체 글꼴이 살아남는다.
+     // (종전엔 alt_name 만 봐서 HWPX 출처 대체 글꼴이 통째로 유실됐다.)
+-    let alt_name = font.alt_name.as_deref().or_else(|| {
+-        font.subst_font
+-            .as_ref()
+-            .map(|s| s.face.as_str())
+-            .filter(|face| !face.is_empty())
+-    });
++    let alt_name = font
++        .alt_name
++        .as_deref()
++        .map(|face| (face, font.alt_name_type))
++        .or_else(|| {
++            font.subst_font
++                .as_ref()
++                .map(|s| (s.face.as_str(), s.font_type))
++                .filter(|(face, _)| !face.is_empty())
++        });
+ 
+     // attr 바이트 재구성
+     // [#4898] 기본 글꼴 이름: HWPX 에는 이 자리가 없어 HWPX 출처 문서는 늘 비어 있었다.
+@@ -485,8 +489,8 @@ pub fn serialize_face_name(font: &Font) -> Vec<u8> {
+ 
+     w.write_hwp_string(&font.name).unwrap();
+ 
+-    if let Some(alt_name) = alt_name {
+-        w.write_u8(font.alt_type & 0x03).unwrap();
++    if let Some((alt_name, alt_name_type)) = alt_name {
++        w.write_u8(alt_name_type).unwrap();
+         w.write_hwp_string(alt_name).unwrap();
+     }
+     if let Some(type_info) = font.type_info {
+diff --git a/src/serializer/doc_info/tests.rs b/src/serializer/doc_info/tests.rs
+index 67d63b4db..129f0e4ac 100644
+--- a/src/serializer/doc_info/tests.rs
++++ b/src/serializer/doc_info/tests.rs
+@@ -63,6 +63,7 @@ fn test_serialize_face_name_simple() {
+         bin_item_id_ref: String::new(),
+         resolved_bin_data_id: None,
+         alt_name: None,
++        alt_name_type: 0,
+         type_info: None,
+         default_name: None,
+         subst_font: None,
+@@ -86,6 +87,7 @@ fn test_serialize_face_name_with_alt() {
+         bin_item_id_ref: String::new(),
+         resolved_bin_data_id: None,
+         alt_name: Some("Malgun Gothic".to_string()),
++        alt_name_type: 1,
+         type_info: None,
+         default_name: None,
+         subst_font: None,
+@@ -113,6 +115,7 @@ fn test_serialize_face_name_with_type_info_and_default_name() {
+         bin_item_id_ref: String::new(),
+         resolved_bin_data_id: None,
+         alt_name: None,
++        alt_name_type: 0,
+         type_info: Some([2, 11, 6, 0, 0, 1, 1, 1, 1, 1]),
+         default_name: Some("Gulim".to_string()),
+         subst_font: None,
+@@ -619,6 +622,7 @@ fn test_serialize_doc_info_roundtrip() {
+         bin_item_id_ref: String::new(),
+         resolved_bin_data_id: None,
+         alt_name: None,
++        alt_name_type: 0,
+         type_info: None,
+         default_name: None,
+         subst_font: None,
+diff --git a/src/serializer/hwpx/header.rs b/src/serializer/hwpx/header.rs
+index 138d9dbf2..af93203f9 100644
+--- a/src/serializer/hwpx/header.rs
++++ b/src/serializer/hwpx/header.rs
+@@ -194,9 +194,16 @@ fn write_fontfaces<W: Write>(
+             // substFont(대체 글꼴)·typeInfo(파나포스 10바이트)가 IR에 있으면
+             // 자식으로 복원한다. 원본 순서는 substFont → typeInfo. 둘 다 없으면
+             // 종전대로 self-closing.
+-            if font.subst_font.is_some() || font.type_info.is_some() {
++            // HWP5 출처의 대체 글꼴은 alt_name 에 있다.
++            let from_alt_name = font.alt_name.as_ref().map(|face| SubstFont {
++                face: face.clone(),
++                font_type: font.alt_name_type,
++                ..Default::default()
++            });
++            let subst_font = font.subst_font.as_ref().or(from_alt_name.as_ref());
++            if subst_font.is_some() || font.type_info.is_some() {
+                 start_tag_attrs(w, "hh:font", font_attrs.as_slice())?;
+-                if let Some(sf) = &font.subst_font {
++                if let Some(sf) = subst_font {
+                     write_subst_font(w, sf, ctx)?;
+                 }
+                 if let Some(ti) = &font.type_info {
+@@ -1726,6 +1733,23 @@ mod tests {
+         assert!(!xml.contains("font-resource-beta"));
+     }
+ 
++    /// HWP 로 연 문서를 HWPX 로 저장해도 대체 글꼴과 그 유형이 남는다.
++    #[test]
++    fn hwp5_substitute_font_is_written_as_subst_font() {
++        let mut doc = Document::default();
++        doc.doc_info.font_faces = vec![Vec::new(); 7];
++        doc.doc_info.font_faces[0].push(Font {
++            name: "한양신명조".to_string(),
++            alt_type: 1,
++            alt_name: Some("한양신명조".to_string()),
++            alt_name_type: 2,
++            ..Default::default()
++        });
++        let ctx = SerializeContext::collect_from_document(&doc);
++        let xml = String::from_utf8(write_header(&doc, &ctx).unwrap()).unwrap();
++        assert!(xml.contains(r#"<hh:substFont face="한양신명조" type="HFT" isEmbedded="0""#));
++    }
++
+     #[test]
+     fn embedded_font_reference_to_missing_bin_data_is_an_error() {
+         let mut doc = Document::default();

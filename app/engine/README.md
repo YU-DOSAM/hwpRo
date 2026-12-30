@@ -72,6 +72,7 @@ hwpRo가 쓰는 rhwp 엔진(`vendor/rhwp/pkg/`)을 어떻게 만드는지 기록
 | 0058 | 번호·글머리표가 차지하는 폭을 한/글 규칙(고정 폭·실제 폭)으로 세고, 기호 곁에서 줄을 나누는 자리와 '최소 공백' 셈을 한/글에 맞춘다. |
 | 0059 | 글자의 언어별 '상대 크기'와 '글꼴에 어울리는 빈칸' 설정을 폭과 모양에 쓴다. 줄 높이는 한/글처럼 원래 크기로 잡는다. |
 | 0060 | 어울림 그림 옆에서 시작해 그림 아래로 내려간 줄을 저장된 자리에 그린다. 그림 옆에 저장된 빈 줄을 한 줄로 세고, 표 뒤에서 쪽을 한 번 더 넘기던 것(0052)과 밀린 표가 쪽 밖으로 나가던 것(0051)을 바로잡는다. deepRFP 에서 받은 고침이다. |
+| 0061 | 줄 나눔을 한/글에 더 맞춘다. 띄어쓰기는 한글 크기·장평과 영문 자간을 쓴다. 이어진 빈칸은 셋째부터 다음 줄로 간다. 옛 글꼴의 이름을 TTF 로 적은 문서는 적힌 대체 글꼴로 쓴다. 옛한글 자모 묶음을 한 글자로 센다. 0059 에서 글상자를 줄일 때 언어별 크기를 빠뜨린 것도 고친다. HWP 와 HWPX 사이로 저장할 때 대체 글꼴의 이름과 유형을 잃지 않는다. |
 
 이음오피스 패치는 github.com/pblsketch/openoffice(Apache-2.0)의 `vendor/rhwp-core/patches/`에서 가져왔다(2026-10-26 받음). 0005~0007은 원저자 정보를 그대로 둔다. 17개 중 나머지를 옮기지 않은 이유는 `context-notes.md`(2026-10-27)에 있다.
 
@@ -79,7 +80,7 @@ hwpRo가 쓰는 rhwp 엔진(`vendor/rhwp/pkg/`)을 어떻게 만드는지 기록
 
 `scripts/build-engine.sh`가 빌드하고, 결과(`vendor/rhwp/pkg/`)를 커밋한다. CI(.github/workflows/ci.yml)는 엔진을 빌드하지 않는다.
 
-- 사용자 PC: Git Bash에서 `bash scripts/build-engine-pc.sh`. deepRFP가 `D:\work_deepRFP\tools`에 깔아 둔 Rust(GNU 1.93.1)·wasm-bindgen 0.2.127·w64devkit을 쓰고, 원본 소스는 `D:\work_deepRFP\rhwp`의 객체를 빌려(alternates, 복사 없음) `D:\work_hwpRo\engine-src`에 둔다(clean.bat이 남기는 폴더). deepRFP 저장소에서 `git gc`로 객체를 지우면 이 폴더가 깨질 수 있다. 그때는 engine-src를 지우고 다시 실행한다.
+- 사용자 PC: Git Bash에서 `bash scripts/build-engine-pc.sh`. deepRFP가 `D:\work_deepRFP\tools`에 깔아 둔 Rust(GNU 1.93.1)·wasm-bindgen 0.2.127·w64devkit을 쓰고, 원본 소스는 `D:\work_deepRFP\rhwp`의 객체를 빌려(alternates, 복사 없음) `D:\work_hwpRo\src\engine`에 둔다(clean.bat이 남기는 폴더). deepRFP 저장소에서 `git gc`로 객체를 지우면 이 폴더가 깨질 수 있다. 그때는 이 폴더를 지우고 다시 실행한다.
 - Rust가 있는 다른 곳(클라우드 등): `scripts/build-engine.sh`를 그대로 실행한다(원본을 GitHub에서 받는다).
 
 1. 원본을 받아 `BASE`에 둔다.
