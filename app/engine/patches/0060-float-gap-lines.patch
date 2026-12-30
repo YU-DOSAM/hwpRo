@@ -1,0 +1,222 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 어울림 그림 옆에서 시작해 그림 아래로 내려간 줄과 표 뒤 쪽 나눔을 한/글에 맞춘다
+
+- 어울림 개체 옆 좁은 틈에 첫 글자만 두고 나머지 줄이 개체 아래로 내려간 문단은 저장된 줄 위치의 차이만큼 내린다. 줄 높이만 더해 가면 둘째 줄이 그림 위에 겹친다.
+- 글 없이 어울림 그림만 든 문단의 빈 줄이 그림 옆 틈에 저장돼 있으면 한 줄로 센다. 세지 않으면 뒤 글이 한 줄(13.3px) 위로 올라온다.
+- 저장된 위치가 되감겨도 그 자리가 지금 흐름과 이미 맞으면 쪽을 또 넘기지 않는다. 0052 의 조건이 표 뒤 빈 문단을 다음 쪽으로 보내 325쪽 문서가 329쪽이 됐다.
+- 앞 표의 띠 아래로 밀린 문단은 밀린 자리를 시작으로 적는다. 0051 이 밀리기 전 자리를 써서 다음 표를 쪽 밖까지 그렸다.
+---
+diff --git a/src/renderer/height_measurer.rs b/src/renderer/height_measurer.rs
+index d910324..9dc194f 100644
+--- a/src/renderer/height_measurer.rs
++++ b/src/renderer/height_measurer.rs
+@@ -651,6 +651,98 @@ pub(crate) fn stored_seg_is_row_fragment(para: &Paragraph, idx: usize) -> bool {
+         && cur.column_start != prev.column_start
+ }
+ 
++/// [hwpRo] 어울림 개체 옆 좁은 띠에서 시작한 문단이 다음 줄부터 **개체 아래**로 내려간 만큼(HWPUNIT).
++///
++/// 개체 옆 틈이 좁으면 한글은 첫 글자만 틈에 두고 나머지 줄을 개체 아래에 넓은 폭으로 적는다. 그 사이는 앞 줄의
++/// `높이 + 간격` 보다 크게 벌어져 저장된다(실물 RFP: 첫 글자 `❍` 줄 9932 → 다음 줄 33612).
++/// 줄 높이만 더해 가면 둘째 줄이 그림 위에 겹친다. 줄이 넓어지고 저장 자리가 더 벌어진 때만 그 차이를 낸다.
++pub(crate) fn stored_seg_drop_below_float(para: &Paragraph, idx: usize) -> Option<i32> {
++    use crate::model::paragraph::LineSeg;
++    let segs = &para.line_segs;
++    if idx == 0 || idx >= segs.len() {
++        return None;
++    }
++    let (cur, prev) = (&segs[idx], &segs[idx - 1]);
++    if cur.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0
++        || prev.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0
++        || cur.segment_width <= prev.segment_width
++    {
++        return None;
++    }
++    let gap = cur
++        .vertical_pos
++        .saturating_sub(prev.vertical_pos)
++        .saturating_sub(prev.line_height)
++        .saturating_sub(prev.line_spacing);
++    (gap > 0).then_some(gap)
++}
++
++/// [hwpRo] 글 없이 어울림 개체만 든 문단의 빈 줄이 개체 옆 틈에 저장돼 있는가.
++///
++/// 한글은 이 줄도 한 줄로 센다(실물 RFP: 7332 → 다음 문단 8332). 여러 줄로 저장된 안내 줄(#901)은 해당하지 않는다.
++pub(crate) fn stored_empty_line_beside_float(para: &Paragraph) -> bool {
++    use crate::model::paragraph::LineSeg;
++    matches!(para.line_segs.as_slice(), [seg]
++        if seg.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
++            && seg.column_start > 0
++            && seg.segment_width > 0)
++        && para.text.is_empty()
++}
++
++#[cfg(test)]
++mod stored_seg_drop_tests {
++    use super::{stored_empty_line_beside_float, stored_seg_drop_below_float};
++    use crate::model::paragraph::{LineSeg, Paragraph};
++
++    fn seg(vpos: i32, cs: i32, sw: i32) -> LineSeg {
++        LineSeg {
++            vertical_pos: vpos,
++            line_height: 1500,
++            line_spacing: 676,
++            column_start: cs,
++            segment_width: sw,
++            ..Default::default()
++        }
++    }
++
++    fn drop(a: LineSeg, b: LineSeg) -> Option<i32> {
++        let para = Paragraph {
++            line_segs: vec![a, b],
++            ..Default::default()
++        };
++        stored_seg_drop_below_float(&para, 1)
++    }
++
++    #[test]
++    fn narrow_first_line_then_full_width_below_the_picture() {
++        assert_eq!(drop(seg(9932, 45689, 2499), seg(33612, 0, 48188)), Some(21504));
++    }
++
++    #[test]
++    fn contiguous_or_same_width_lines_do_not_drop() {
++        // 줄이 이어지면(간격 없음) 건드리지 않는다
++        assert_eq!(drop(seg(9932, 45689, 2499), seg(12108, 0, 48188)), None);
++        // 폭이 그대로면 개체를 벗어난 줄이 아니다
++        assert_eq!(drop(seg(9932, 0, 48188), seg(33612, 0, 48188)), None);
++        // 쪽을 넘어 되감긴 줄
++        assert_eq!(drop(seg(60000, 45689, 2499), seg(0, 0, 48188)), None);
++    }
++
++    #[test]
++    fn single_empty_line_in_the_gap_counts_as_a_line() {
++        let host = |segs: Vec<LineSeg>| Paragraph {
++            line_segs: segs,
++            ..Default::default()
++        };
++        assert!(stored_empty_line_beside_float(&host(vec![seg(7332, 45689, 2499)])));
++        assert!(!stored_empty_line_beside_float(&host(vec![seg(7332, 0, 48188)])));
++        assert!(!stored_empty_line_beside_float(&host(vec![
++            seg(7332, 45689, 2499),
++            seg(9508, 45689, 2499)
++        ])));
++    }
++}
++
+ impl HeightMeasurer {
+     pub fn new(dpi: f64) -> Self {
+         Self {
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index 6dd00b9..6710d3b 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -3978,6 +3978,16 @@ impl LayoutEngine {
+                 para.and_then(|p| p.line_segs.get(line_idx)),
+             ) {
+                 y = base_y + hwpunit_to_px(seg.vertical_pos - base_vpos, self.dpi);
++            } else if line_idx > start_line && cell_ctx.is_none() {
++                // [hwpRo] 어울림 개체 옆 틈에서 시작해 개체 아래로 내려간 줄 — 쪽 나눔(typeset)과 같은 셈
++                if let Some(gap) = para
++                    .filter(|p| p.line_segs.len() == composed.lines.len())
++                    .and_then(|p| {
++                        crate::renderer::height_measurer::stored_seg_drop_below_float(p, line_idx)
++                    })
++                {
++                    y += hwpunit_to_px(gap, self.dpi);
++                }
+             }
+ 
+             // 다단 필터링: segment_width가 현재 단 너비와 불일치하면 건너뜀
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 566f906..48da8fc 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -8716,9 +8716,14 @@ impl LayoutEngine {
+                                     cm.text_wrap,
+                                     TextWrap::Square | TextWrap::Tight | TextWrap::Through
+                                 )
+-                        }) && paragraphs
+-                            .get(*para_index + 1)
+-                            .is_some_and(para_has_visible_text);
++                        }) && paragraphs.get(*para_index + 1).is_some_and(|next| {
++                            para_has_visible_text(next)
++                                // [hwpRo] 두 빈 줄이 모두 개체 옆 같은 틈에 저장돼 있으면 그 자리도 근거다.
++                                || (super::height_measurer::stored_empty_line_beside_float(para)
++                                    && super::height_measurer::stored_empty_line_beside_float(next)
++                                    && next.line_segs[0].column_start
++                                        == para.line_segs[0].column_start)
++                        });
+                         let has_ladder_float = has_overlay_float || has_square_float_before_text;
+                         let ladder_verdict = has_ladder_float
+                             .then(|| textless_host_ladder_line_advance(paragraphs, *para_index))
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+index 66ef00a..4c517f7 100644
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -17388,7 +17388,11 @@ impl TypesetEngine {
+                 }
+                 // Square wrap host 의 빈 wrap guide 줄은 높이를 제외하되, 같은 줄에
+                 // TAC 수식/개체가 있으면 실제 콘텐츠 줄이므로 정상 advance 를 보존한다.
+-                if has_picture_shape_square_wrap && runs_all_whitespace && !line_has_tac_control {
++                if has_picture_shape_square_wrap
++                    && runs_all_whitespace
++                    && !line_has_tac_control
++                    && !crate::renderer::height_measurer::stored_empty_line_beside_float(para)
++                {
+                     pairs.push((0.0, 0.0));
+                     prev_line_reserved_tac_picture_height = None;
+                     continue;
+@@ -17568,6 +17572,17 @@ impl TypesetEngine {
+             line_spacings = vec![ls];
+         }
+ 
++        // [hwpRo] 어울림 개체 옆 틈에서 시작해 개체 아래로 내려간 줄 — 렌더(paragraph_layout)와 같은 셈
++        if line_spacings.len() == para.line_segs.len() {
++            for idx in 1..line_spacings.len() {
++                if let Some(gap) =
++                    crate::renderer::height_measurer::stored_seg_drop_below_float(para, idx)
++                {
++                    line_spacings[idx - 1] += hwpunit_to_px(gap, self.dpi);
++                }
++            }
++        }
++
+         let lines_total: f64 = line_heights
+             .iter()
+             .zip(line_spacings.iter())
+@@ -18493,7 +18508,14 @@ impl TypesetEngine {
+             || stored_vpos_rewind_overflow_break
+             // 저장 되감김을 쪽 경계로 인정했으면 통째 배치만 막지 말고 실제로 쪽을 넘긴다.
+             // 다음 문단과 함께 넘어간 제목은 앞 쪽에 자리가 남아 위 두 조건에 안 걸린다.
+-            || stored_vpos_rewind_break)
++            // 앞 표가 쪽을 넘어 왔으면 되감김은 그때 이미 쓰였고 저장 자리가 지금 흐름과 맞는다 —
++            // 또 넘기면 표 뒤 빈 문단이 다음 쪽 맨 위로 가 뒤 표를 민다(325쪽 문서가 329쪽이 됐다).
++            || (stored_vpos_rewind_break
++                && !para.line_segs.first().is_some_and(|seg| {
++                    let top = hwpunit_to_px(seg.vertical_pos, self.dpi);
++                    top > SAVED_FRAME_FLOW_DRIFT_TOLERANCE_PX
++                        && top + SAVED_FRAME_FLOW_DRIFT_TOLERANCE_PX >= st.current_height
++                })))
+             && !st.current_items.is_empty()
+             && !hwp_first_line_before_reset_fits
+         {
+@@ -20064,7 +20086,16 @@ impl TypesetEngine {
+                                 signed_hwpunit(table.common.vertical_offset).max(0),
+                                 self.dpi,
+                             ) + hwpunit_to_px(table.outer_margin_top as i32, self.dpi);
++                        let flow_before_lane = st.current_height;
+                         st.apply_visible_float_exclusions_for_para_float(natural_top_lead);
++                        // 앞 표의 띠 아래로 내려갔으면 이 문단은 거기서 시작한다. 내려가기 전 자리를
++                        // 두면 다음 문단이 그 표 높이만큼 위로 잡혀 쪽 밖까지 그린다.
++                        if st.current_height > flow_before_lane {
++                            if let Some(host) = st.float_host.as_mut().filter(|h| h.para_idx == para_idx) {
++                                host.top_px = st.current_height;
++                                host.snapped_top_px = st.current_height;
++                            }
++                        }
+                         if !table.common.allow_overlap && para_has_non_whitespace_text(para) {
+                             st.apply_coanchored_no_overlap_float(
+                                 para_idx,
