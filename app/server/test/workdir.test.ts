@@ -82,24 +82,32 @@ describe('clean.bat', () => {
     expect(existsSync(join(work, 'hwpRo-docs/공유/계획.hwp'))).toBe(true);
   });
 
-  it('설치 파일 결과물·실문서 시험 자료·서버 기록·옛 이력 백업·clean-work.bat 은 남기고, 엔진 빌드 캐시는 따로 고른다 (2026-12-02)', () => {
-    put('release/hwpRo-setup-1.0.4.exe');
+  it('개발 PC 의 폴더(설치 파일·시험 자료·도구)·서버 기록·옛 이력 백업·clean-work.bat 은 남기고, 엔진 빌드 캐시는 따로 고른다 (2026-12-02)', () => {
+    put('dist/hwpRo-setup-1.0.4.exe');
+    put('ref/fixtures/post.hwpx');
     put('fixtures-private/post.hwpx');
     put('logs/server.log');
     put('hwpRo-full-history-20261201.bundle');
     put('clean-work.bat');
-    put('engine-src/target/release/rhwp.wasm');
-    put('engine-src/src/lib.rs');
-    put('engine-src/target/junk.json.tmp'); // 엔진 소스 안은 임시 파일을 찾지 않는다(느렸다)
+    put('src/engine/target/release/rhwp.wasm');
+    put('src/engine/src/lib.rs');
+    put('src/engine/target/junk.json.tmp'); // 엔진 소스 안은 임시 파일을 찾지 않는다(느렸다)
     put('typeset_base.rs'); // 조사하다 남긴 것
     const groups = planClean(work);
     const unknown = groups.find((g: { key: string }) => g.key === 'unknown').paths.map((p: string) => p.slice(work.length + 1));
     expect(unknown).toEqual(['typeset_base.rs']);
     const cache = groups.find((g: { key: string }) => g.key === 'buildCache');
     expect(cache.action).toBe('delete');
-    expect(cache.paths.map((p: string) => p.slice(work.length + 1).replace(/\\/g, '/'))).toEqual(['engine-src/target']);
+    expect(cache.paths.map((p: string) => p.slice(work.length + 1).replace(/\\/g, '/'))).toEqual(['src/engine/target']);
     const temp = groups.find((g: { key: string }) => g.key === 'temp').paths.map((p: string) => p.slice(work.length + 1).replace(/\\/g, '/'));
-    expect(temp).not.toContain('engine-src/target/junk.json.tmp');
+    expect(temp).not.toContain('src/engine/target/junk.json.tmp');
+  });
+
+  it('서버 자료가 개발 폴더의 data 에 있으면 엔진 빌드 캐시는 그 옆에서 찾는다 (2026-12-30)', () => {
+    const data = join(work, 'data');
+    mkdirSync(data);
+    put('src/engine/target/release/rhwp.wasm');
+    expect(planClean(data)).toMatchObject([{ key: 'buildCache', paths: [join(work, 'src', 'engine', 'target')] }]);
   });
 
   it('정리할 것이 없으면 빈 목록', () => {

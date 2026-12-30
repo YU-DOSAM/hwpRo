@@ -1,5 +1,5 @@
 // 로컬 서버 설정. 작업 폴더 하나(HWPRO_WORK_DIR)에서 문서·백업·상태 파일 위치를 정한다. 문서 폴더는 작업 폴더 config.json 으로 바꿀 수 있다
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +30,9 @@ export interface Config {
 }
 
 // 사용자 결정(2026-10-26): Windows에서는 D:\work_hwpRo 아래에 문서와 백업을 둔다
-const defaultWorkDir = process.platform === 'win32' ? 'D:\\work_hwpRo' : join(homedir(), 'work_hwpRo');
+// 개발 PC 는 그 안의 data 를 쓴다(2026-12-30, scripts/workdir.mjs 와 같은 규칙). 설치판은 settings.json 에 적힌 폴더를 쓴다
+const devDir = process.platform === 'win32' ? 'D:\\work_hwpRo' : join(homedir(), 'work_hwpRo');
+const defaultWorkDir = existsSync(join(devDir, 'data')) ? join(devDir, 'data') : devDir;
 
 /** 작업 폴더 config.json 의 문서 폴더. 없거나 못 읽거나 절대 경로가 아니면 null (기본 폴더를 쓴다) */
 export function readDocsDir(configFile: string): string | null {

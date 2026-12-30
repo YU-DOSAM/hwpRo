@@ -1,4 +1,4 @@
-// 설치 파일에 넣을 꾸러미를 만든다 → <작업 폴더>/release/hwpRo(install/release-dir.mjs). 서버는 exe 하나(Node 단일 실행 파일, 고객 PC 에 Node 를 깔지 않는다), 곁에 화면·엔진·사용 설명서·관리 명령 (bujaRo install/build-package.mjs 방식)
+// 설치 파일에 넣을 꾸러미를 만든다 → <작업 폴더>/dist/hwpRo(install/release-dir.mjs). 서버는 exe 하나(Node 단일 실행 파일, 고객 PC 에 Node 를 깔지 않는다), 곁에 화면·엔진·사용 설명서·관리 명령 (bujaRo install/build-package.mjs 방식)
 //
 // 원본은 파일 자리를 「그 소스 파일 곁」(import.meta.url)으로 찾는다. 묶으면 그 자리가 사라지므로 소스마다의 import.meta.url 을
 // 「설치 폴더 안의 같은 상대 자리」로 바꿔 넣는다. 그래서 화면(dist/web·dist/studio)·엔진(vendor/rhwp/pkg/rhwp_bg.wasm) 자리는 저장소와 같다.

@@ -6,7 +6,7 @@ import { loadEngine } from '../src/engine.ts';
 import { fixtureUrl } from './helpers.ts';
 
 const rhwp = loadEngine();
-const dir = (name: string) => new URL('.', fixtureUrl(`${name}/x`)); // private 는 작업 폴더의 fixtures-private
+const dir = (name: string) => new URL('.', fixtureUrl(`${name}/x`)); // private 는 개발 작업 폴더의 ref/fixtures
 const list = (name: string, re: RegExp) =>
   existsSync(dir(name)) ? readdirSync(dir(name)).filter((f) => re.test(f)).map((f) => [f, new Uint8Array(readFileSync(new URL(f, dir(name))))] as const) : [];
 

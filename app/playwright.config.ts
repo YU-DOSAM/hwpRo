@@ -4,9 +4,9 @@ import { E2E_MASTER_STATE, E2E_PORT } from './e2e/workdir.ts';
 
 // HWPRO_E2E_CHANNEL=chrome(또는 msedge)이면 PC에 깔린 크롬(엣지)으로 돌린다 (Playwright 브라우저를 내려받지 않은 PC)
 const channel = process.env.HWPRO_E2E_CHANNEL || undefined;
-// HWPRO_E2E_BROWSER=firefox 이면 Playwright 전용 Firefox로 돌린다. 이 PC는 작업 폴더(D:/work_hwpRo/ms-playwright)에 받아 두었다
+// HWPRO_E2E_BROWSER=firefox 이면 Playwright 전용 Firefox로 돌린다. 이 PC는 작업 폴더(D:/work_hwpRo/tools/ms-playwright)에 받아 두었다
 const firefox = process.env.HWPRO_E2E_BROWSER === 'firefox';
-if (firefox && !process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync('D:/work_hwpRo/ms-playwright')) process.env.PLAYWRIGHT_BROWSERS_PATH = 'D:/work_hwpRo/ms-playwright';
+if (firefox && !process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync('D:/work_hwpRo/tools/ms-playwright')) process.env.PLAYWRIGHT_BROWSERS_PATH = 'D:/work_hwpRo/tools/ms-playwright';
 const device = firefox ? { ...devices['Desktop Firefox'] } : { ...devices['Desktop Chrome'], channel };
 
 export default defineConfig({

@@ -1,5 +1,5 @@
 // 원클릭 설치 파일을 만든다: 꾸러미(<release>/hwpRo)를 만들고 판 번호(package.json version)를 넘겨 Inno Setup 으로 묶는다 → <release>/hwpRo-setup-<판>.exe
-// <release> 는 작업 폴더의 release(install/release-dir.mjs, 기본 D:\work_hwpRo\release)
+// <release> 는 작업 폴더의 dist(install/release-dir.mjs, 기본 D:\work_hwpRo\dist)
 // 쓰는 법: npm run setup   (꾸러미를 이미 만들었으면 node install/build-setup.mjs --no-package)
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';

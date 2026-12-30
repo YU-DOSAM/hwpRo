@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # 사용자 PC에서 엔진을 빌드한다: deepRFP가 D:\work_deepRFP\tools 에 깔아 둔 Rust(GNU 1.93.1)·wasm-bindgen 0.2.127·w64devkit 을 쓴다.
-# 원본 소스는 D:\work_deepRFP\rhwp 의 객체를 빌려(alternates) D:\work_hwpRo\engine-src 에 꺼낸다. build-engine.sh 와 같은 결과를 만든다.
+# 원본 소스는 D:\work_deepRFP\rhwp 의 객체를 빌려(alternates) D:\work_hwpRo\src\engine 에 꺼낸다. build-engine.sh 와 같은 결과를 만든다.
 # Git Bash에서: bash scripts/build-engine-pc.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T=/d/work_deepRFP/tools
 TW='D:\work_deepRFP\tools'
-SRC=/d/work_hwpRo/engine-src
+SRC=/d/work_hwpRo/src/engine
 OUT="$ROOT/vendor/rhwp/pkg"
 [ -x "$T/rust/cargo/bin/cargo.exe" ] || { echo "Rust가 없습니다: $TW\\rust" >&2; exit 1; }
 
@@ -19,7 +19,7 @@ export LIBRARY_PATH="D:/work_deepRFP/tools/w64devkit/lib-extra"
 unset RUSTFLAGS
 
 if [ ! -d "$SRC/.git" ]; then
-  echo "원본 소스를 준비합니다 (D:\\work_deepRFP\\rhwp → D:\\work_hwpRo\\engine-src, 처음 한 번)…"
+  echo "원본 소스를 준비합니다 (D:\\work_deepRFP\\rhwp → D:\\work_hwpRo\\src\\engine, 처음 한 번)…"
   # deepRFP 소스는 GitHub 부분 복제라 git clone 이 객체를 꾸리다 실패한다. 빈 저장소에 객체 폴더만 빌려 붙인다(복사 없음, deepRFP 는 그대로)
   git init -q "$SRC"
   echo "D:/work_deepRFP/rhwp/.git/objects" > "$SRC/.git/objects/info/alternates"

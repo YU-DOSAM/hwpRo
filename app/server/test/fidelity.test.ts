@@ -36,7 +36,7 @@ function controlCounts(doc: Doc): Record<string, number> {
 }
 
 const docs = ['samples', 'private'].flatMap((dir) => {
-  const url = new URL('.', fixtureUrl(`${dir}/x`)); // 그 폴더 (private 는 작업 폴더의 fixtures-private)
+  const url = new URL('.', fixtureUrl(`${dir}/x`)); // 그 폴더 (private 는 개발 작업 폴더의 ref/fixtures)
   if (!existsSync(url)) return [];
   return readdirSync(url)
     .filter((f) => /\.hwpx?$/i.test(f) && !f.includes('-password-') && f !== 'broken.hwp')

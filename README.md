@@ -22,12 +22,12 @@ checklist.md · context-notes.md
 ## 고객 PC에 깔기 (설치 파일)
 
 ```powershell
-npm run setup    # 화면 빌드 → 꾸러미(<작업 폴더>\release\hwpRo) → <작업 폴더>\release\hwpRo-setup-<판>.exe
+npm run setup    # 화면 빌드 → 꾸러미(<작업 폴더>\dist\hwpRo) → <작업 폴더>\dist\hwpRo-setup-<판>.exe
 npm run package  # 꾸러미만 (설치 파일 없이)
 ```
 
-- 결과는 저장소(OneDrive) 밖 작업 폴더의 `release`에 둔다(기본 `D:\work_hwpRo\release`, `HWPRO_WORK_DIR`·`HWPRO_RELEASE_DIR`로 바꿈). 새 판을 만들면 옛 판 설치 파일은 지운다.
-- 실제 기관 문서로 하는 시험 자료는 공개 저장소에 넣지 않고 작업 폴더의 `fixtures-private`에 둔다(`HWPRO_PRIVATE_FIXTURES`로 바꿈). 없으면 그 시험은 건너뛴다.
+- 결과는 저장소(OneDrive) 밖 작업 폴더의 `dist`에 둔다(기본 `D:\work_hwpRo\dist`, `HWPRO_RELEASE_DIR`로 바꿈). 새 판을 만들면 옛 판 설치 파일은 지운다.
+- 실제 기관 문서로 하는 시험 자료는 공개 저장소에 넣지 않고 작업 폴더의 `ref\fixtures`에 둔다(`HWPRO_PRIVATE_FIXTURES`로 바꿈). 없으면 그 시험은 건너뛴다.
 - 판 번호는 `package.json`의 `version`이다. Inno Setup 6(`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`, 다른 곳이면 환경 변수 `HWPRO_ISCC`)과 Node 26 이상(`--build-sea`)이 필요하다.
 - 판별 변경사항은 `manual/변경사항/hwpRo.md`에 적는다. 고칠 때마다 맨 위 「## 다음 판」에 쓰고, 판을 올릴 때 그 제목을 「## 1.0.N (날짜)」로 바꾼다(안 바꾸면 `npm run setup`이 멈춘다). HTML은 `npm run changes`로 만든다.
 - 꾸러미의 서버는 exe 하나(`hwpRo.exe`, Node 단일 실행 파일)라 고객 PC에 Node가 필요 없다. 들머리는 `server/src/entry.ts`다. `--open`(기본: 켜고 브라우저)·`--start`(창 없이 켜기)·`--stop`·`--serve`(서버 자체)·`--backup`·`--clean`·`--reset-master`. 설정은 곁의 `settings.json`(설치 파일이 쓴다).
@@ -43,7 +43,8 @@ npm run package  # 꾸러미만 (설치 파일 없이)
 3. 켜져 있는 hwpRo 서버가 있으면 끄고, 소스가 바뀌었을 때만 빌드한다(무조건 다시 빌드하려면 환경 변수 `HWPRO_FORCE_BUILD=1`).
 4. "hwpRo 서버" 창을 띄우고 브라우저로 `http://127.0.0.1:8787`을 연다. 끌 때는 그 창을 닫는다.
 
-- 작업 폴더는 `D:\work_hwpRo`(문서는 그 안의 `hwpRo-docs`)다. 다른 곳을 쓰려면 환경 변수 `HWPRO_WORK_DIR`. 문서 폴더가 비어 있으면 시험용 샘플 3개를 `samples`에 넣어 준다.
+- 작업 폴더는 `D:\work_hwpRo\data`(문서는 그 안의 `hwpRo-docs`)다. `data` 폴더가 없으면 `D:\work_hwpRo` 바로 아래를 쓴다. 다른 곳을 쓰려면 환경 변수 `HWPRO_WORK_DIR`. 문서 폴더가 비어 있으면 시험용 샘플 3개를 `samples`에 넣어 준다.
+- 개발 PC의 `D:\work_hwpRo`는 `data`(서버 자료)·`dist`(설치 파일)·`src\engine`(엔진 소스와 빌드)·`tools`(시험용 브라우저)·`ref`(시험 자료 `fixtures`와 받은 견본)·`deck`(소개서)·`backup`(옛 이력 묶음)으로 나눈다.
 - 회원 출입구(포트 8788)가 함께 열린다. 끄려면 환경 변수 `HWPRO_LAN_PORT=off`. 처음 켤 때 Windows 방화벽 창이 뜨면 "개인 네트워크"에 체크하고 [액세스 허용]을 누른다.
 - 켤 때마다 Node.js가 보안 결함이 고쳐진 판인지 확인한다. 낮으면 경고하고 키를 눌러야 이어 간다. 업데이트는 관리자 명령 창에서 `winget upgrade OpenJS.NodeJS.LTS`.
 - 관리 명령은 `app` 폴더의 `backup.bat`(지금 백업)·`clean.bat`(작업 폴더 정리)·`reset-master.bat`(마스터 비밀번호 재설정)이다. 작업 폴더에서 바로 정리하려면 `app/scripts/clean-work.bat`을 작업 폴더(`D:\work_hwpRo`)에 복사해 두고 더블클릭한다(같은 정리 규칙, 저장소 위치가 다르면 환경 변수 `HWPRO_REPO`). 하는 일은 사용 설명서 8장과 같고, reset-master 뒤에는 run.bat으로 다시 켠다.

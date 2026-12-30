@@ -4,13 +4,15 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+// @ts-expect-error 타입 선언 없는 스크립트 모듈
+import { DEV_DIR } from '../../scripts/workdir.mjs';
 import { loadConfig, type Config } from '../src/config.ts';
 
 export const fixture = (name: string) => new URL(`../../fixtures/samples/${name}`, import.meta.url);
 
-// 실제 기관 문서(공개 저장소에 넣지 않음)는 작업 폴더의 fixtures-private 에 둔다(HWPRO_PRIVATE_FIXTURES 로 바꿈). 없으면 그 시험은 건너뛴다
-export const PRIVATE_FIXTURES = process.env.HWPRO_PRIVATE_FIXTURES || join(loadConfig().workDir, 'fixtures-private');
-/** 'samples/…' 는 저장소, 'private/…' 는 작업 폴더의 fixtures-private */
+// 실제 기관 문서(공개 저장소에 넣지 않음)는 개발 작업 폴더의 ref\fixtures 에 둔다(HWPRO_PRIVATE_FIXTURES 로 바꿈). 없으면 그 시험은 건너뛴다
+export const PRIVATE_FIXTURES = process.env.HWPRO_PRIVATE_FIXTURES || join(DEV_DIR, 'ref', 'fixtures');
+/** 'samples/…' 는 저장소, 'private/…' 는 개발 작업 폴더의 ref\fixtures */
 export const fixtureUrl = (rel: string) =>
   rel.startsWith('private/') ? pathToFileURL(join(PRIVATE_FIXTURES, rel.slice('private/'.length))) : new URL(`../../fixtures/${rel}`, import.meta.url);
 

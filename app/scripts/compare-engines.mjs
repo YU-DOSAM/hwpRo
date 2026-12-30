@@ -4,7 +4,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { workDirOf } from './workdir.mjs';
+import { DEV_DIR } from './workdir.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const [oldDir, newDir = join(root, 'vendor/rhwp/pkg')] = process.argv.slice(2);
@@ -18,8 +18,8 @@ const A = await load(oldDir);
 const B = await load(newDir);
 const same = (x, y) => x.length === y.length && x.every((v, i) => v === y[i]);
 let pages = 0, samePages = 0, bad = 0;
-// 실제 기관 문서는 저장소 밖 작업 폴더의 fixtures-private (2026-12-01)
-for (const d of [join(root, 'fixtures/samples'), process.env.HWPRO_PRIVATE_FIXTURES || join(workDirOf(), 'fixtures-private')]) {
+// 실제 기관 문서는 저장소 밖 작업 폴더의 ref/fixtures (2026-12-01)
+for (const d of [join(root, 'fixtures/samples'), process.env.HWPRO_PRIVATE_FIXTURES || join(DEV_DIR, 'ref', 'fixtures')]) {
   if (!existsSync(d)) continue;
   for (const f of readdirSync(d)) {
     if (!/\.(hwp|hwpx|hml)$/i.test(f) || /broken|password/.test(f)) continue;

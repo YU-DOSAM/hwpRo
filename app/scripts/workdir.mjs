@@ -3,18 +3,21 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, r
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 
+// 개발 PC 의 작업 폴더: data(서버 자료)·dist(설치 파일)·src(엔진 소스)·tools·ref(시험 자료·받은 견본)·deck·backup (2026-12-30, bujaRo 와 같은 구조)
+export const DEV_DIR = process.platform === 'win32' ? 'D:\\work_hwpRo' : join(homedir(), 'work_hwpRo');
+// data 폴더가 없는 PC 는 예전처럼 DEV_DIR 바로 아래에 서버 자료가 있다(server/src/config.ts 와 같은 규칙)
 export const workDirOf = (env = process.env) =>
-  env.HWPRO_WORK_DIR || (process.platform === 'win32' ? 'D:\\work_hwpRo' : join(homedir(), 'work_hwpRo'));
+  env.HWPRO_WORK_DIR || (existsSync(join(DEV_DIR, 'data')) ? join(DEV_DIR, 'data') : DEV_DIR);
 
-// 서버가 쓰는 것(server/src/config.ts)과 백업 폴더, 엔진 빌드 소스(scripts/build-engine-pc.sh), 설치판 서버 기록(logs),
-// 설치 파일 결과물(install/release-dir.mjs), 실문서 시험 자료(server/test/helpers.ts), 이 정리를 부르는 clean-work.bat. 이 밖의 것은 hwpRo가 만든 것이 아니다
-// (2026-12-02: release·fixtures-private·logs 가 빠져 있어 정리하면 휴지통 폴더로 옮겨질 뻔했다)
-export const KNOWN = ['hwpRo-docs', 'backups', 'trash', 'hwpRoBackup', 'engine-src', 'ms-playwright', 'state.json', 'users.json', 'sessions.json', 'audit.log',
+// 서버가 쓰는 것(server/src/config.ts)과 백업 폴더, 설치판 서버 기록(logs). 이 밖의 것은 hwpRo가 만든 것이 아니다
+export const KNOWN = ['hwpRo-docs', 'backups', 'trash', 'hwpRoBackup', 'state.json', 'users.json', 'sessions.json', 'audit.log',
   // 마스터 화면 '설정'이 쓰는 문서 폴더 설정(server/src/config.ts)과 인증서(cert)
   'config.json', 'cert',
-  'logs', 'release', 'fixtures-private', 'clean-work.bat',
-  // 사내 소개서(pptx)와 그 화면 그림·생성 스크립트(e2e/deck-shots.spec.ts). 회사 샘플 문서가 들어 있어 공개 저장소 밖에 둔다
-  'deck'];
+  'logs',
+  // 개발 PC 의 폴더(DEV_DIR). 서버 자료와 한 폴더에 섞여 있어도 치우지 않는다. deck 은 사내 소개서(회사 샘플 문서가 있어 저장소 밖에 둔다)
+  'data', 'dist', 'src', 'tools', 'ref', 'deck', 'backup', 'clean-work.bat',
+  // 2026-12-30 에 나누기 전의 개발 폴더 이름
+  'release', 'engine-src', 'fixtures-private', 'ms-playwright'];
 // 공개 전환 때 뜬 옛 저장소 전체 이력 백업(GitHub 에는 더 없다). 남긴다
 const isKnown = (name) => KNOWN.includes(name) || /^hwpRo-full-history-\d{8}\.bundle$/.test(name);
 // 백업에 담는 것: 문서와 회원·기록. 로그인 세션·저장 전 백업·휴지통은 담지 않는다
@@ -114,8 +117,8 @@ export function planClean(work, now = new Date()) {
   groups.push({ key: 'oldTrash', title: `휴지통에서 ${TRASH_DAYS}일 넘은 것 (영구 삭제)`, action: 'delete', paths: old });
 
   // 엔진 빌드 캐시: 다시 만들 수 있다. 지우면 다음 엔진 빌드(scripts/build-engine-pc.sh)가 약 5분에서 11분으로 늘어난다
-  const cache = join(work, 'engine-src', 'target');
-  groups.push({ key: 'buildCache', title: '엔진 빌드 캐시 engine-src\\target (지우면 다음 엔진 빌드가 약 5분 → 11분, 영구 삭제)', action: 'delete', paths: existsSync(cache) ? [cache] : [] });
+  const cache = join(basename(work) === 'data' ? dirname(work) : work, 'src', 'engine', 'target');
+  groups.push({ key: 'buildCache', title: '엔진 빌드 캐시 src\\engine\\target (지우면 다음 엔진 빌드가 약 5분 → 11분, 영구 삭제)', action: 'delete', paths: existsSync(cache) ? [cache] : [] });
   return groups.filter((g) => g.paths.length > 0);
 }
 

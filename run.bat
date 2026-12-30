@@ -27,6 +27,7 @@ rem 최신 코드 받기와 다시 시작을 한 블록으로 묶는다. 블록�
 :main
 rem 코드는 app 폴더에 있다(2026-12-17 정리). 여기부터는 app 에서 설치·빌드·실행한다
 cd /d "%~dp0app"
+if not defined HWPRO_WORK_DIR if exist "D:\work_hwpRo\data\" set "HWPRO_WORK_DIR=D:\work_hwpRo\data"
 if not defined HWPRO_WORK_DIR set "HWPRO_WORK_DIR=D:\work_hwpRo"
 set "DOCS=%HWPRO_WORK_DIR%\hwpRo-docs"
 set "URL=http://127.0.0.1:8787/"

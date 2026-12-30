@@ -1,11 +1,11 @@
 # 엔진 조사 도구 (네이티브 예제)
 
-엔진을 고칠 때 쪽 수·줄 위치가 한컴과 맞는지 재는 도구다. `D:\work_hwpRo\engine-src` 의 `examples/` 에 복사해 네이티브로 빌드한다(첫 빌드 약 12분, 그 뒤 예제만 2분 안팎).
+엔진을 고칠 때 쪽 수·줄 위치가 한컴과 맞는지 재는 도구다. `D:\work_hwpRo\src\engine` 의 `examples/` 에 복사해 네이티브로 빌드한다(첫 빌드 약 12분, 그 뒤 예제만 2분 안팎).
 
 ```bash
 source engine/tools/cargoenv.sh
-cp engine/tools/hwpro_*.rs /d/work_hwpRo/engine-src/examples/
-cd /d/work_hwpRo/engine-src
+cp engine/tools/hwpro_*.rs /d/work_hwpRo/src/engine/examples/
+cd /d/work_hwpRo/src/engine
 cargo +1.93.1 build --release --example hwpro_oracle --example hwpro_seg --example hwpro_pages --example hwpro_drift --locked
 ```
 
