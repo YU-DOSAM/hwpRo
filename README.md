@@ -12,7 +12,7 @@ HWP/HWPX 문서를 브라우저에서 열고, 고치고, 사무실의 여러 사
 app/        코드 전부 — server, web, e2e, engine(패치), install(설치 파일), scripts, vendor(rhwp), fixtures,
             package.json·설정 파일, backup.bat·clean.bat·reset-master.bat
 docs/       계획
-manual/     사용 설명서(md)와 그림
+manual/     사용 설명서(md)와 그림, 변경사항/(판별 변경사항 md·HTML)
 run.bat     저장소에서 바로 돌리기
 checklist.md · context-notes.md
 ```
@@ -29,6 +29,7 @@ npm run package  # 꾸러미만 (설치 파일 없이)
 - 결과는 저장소(OneDrive) 밖 작업 폴더의 `release`에 둔다(기본 `D:\work_hwpRo\release`, `HWPRO_WORK_DIR`·`HWPRO_RELEASE_DIR`로 바꿈). 새 판을 만들면 옛 판 설치 파일은 지운다.
 - 실제 기관 문서로 하는 시험 자료는 공개 저장소에 넣지 않고 작업 폴더의 `fixtures-private`에 둔다(`HWPRO_PRIVATE_FIXTURES`로 바꿈). 없으면 그 시험은 건너뛴다.
 - 판 번호는 `package.json`의 `version`이다. Inno Setup 6(`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`, 다른 곳이면 환경 변수 `HWPRO_ISCC`)과 Node 26 이상(`--build-sea`)이 필요하다.
+- 판별 변경사항은 `manual/변경사항/hwpRo.md`에 적는다. 고칠 때마다 맨 위 「## 다음 판」에 쓰고, 판을 올릴 때 그 제목을 「## 1.0.N (날짜)」로 바꾼다(안 바꾸면 `npm run setup`이 멈춘다). HTML은 `npm run changes`로 만든다.
 - 꾸러미의 서버는 exe 하나(`hwpRo.exe`, Node 단일 실행 파일)라 고객 PC에 Node가 필요 없다. 들머리는 `server/src/entry.ts`다. `--open`(기본: 켜고 브라우저)·`--start`(창 없이 켜기)·`--stop`·`--serve`(서버 자체)·`--backup`·`--clean`·`--reset-master`. 설정은 곁의 `settings.json`(설치 파일이 쓴다).
 - 아이콘은 `install/icon/hwpRo.svg`가 원본이다. 바꿨으면 `node install/make-icon.mjs`로 `hwpRo.ico`를 다시 만든다(exe·설치 파일·바로가기에 들어간다). 화면 탭 아이콘은 `web/public/favicon.svg`(같은 그림).
 - 설치 파일이 하는 일은 `install/hwpRo.iss` 머리말과 사용 설명서 2장에 있다. 설치 파일은 서명하지 않아 받은 PC에서 "Windows의 PC 보호" 경고가 뜰 수 있다([추가 정보] › [실행]).

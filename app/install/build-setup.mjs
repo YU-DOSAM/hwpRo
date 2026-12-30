@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertChanges, changesMd, writeChanges } from './changes.mjs';
 import { RELEASE } from './release-dir.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -13,6 +14,9 @@ const ISCC = process.env.HWPRO_ISCC ?? resolve(process.env.LOCALAPPDATA ?? '', '
 const version = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')).version;
 if (!/^\d+\.\d+\.\d+$/.test(version ?? '')) throw new Error(`package.json 의 version 을 판 번호로 정하십시오(지금 ${version})`);
 if (!existsSync(ISCC)) throw new Error(`Inno Setup(ISCC.exe)이 없습니다: ${ISCC}`);
+
+assertChanges(changesMd(), version);
+writeChanges();
 
 if (!process.argv.includes('--no-package')) execFileSync(process.execPath, [resolve(ROOT, 'install/build-package.mjs')], { stdio: 'inherit' });
 execFileSync(ISCC, ['/Q', `/DAppVer=${version}`, `/DSrc=${resolve(RELEASE, 'hwpRo')}`, `/DOutDir=${RELEASE}`, resolve(ROOT, 'install/hwpRo.iss')], { stdio: 'inherit' });

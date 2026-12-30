@@ -20,6 +20,7 @@
     "test:e2e": "playwright test",
     "manual:shots": "node scripts/manual-shots.mjs",
     "package": "npm run build && node install/build-package.mjs",
+    "changes": "node install/changes.mjs",
     "setup": "npm run build && node install/build-setup.mjs",
     "postinstall": "npm run studio:install"
   },

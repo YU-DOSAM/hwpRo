@@ -1,0 +1,196 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>hwpRo 변경사항</title><link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<script>try{var t=localStorage.getItem('hwpro.theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+<style>
+:root{--bg:#f5f7fb;--panel:#fff;--text:#1f2937;--muted:#64748b;--line:#e2e6ee;--accent:#2563eb;--head:#1e3a8a;--soft:#eef3ff;--th:#f1f4f9;--code:#f1f3f8;color-scheme:light}
+:root[data-theme="dark"]{--bg:#0b1220;--panel:#121a2e;--text:#e5e9f2;--muted:#94a3b8;--line:#25304a;--accent:#7aa2ff;--head:#a9c1ff;--soft:#1b2744;--th:#18223a;--code:#1b2440;color-scheme:dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0b1220;--panel:#121a2e;--text:#e5e9f2;--muted:#94a3b8;--line:#25304a;--accent:#7aa2ff;--head:#a9c1ff;--soft:#1b2744;--th:#18223a;--code:#1b2440;color-scheme:dark}}
+@font-face{font-family:Pretendard;src:url(/studio/fonts/Pretendard-Regular.woff2) format('woff2');font-weight:400}
+@font-face{font-family:Pretendard;src:url(/studio/fonts/Pretendard-SemiBold.woff2) format('woff2');font-weight:600 700}
+body{margin:0;font:15px/1.75 Pretendard,'Malgun Gothic','맑은 고딕',sans-serif;color:var(--text);background:var(--bg);word-break:keep-all;overflow-wrap:anywhere}
+.wrap{display:flex;max-width:1180px;margin:0 auto}
+nav{position:sticky;top:0;align-self:flex-start;width:250px;flex:none;box-sizing:border-box;max-height:100vh;overflow:auto;padding:22px 12px;font-size:13px;border-right:1px solid var(--line);background:var(--panel)}
+nav a{display:block;color:var(--text);text-decoration:none;padding:3px 8px;border-radius:6px}nav a:hover{background:var(--soft)}nav a.l3{padding-left:20px;color:var(--muted)}
+main{flex:1;min-width:0;padding:28px 40px 90px;background:var(--panel)}
+h1{font-size:26px;color:var(--head);margin-top:0}h2{font-size:20px;color:var(--head);border-bottom:2px solid var(--line);padding-bottom:4px;margin-top:40px}h3{font-size:16px;margin-top:26px}
+a{color:var(--accent)}
+table{border-collapse:collapse;margin:10px 0;width:100%;font-size:14px}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}th{background:var(--th);color:var(--head);font-weight:600}
+code{background:var(--code);padding:1px 5px;border-radius:4px;font-family:Consolas,monospace;font-size:13px}pre{background:var(--code);padding:10px 12px;border-radius:8px;overflow:auto}pre code{background:none;padding:0}
+figure{margin:14px 0 20px}figure img{display:block;max-width:100%;height:auto;border:1px solid var(--line);border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.08)}figcaption{margin-top:6px;font-size:13px;color:var(--muted)}
+blockquote{margin:12px 0;padding:8px 14px;border-left:4px solid var(--accent);background:var(--soft);border-radius:0 8px 8px 0}
+@media(max-width:800px){nav{display:none}main{padding:18px 16px}}
+@media print{nav{display:none}main{padding:0}}
+main{word-break:keep-all;overflow-wrap:anywhere}.tag{display:inline-block;min-width:44px;margin-right:8px;padding:0 6px;border-radius:4px;color:#fff;font-size:12px;line-height:20px;text-align:center}li{margin:3px 0}
+</style></head><body><div class="wrap"><nav aria-label="차례"><a class="l2" href="#s0">다음 판</a><a class="l2" href="#s1">1.0.28 (2026-12-24)</a><a class="l2" href="#s2">1.0.27 (2026-12-22)</a><a class="l2" href="#s3">1.0.26 (2026-12-22)</a><a class="l2" href="#s4">1.0.25 (2026-12-21)</a><a class="l2" href="#s5">1.0.24 (2026-12-19)</a><a class="l2" href="#s6">1.0.23 (2026-12-19)</a><a class="l2" href="#s7">1.0.22 (2026-12-17)</a><a class="l2" href="#s8">1.0.21 (2026-12-17)</a><a class="l2" href="#s9">1.0.20 (2026-12-17)</a><a class="l2" href="#s10">1.0.19 (2026-12-17)</a><a class="l2" href="#s11">1.0.18 (2026-12-17)</a><a class="l2" href="#s12">1.0.17 (2026-12-16)</a><a class="l2" href="#s13">1.0.16 (2026-12-16)</a><a class="l2" href="#s14">1.0.15 (2026-12-16)</a><a class="l2" href="#s15">1.0.14 (2026-12-14)</a><a class="l2" href="#s16">1.0.13 (2026-12-14)</a><a class="l2" href="#s17">1.0.12 (2026-12-11)</a><a class="l2" href="#s18">1.0.11 (2026-12-11)</a><a class="l2" href="#s19">1.0.10 (2026-12-10)</a><a class="l2" href="#s20">1.0.9 (2026-12-04)</a><a class="l2" href="#s21">1.0.8 (2026-12-03)</a><a class="l2" href="#s22">1.0.7 (2026-12-03)</a><a class="l2" href="#s23">1.0.6 (2026-12-03)</a><a class="l2" href="#s24">1.0.5 (2026-12-02)</a><a class="l2" href="#s25">1.0.4 (2026-12-02)</a><a class="l2" href="#s26">1.0.3 (2026-12-01)</a></nav><main><h1 id="s0">hwpRo 변경사항</h1>
+<blockquote>판마다 바뀐 것을 새 판부터 적었습니다. ‘다음 판’은 고쳤지만 아직 설치 파일로 나가지 않은 것입니다.<br>쓰는 방법은 ‘hwpRo 사용 설명서’에 있습니다.</blockquote>
+<h2 id="s0">다음 판</h2>
+<ul><li>
+<b class="tag" style="background:#0f766e">개선</b>글을 고치거나 붙여 넣을 때 줄이 나뉘는 자리가 한/글과 훨씬 비슷해졌습니다. 글꼴마다 다른 영문, 숫자, 기호의 폭과 자간, 장평을 한/글처럼 셉니다.
+</li><li>
+<b class="tag" style="background:#0f766e">개선</b>문서를 열었을 때의 쪽 수와 쪽이 나뉘는 자리를 한/글에 더 맞췄습니다. 장 표지 뒤의 빈 쪽, 쪽을 넘어가는 큰 표, 표와 그림 뒤에 이어지는 글이 달라집니다.
+</li><li>
+<b class="tag" style="background:#0f766e">개선</b>번호나 글머리표가 있는 문단의 둘째 줄이 한/글처럼 머리 폭만큼 들어가서 시작합니다.
+</li><li>
+<b class="tag" style="background:#0f766e">개선</b>변경 추적 문서를 최종본 모습으로 보여 줍니다. 전에는 지운 글도 함께 보였습니다. 읽기 전용인 것은 그대로입니다.
+</li><li>
+<b class="tag" style="background:#b45309">고침</b>옛 HWP3(한글 97까지의 형식) 문서에서 일부 글자와 탭이 사라지던 것을 고쳤습니다.
+</li><li>
+<b class="tag" style="background:#b45309">고침</b>옛 HWP3 문서를 HWP로 저장하면 한/글에서 열리지 않거나 모양이 달라지고, 연결된 그림이 서로 바뀔 수 있던 것을 고쳤습니다.
+</li><li>
+<b class="tag" style="background:#b45309">고침</b>문서 끝에 단 나누기를 넣어도 새 쪽이 생기지 않던 것을 고쳤습니다.
+</li><li>
+<b class="tag" style="background:#b45309">고침</b>망가진 HWP 파일을 열면 편집기가 멈추던 것을 고쳤습니다.
+</li><li>
+<b class="tag" style="background:#0f766e">빨라짐</b>큰 표가 있는 문서를 더 빨리 엽니다.
+</li></ul>
+<h2 id="s1">1.0.28 (2026-12-24)</h2>
+<ul><li>
+<b class="tag" style="background:#b91c1c">보안</b>프로그램에 들어 있는 Node.js를 보안 결함이 고쳐진 26.15.1로 올렸습니다. 서버 PC에 이 판을 설치해야 적용됩니다.
+</li></ul>
+<h2 id="s2">1.0.27 (2026-12-22)</h2>
+<ul><li>
+<b class="tag" style="background:#b45309">고침</b>회원 PC의 인증서 넣기 파일(hwpRo-root.cmd)이 실패해도 ‘넣었습니다’라고 나오던 것을 고쳤습니다. 이제 실패하면 실패했다고 알립니다.
+</li></ul>
+<h2 id="s3">1.0.26 (2026-12-22)</h2>
+<ul><li>
+<b class="tag" style="background:#1d4ed8">추가</b>회원 등록 요청이 생겼습니다. 회원이 로그인 화면에서 아이디와 비밀번호를 정해 요청하면, 마스터가 회원 관리에서 권한을 고르고 승인하거나 거절합니다.
+</li><li>
+<b class="tag" style="background:#0f766e">개선</b>마스터 화면의 회원 관리 아이콘에 기다리는 요청 수가 바로 나옵니다.
+</li><li>
+<b class="tag" style="background:#0f766e">개선</b>아이폰 인증서 안내에 ‘인증서 신뢰 설정’까지 켜야 열린다는 설명을 넣었습니다.
+</li><li>
+<b class="tag" style="background:#0f766e">개선</b>인증서 만료를 60일 전부터 알립니다. 전에는 30일 전부터였습니다.
+</li></ul>
+<h2 id="s4">1.0.25 (2026-12-21)</h2>
+<ul><li>
+<b class="tag" style="background:#b45309">고침</b>아이폰에서 접속되지 않던 것을 고쳤습니다. 인증서 기간을 아이폰이 받아들이는 800일로 줄였습니다. 설정에서 인증서를 다시 만들고, 이때 한 번은 모든 기기에 새 인증서를 넣어야 합니다.
+</li><li>
+<b class="tag" style="background:#0f766e">개선</b>그 뒤로는 인증서를 다시 만들어도 회원 기기에 다시 넣지 않아도 됩니다.
+</li><li>
+<b class="tag" style="background:#b45309">고침</b>폰에서 로그아웃이 목록 아래에 묻혀 보이지 않던 것을 고쳤습니다. 계정 줄이 늘 화면 아래에 보입니다.
+</li></ul>
+<h2 id="s5">1.0.24 (2026-12-19)</h2>
+<ul><li>
+<b class="tag" style="background:#1d4ed8">추가</b>편집자도 공유 폴더에 새 문서를 만들고 문서를 가져올 수 있습니다. 자기가 넣은 문서는 지울 수도 있습니다.
+</li><li>
+<b class="tag" style="background:#b45309">고침</b>크롬이 켜져 있으면 서버 PC의 hwpRo 창이 화면 가득 열리지 않던 것을 고쳤습니다. 처음 한 번은 다시 로그인합니다.
+</li></ul>
+<h2 id="s6">1.0.23 (2026-12-19)</h2>
+<ul><li>
+<b class="tag" style="background:#0f766e">개선</b>서버 PC를 켜면 아무도 로그인하지 않아도 hwpRo 서버가 켜집니다. 전에는 Windows에 로그인해야 켜졌습니다.
+</li></ul>
+<h2 id="s7">1.0.22 (2026-12-17)</h2>
+<ul><li>
+<b class="tag" style="background:#b45309">고침</b>크롬이 켜져 있으면 회원 PC의 바탕 화면 아이콘이 화면 가득 열리지 않던 것을 고쳤습니다. 아이콘을 다시 만들어야 적용됩니다.
+</li></ul>
+<h2 id="s8">1.0.21 (2026-12-17)</h2>
+<ul><li>
+<b class="tag" style="background:#0f766e">개선</b>바탕 화면 아이콘으로 연 창에서도 ‘바탕 화면 아이콘 만들기’가 보입니다.
+</li></ul>
+<h2 id="s9">1.0.20 (2026-12-17)</h2>
+<ul><li>
+<b class="tag" style="background:#0f766e">개선</b>바탕 화면 아이콘으로 열면 창이 처음부터 화면 가득 열립니다.
+</li></ul>
+<h2 id="s10">1.0.19 (2026-12-17)</h2>
+<ul><li>
+<b class="tag" style="background:#0f766e">개선</b>설치 화면을 Windows 11 모양으로 바꾸고 그림과 판 번호를 넣었습니다.
+</li><li>
+<b class="tag" style="background:#0f766e">개선</b>서버 PC의 hwpRo도 주소창 없는 창으로 열립니다. 크롬이 없으면 엣지로 엽니다.
+</li><li>
+<b class="tag" style="background:#6d28d9">바뀜</b>Windows 10보다 낮은 PC에는 설치되지 않습니다.
+</li></ul>
+<h2 id="s11">1.0.18 (2026-12-17)</h2>
+<ul><li>
+<b class="tag" style="background:#1d4ed8">추가</b>로그인 화면에 ‘바탕 화면 아이콘 만들기’가 생겼습니다. 회원 PC 바탕 화면에 hwpRo 아이콘을 만들고, 주소창 없는 창으로 엽니다.
+</li><li>
+<b class="tag" style="background:#b45309">고침</b>폰 로그인 화면 아래의 사용 설명서와 판 번호가 줄을 넘어가던 것을 두 줄로 정리했습니다.
+</li></ul>
+<h2 id="s12">1.0.17 (2026-12-16)</h2>
+<ul><li>
+<b class="tag" style="background:#1d4ed8">추가</b>폰의 홈 화면에 앱처럼 둘 수 있습니다. 설치한 앱에서는 로그인이 7일 동안 남습니다.
+</li></ul>
+<h2 id="s13">1.0.16 (2026-12-16)</h2>
+<ul><li>
+<b class="tag" style="background:#b45309">고침</b>문서 폴더가 구글 드라이브처럼 다른 드라이브에 있으면 문서를 휴지통으로 옮기지 못하던 것을 고쳤습니다.
+</li></ul>
+<h2 id="s14">1.0.15 (2026-12-16)</h2>
+<ul><li>
+<b class="tag" style="background:#1d4ed8">추가</b>마스터 화면에 ‘설정’이 생겼습니다. 문서 폴더를 고르고, HTTPS 인증서를 확인하거나 다시 만듭니다.
+</li><li>
+<b class="tag" style="background:#0f766e">개선</b>고른 문서 폴더가 서버를 켤 때 없으면, 다른 폴더로 바꾸지 않고 생길 때까지 기다립니다.
+</li></ul>
+<h2 id="s15">1.0.14 (2026-12-14)</h2>
+<ul><li>
+<b class="tag" style="background:#b45309">고침</b>그림이 여러 장 쌓인 문단의 글이 한/글과 같은 자리에 놓입니다.
+</li></ul>
+<h2 id="s16">1.0.13 (2026-12-14)</h2>
+<ul><li>
+<b class="tag" style="background:#1d4ed8">추가</b>로그인 화면과 ⋯ 메뉴에 판 번호가 보입니다.
+</li><li>
+<b class="tag" style="background:#b45309">고침</b>한 문단에 그림이 여러 장 있을 때 그림이 겹쳐 내용을 알아볼 수 없던 것을 고쳤습니다.
+</li></ul>
+<h2 id="s17">1.0.12 (2026-12-11)</h2>
+<ul><li>
+<b class="tag" style="background:#0f766e">개선</b>변경 추적 문서 안내를 문서 위의 띠로 보여 줍니다. 전에는 왼쪽 칸을 내려야 다 보였습니다.
+</li><li>
+<b class="tag" style="background:#1d4ed8">추가</b>변경 추적만 켜져 있고 기록은 없는 문서를 열 때도 알려 줍니다. 이 문서는 고칠 수 있습니다.
+</li><li>
+<b class="tag" style="background:#6d28d9">바뀜</b>인증서 넣기 파일의 이름이 hwpRo-root.cmd로 바뀌었습니다.
+</li></ul>
+<h2 id="s18">1.0.11 (2026-12-11)</h2>
+<ul><li>
+<b class="tag" style="background:#b45309">고침</b>서버 PC의 네트워크가 ‘공용’이면 다른 PC에서 접속되지 않던 것을 고쳤습니다. 방화벽이 회원 포트를 모든 네트워크에서 받습니다.
+</li><li>
+<b class="tag" style="background:#1d4ed8">추가</b>회원에게 주소 하나만 알려 주면 됩니다. 인증서가 없는 기기에는 그 기기에 맞는 넣는 차례가 나오고, 있으면 바로 로그인 화면으로 갑니다.
+</li><li>
+<b class="tag" style="background:#1d4ed8">추가</b>회원 안내에 폰으로 찍는 QR이 생겼습니다.
+</li></ul>
+<h2 id="s19">1.0.10 (2026-12-10)</h2>
+<ul><li>
+<b class="tag" style="background:#b91c1c">보안</b>회원이 들어오는 주소가 HTTPS로 바뀌었습니다. 인증서는 설치할 때 저절로 만들어지고, 회원 기기에는 한 번 넣어야 합니다.
+</li><li>
+<b class="tag" style="background:#b91c1c">보안</b>한 곳에서 로그인을 여러 번 틀리면 그곳만 잠깁니다. 다른 사람이 내 아이디로 틀려도 나는 내 자리에서 그대로 들어갑니다.
+</li></ul>
+<h2 id="s20">1.0.9 (2026-12-04)</h2>
+<ul><li>
+<b class="tag" style="background:#0f766e">개선</b>변경 기록이 든 HWPX 문서를 읽기 전용으로 엽니다. 저장하면 기록이 빠지고 지운 글이 되살아나기 때문입니다.
+</li></ul>
+<h2 id="s21">1.0.8 (2026-12-03)</h2>
+<ul><li>
+<b class="tag" style="background:#b45309">고침</b>구역 끝에 바탕쪽이 있는 문서를 고쳐 저장하면 한/글에서 열리지 않던 것을 고쳤습니다.
+</li><li>
+<b class="tag" style="background:#b45309">고침</b>고쳐 저장한 문서의 차례 줄이 한/글에서 깨지던 것을 고쳤습니다.
+</li><li>
+<b class="tag" style="background:#b45309">고침</b>고쳐 저장할 때마다 구역 첫 번호 뒤의 빈칸이 늘어나던 것을 고쳤습니다.
+</li><li>
+<b class="tag" style="background:#0f766e">개선</b>변경 기록이 든 HWP 문서를 읽기 전용으로 엽니다. 저장하면 한/글에서 열리지 않기 때문입니다.
+</li></ul>
+<h2 id="s22">1.0.7 (2026-12-03)</h2>
+<ul><li>
+<b class="tag" style="background:#b45309">고침</b>한/글이 문서를 열고 있어 저장하지 못할 때 같은 알림이 5초마다 쌓이던 것을 고쳤습니다. 한 번만 알리고, 한/글을 닫으면 저절로 저장됩니다.
+</li></ul>
+<h2 id="s23">1.0.6 (2026-12-03)</h2>
+<ul><li>
+<b class="tag" style="background:#b45309">고침</b>한 문단에 표가 둘 있을 때 두 표가 겹쳐 보이던 것을 고쳤습니다.
+</li></ul>
+<h2 id="s24">1.0.5 (2026-12-02)</h2>
+<ul><li>
+<b class="tag" style="background:#b45309">고침</b>설치하면 방화벽 규칙이 여러 개 생기던 것을 고쳤습니다. 판을 올릴 때 겹친 규칙도 정리합니다.
+</li></ul>
+<h2 id="s25">1.0.4 (2026-12-02)</h2>
+<ul><li>
+<b class="tag" style="background:#b45309">고침</b>문서를 여는 중에 다른 문서를 누르면 앞 문서의 고친 내용이 새 문서에 들어갈 수 있던 것을 고쳤습니다.
+</li><li>
+<b class="tag" style="background:#0f766e">개선</b>사용 설명서를 기능별 화면 그림과 함께 다시 썼습니다.
+</li><li>
+<b class="tag" style="background:#0f766e">개선</b>맞지 않는 주소로 들어왔을 때 알아볼 수 있는 안내가 나옵니다.
+</li></ul>
+<h2 id="s26">1.0.3 (2026-12-01)</h2>
+<ul><li>
+<b class="tag" style="background:#1d4ed8">추가</b>처음 공개한 판입니다. 한/글 문서(HWP, HWPX)를 브라우저에서 열고 고치고 저장합니다. 고친 것은 저절로 저장됩니다.
+</li><li>
+<b class="tag" style="background:#1d4ed8">추가</b>여러 사람이 같은 문서를 함께 고칩니다. 다른 사람이 있는 자리가 보이고, 같은 문단은 한 사람씩 고칩니다.
+</li><li>
+<b class="tag" style="background:#1d4ed8">추가</b>마스터가 회원을 만들고 편집자와 열람자로 권한을 나눕니다. 회원은 공유 폴더의 문서만 봅니다.
+</li><li>
+<b class="tag" style="background:#1d4ed8">추가</b>설치 파일 하나로 서버 PC에 설치합니다. 회원 PC와 폰에는 설치할 것이 없습니다.
+</li></ul></main></div></body></html>
