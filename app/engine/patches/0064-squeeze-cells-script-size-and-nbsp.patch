@@ -1,0 +1,669 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 한 줄로 입력 칸을 나누지 않고, 첨자·묶음 빈칸·가운뎃점 폭을 한/글에 맞춘다
+
+- 표 칸의 '한 줄로 입력'(SQUEEZE)은 글이 넘쳐도 줄을 나누지 않는다. 줄 폭은 칸 폭 그대로 적고 글자를 좁혀 그린다.
+- 위첨자·아래첨자를 본문의 0.64배로 재고 그리며, 높이도 한/글 PDF 에서 잰 값(위 0.44, 아래 0.12)을 쓴다.
+- 묶음 빈칸은 기호 글꼴의 장평·자간으로 반 칸이다.
+- 가운뎃점(‧)은 폭 표가 없는 옛 한글 글꼴에서도 반 칸이다.
+- 한컴산뜻돋움과 휴먼모음T 의 글자 폭을 넣는다.
+---
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index 7eaee0654..9f2571952 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -591,6 +591,8 @@ impl DocumentCore {
+                                         && cell.col <= z.end_col
+                                         && bf_has_diagonal(z.border_fill_id)
+                                 });
++                            let squeeze =
++                                cell.line_wrap == crate::model::table::CELL_LINE_WRAP_SQUEEZE;
+                             for cell_para in &mut cell.paragraphs {
+                                 // [#2195] 셀 NO_LS 확장은 **컨트롤 없는 순수 빈 문단**
+                                 // 한정 — CharPr 크기 기반 줄박스 합성(86712 1pt 빈
+@@ -617,7 +619,8 @@ impl DocumentCore {
+                                     // 표 소유자가 이미 확정한 셀 폭을 흔든다.
+                                     reflow_line_segs(
+                                         cell_para,
+-                                        ParagraphBox::content_width_px(cell_inner_width, dpi),
++                                        ParagraphBox::content_width_px(cell_inner_width, dpi)
++                                            .single_line_if(squeeze),
+                                         styles,
+                                         dpi,
+                                     );
+@@ -1420,12 +1423,15 @@ impl DocumentCore {
+                             let cell_inner_width = crate::renderer::composer::cell_inner_text_width(
+                                 cell_w_px, pad_left, pad_right, dpi,
+                             );
++                            let squeeze =
++                                cell.line_wrap == crate::model::table::CELL_LINE_WRAP_SQUEEZE;
+                             for cell_para in &mut cell.paragraphs {
+                                 if Self::needs_reflow_broadly(cell_para) {
+                                     // 셀 내용 상자 — 위와 같은 이유로 미스냅.
+                                     reflow_line_segs(
+                                         cell_para,
+-                                        ParagraphBox::content_width_px(cell_inner_width, dpi),
++                                        ParagraphBox::content_width_px(cell_inner_width, dpi)
++                                            .single_line_if(squeeze),
+                                         &styles,
+                                         dpi,
+                                     );
+diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
+index 5c5f13a6a..a1dcaeabe 100644
+--- a/src/document_core/commands/table_ops.rs
++++ b/src/document_core/commands/table_ops.rs
+@@ -831,7 +831,7 @@ impl DocumentCore {
+                 .iter()
+                 .enumerate()
+                 .filter(|(cell_idx, cell)| {
+-                    let Some(&(owner_width, _, _)) = metrics.get(*cell_idx) else {
++                    let Some(&(owner_width, _, _, _)) = metrics.get(*cell_idx) else {
+                         return false;
+                     };
+                     cell.paragraphs
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+index 2728d07a9..cf22c04e0 100644
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -21,7 +21,8 @@ use crate::renderer::page_layout::PageLayoutInfo;
+ use crate::renderer::pagination::PageItem;
+ use crate::renderer::style_resolver::{resolve_styles_for_document, ResolvedStyleSet};
+ 
+-pub(crate) type CellReflowMetrics = (i32, i16, i16);
++/// (칸 폭, 왼쪽 안 여백, 오른쪽 안 여백, "한 줄로 입력" 칸인지)
++pub(crate) type CellReflowMetrics = (i32, i16, i16, bool);
+ 
+ fn recalculate_cell_paragraph_vpos(
+     paragraphs: &mut [Paragraph],
+@@ -2881,7 +2882,7 @@ impl DocumentCore {
+         control_idx: usize,
+         cell_idx: usize,
+         cell_para_idx: usize,
+-        (cell_width, pad_left, pad_right): CellReflowMetrics,
++        (cell_width, pad_left, pad_right, single_line): CellReflowMetrics,
+         edit_char_offset: Option<usize>,
+         split_stale_cell_reflow: bool,
+     ) {
+@@ -2911,6 +2912,9 @@ impl DocumentCore {
+         let margin_left = para_style.map(|s| s.margin_left).unwrap_or(0.0);
+         let margin_right = para_style.map(|s| s.margin_right).unwrap_or(0.0);
+         let final_width = (available_width - margin_left - margin_right).max(0.0);
++        // 셀 내용 상자 — 열이 없으므로 미스냅 (아래 셀 경로 모두 동일).
++        let paragraph_box =
++            ParagraphBox::content_width_px(final_width, self.dpi).single_line_if(single_line);
+ 
+         // 가변 참조로 리플로우 실행
+         match self.document.sections[section_idx].paragraphs[parent_para_idx]
+@@ -2943,11 +2947,10 @@ impl DocumentCore {
+                         let mut hwpx_full_reflow_candidate =
+                             matches!(self.source_format, crate::parser::FileFormat::Hwpx)
+                                 .then(|| cell_para.clone());
+-                        // 셀 내용 상자 — 열이 없으므로 미스냅 (아래 셀 경로 모두 동일).
+                         let preserved_prefix =
+                             crate::renderer::composer::reflow_line_segs_after_cell_text_edit(
+                                 cell_para,
+-                                ParagraphBox::content_width_px(final_width, self.dpi),
++                                paragraph_box.clone(),
+                                 &styles,
+                                 self.dpi,
+                                 edit_char_offset,
+@@ -2982,7 +2985,7 @@ impl DocumentCore {
+                             if let Some(mut candidate) = hwpx_full_reflow_candidate.take() {
+                                 reflow_line_segs(
+                                     &mut candidate,
+-                                    ParagraphBox::content_width_px(final_width, self.dpi),
++                                    paragraph_box.clone(),
+                                     &styles,
+                                     self.dpi,
+                                 );
+@@ -2997,14 +3000,14 @@ impl DocumentCore {
+                         if split_stale_cell_reflow {
+                             crate::renderer::composer::reflow_line_segs_after_cell_split(
+                                 cell_para,
+-                                ParagraphBox::content_width_px(final_width, self.dpi),
++                                paragraph_box.clone(),
+                                 &styles,
+                                 self.dpi,
+                             );
+                         } else {
+                             reflow_line_segs(
+                                 cell_para,
+-                                ParagraphBox::content_width_px(final_width, self.dpi),
++                                paragraph_box.clone(),
+                                 &styles,
+                                 self.dpi,
+                             );
+@@ -3145,7 +3148,8 @@ impl DocumentCore {
+             .zip(table.paragraph_frame_owner_widths())
+             .map(|(cell, width)| {
+                 let padding = cell.paragraph_frame_padding(&table.padding);
+-                (width, padding.left, padding.right)
++                let single_line = cell.line_wrap == crate::model::table::CELL_LINE_WRAP_SQUEEZE;
++                (width, padding.left, padding.right, single_line)
+             })
+             .collect()
+     }
+@@ -3161,13 +3165,18 @@ impl DocumentCore {
+                         CaptionDirection::Left | CaptionDirection::Right => cap.width,
+                         _ => cap.max_width,
+                     };
+-                    Some((w as i32, 0, 0))
++                    Some((w as i32, 0, 0, false))
+                 } else {
+                     let cell = table.cells.get(cell_idx)?;
+                     let owner_widths = table.paragraph_frame_owner_widths();
+                     let width = *owner_widths.get(cell_idx)?;
+                     let padding = cell.paragraph_frame_padding(&table.padding);
+-                    Some((width, padding.left, padding.right))
++                    Some((
++                        width,
++                        padding.left,
++                        padding.right,
++                        cell.line_wrap == crate::model::table::CELL_LINE_WRAP_SQUEEZE,
++                    ))
+                 }
+             }
+             Control::Shape(shape) => {
+@@ -3176,13 +3185,13 @@ impl DocumentCore {
+                     let tb = super::super::helpers::get_textbox_from_shape(leaf)?;
+                     let sa = leaf.shape_attr();
+                     let w = (sa.original_width as f64 * sa.render_sx).abs().round() as i32;
+-                    return Some((w, tb.margin_left, tb.margin_right));
++                    return Some((w, tb.margin_left, tb.margin_right, false));
+                 }
+                 let tb = super::super::helpers::get_textbox_from_shape(shape)?;
+                 let common = shape.common();
+-                Some((common.width as i32, tb.margin_left, tb.margin_right))
++                Some((common.width as i32, tb.margin_left, tb.margin_right, false))
+             }
+-            Control::Picture(pic) => Some((pic.common.width as i32, 0, 0)),
++            Control::Picture(pic) => Some((pic.common.width as i32, 0, 0, false)),
+             _ => None,
+         }
+     }
+@@ -3233,7 +3242,7 @@ impl DocumentCore {
+     ) {
+         use crate::renderer::hwpunit_to_px;
+ 
+-        let Some((cell_width, pad_left, pad_right)) =
++        let Some((cell_width, pad_left, pad_right, single_line)) =
+             self.resolve_innermost_cell_metrics(section_idx, parent_para_idx, path)
+         else {
+             return;
+@@ -3259,7 +3268,7 @@ impl DocumentCore {
+         // 셀 내용 상자 — 열이 없으므로 미스냅.
+         reflow_line_segs(
+             cell_para,
+-            ParagraphBox::content_width_px(final_width, dpi),
++            ParagraphBox::content_width_px(final_width, dpi).single_line_if(single_line),
+             &styles,
+             dpi,
+         );
+@@ -7572,6 +7581,52 @@ mod tests {
+ 
+     /// [#4149] 셀 문단 편집의 단일 관문 reflow_cell_paragraph / _by_path 를 지나면
+     /// 단일줄 과밀 판정 memo 가 미판정으로 돌아가야 한다 (reflow_line_segs 수렴점).
++    /// "한 줄로 입력"(SQUEEZE) 칸은 글이 넘쳐도 줄을 나누지 않고, 줄 폭은 칸 폭 그대로 적는다(한/글 2024).
++    #[test]
++    fn squeeze_cell_keeps_one_line_when_edited() {
++        use crate::model::control::Control;
++        use crate::model::table::{Cell, Table, CELL_LINE_WRAP_SQUEEZE};
++
++        let lines = |line_wrap: u8| {
++            let mut core = DocumentCore::new_empty();
++            core.create_blank_document_native().unwrap();
++            let text = "공공부문 비정규직 처우 개선".to_string();
++            let cell_para = Paragraph {
++                char_count: text.chars().count() as u32 + 1,
++                char_offsets: (0..text.chars().count() as u32).collect(),
++                char_shapes: vec![CharShapeRef {
++                    start_pos: 0,
++                    char_shape_id: 0,
++                }],
++                text,
++                ..Default::default()
++            };
++            let table = Table {
++                cells: vec![Cell {
++                    width: 6000,
++                    line_wrap,
++                    paragraphs: vec![cell_para],
++                    ..Default::default()
++                }],
++                ..Default::default()
++            };
++            let controls = &mut core.document.sections[0].paragraphs[0].controls;
++            controls.push(Control::Table(Box::new(table)));
++            let ctrl_idx = controls.len() - 1;
++            core.reflow_cell_paragraph(0, 0, ctrl_idx, 0, 0);
++            let Control::Table(t) = &core.document.sections[0].paragraphs[0].controls[ctrl_idx]
++            else {
++                panic!("expected table");
++            };
++            t.cells[0].paragraphs[0].line_segs.clone()
++        };
++        let wrapped = lines(0);
++        let squeezed = lines(CELL_LINE_WRAP_SQUEEZE);
++        assert!(wrapped.len() > 1);
++        assert_eq!(squeezed.len(), 1);
++        assert_eq!(squeezed[0].segment_width, wrapped[0].segment_width);
++    }
++
+     #[test]
+     fn issue4149_reflow_cell_paragraph_clears_single_line_overflow_memo() {
+         use crate::model::control::Control;
+diff --git a/src/paint/json.rs b/src/paint/json.rs
+index 82cdf9623..e42827e81 100644
+--- a/src/paint/json.rs
++++ b/src/paint/json.rs
+@@ -3570,12 +3570,12 @@ mod tests {
+ 
+         let value: Value = serde_json::from_str(&tree.to_json()).expect("valid layer JSON");
+         let ops = value["root"]["ops"].as_array().expect("leaf ops");
+-        assert_eq!(ops[1]["fontSize"], 14.0);
+-        assert_eq!(ops[1]["baseline"], 14.0);
++        assert_eq!(ops[1]["fontSize"], 12.8);
++        assert_eq!(ops[1]["baseline"], 11.2);
+         assert_eq!(ops[1]["leadersComplete"], true);
+         let decoration = &ops[2]["decoration"];
+-        assert_eq!(decoration["fontSize"], 14.0);
+-        assert_eq!(decoration["baseline"], 14.0);
++        assert_eq!(decoration["fontSize"], 12.8);
++        assert_eq!(decoration["baseline"], 11.2);
+         assert_eq!(decoration["positions"], ops[0]["displayPositions"]);
+         assert_eq!(decoration["positionsComplete"], true);
+     }
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index 44aa78a66..f0038da99 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -3643,7 +3643,11 @@ fn reflow_line_segs_impl(
+     // 폭에서, 프레임 상자를 또 폭에서 따로 만들어 둘이 어긋날 수 있었다.
+     let published_horizontal = paragraph_box.effective();
+     let seg_width_hwp = paragraph_box.width_hwp();
+-    let available_width_px = paragraph_box.width_px(dpi);
++    let available_width_px = if paragraph_box.is_single_line() {
++        f64::from(i32::MAX)
++    } else {
++        paragraph_box.width_px(dpi)
++    };
+ 
+     // ParaPr의 줄간격 설정 (합성 LineSeg에서 line_spacing 계산에 사용)
+     let para_style = styles.para_styles.get(para.para_shape_id as usize);
+@@ -3952,6 +3956,7 @@ fn reflow_line_segs_impl(
+     // reflow. Stored-prefix edits, split-cell recovery, empty paragraphs, and
+     // inline controls retain their established specialized paths below.
+     let frame_eligible = !split_stale_cell_reflow
++        && !paragraph_box.is_single_line()
+         && preserve_prefix_for_edit.is_none()
+         && !para.text.is_empty()
+         && para.controls.is_empty()
+diff --git a/src/renderer/font_metrics_overlays.rs b/src/renderer/font_metrics_overlays.rs
+index 50f50fb5a..adc1c1c45 100644
+--- a/src/renderer/font_metrics_overlays.rs
++++ b/src/renderer/font_metrics_overlays.rs
+@@ -317,7 +317,59 @@ static HANYOONGOTHIC760_HANGUL: HangulMetric = HangulMetric {
+     jong_map: &FONT_0_HANGUL_JONG,
+     widths: &HANYOONGOTHIC760_HANGUL_WIDTHS,
+ };
+-static MEASURED_FONT_METRIC_OVERLAYS: [FontMetric; 8] = [
++
++// [hwpRo] 한컴산뜻돋움 — 설치 글꼴의 hmtx 값(upem 1000). 한글 음절은 모두 같은 폭이다.
++// 이 글꼴이 든 견본 문단은 온칸으로 세던 탓에 줄 나눔이 모두 한/글과 달랐다.
++static HANSANTTEUTDOTUM_LATIN_0: [u16; 95] = [
++    264, 446, 297, 583, 583, 892, 892, 297, 446, 446, 446, 583, 297, 583, 297, 446, 583,
++    583, 583, 583, 583, 583, 583, 583, 583, 583, 297, 297, 446, 583, 446, 669, 1052, 644,
++    627, 639, 721, 596, 554, 710, 718, 247, 410, 626, 529, 884, 710, 752, 586, 752, 610,
++    592, 621, 696, 635, 961, 617, 611, 594, 446, 961, 446, 434, 446, 297, 560, 588, 490,
++    588, 559, 340, 588, 592, 244, 301, 530, 244, 892, 592, 577, 588, 588, 383, 475, 357,
++    592, 530, 788, 528, 530, 473, 446, 446, 446, 669,
++];
++static HANSANTTEUTDOTUM_LATIN_RANGES: [LatinRange; 1] = [LatinRange {
++    start: 0x0020,
++    end: 0x007E,
++    widths: &HANSANTTEUTDOTUM_LATIN_0,
++}];
++static HANSANTTEUTDOTUM_HANGUL_WIDTHS: [u16; 1] = [932];
++static HANSANTTEUTDOTUM_HANGUL: HangulMetric = HangulMetric {
++    cho_groups: 1,
++    jung_groups: 1,
++    jong_groups: 1,
++    cho_map: &FONT_0_HANGUL_CHO,
++    jung_map: &FONT_0_HANGUL_JUNG,
++    jong_map: &FONT_0_HANGUL_JONG,
++    widths: &HANSANTTEUTDOTUM_HANGUL_WIDTHS,
++};
++
++// [hwpRo] 휴먼모음T — 설치 글꼴의 hmtx 값(upem 512). 한글 음절은 모두 같은 폭이다(완성형 2,350자. 나머지는 온칸이다).
++// 이 글꼴이 든 견본 문단은 온칸으로 세던 탓에 줄 나눔이 모두 한/글과 달랐다.
++static HUMANMOEUMT_LATIN_0: [u16; 95] = [
++    282, 189, 146, 272, 280, 448, 357, 142, 183, 183, 282, 278, 148, 183, 145, 166, 282,
++    282, 282, 282, 282, 282, 282, 282, 282, 282, 136, 136, 282, 282, 282, 282, 450, 309,
++    314, 306, 334, 270, 256, 334, 329, 149, 248, 306, 278, 422, 337, 342, 324, 326, 328,
++    310, 274, 342, 321, 445, 312, 304, 276, 189, 150, 189, 282, 274, 142, 246, 282, 250,
++    278, 246, 154, 282, 291, 127, 127, 251, 132, 432, 282, 282, 282, 273, 202, 244, 154,
++    283, 249, 373, 253, 235, 222, 152, 137, 152, 282,
++];
++static HUMANMOEUMT_LATIN_RANGES: [LatinRange; 1] = [LatinRange {
++    start: 0x0020,
++    end: 0x007E,
++    widths: &HUMANMOEUMT_LATIN_0,
++}];
++static HUMANMOEUMT_HANGUL_WIDTHS: [u16; 1] = [420];
++static HUMANMOEUMT_HANGUL: HangulMetric = HangulMetric {
++    cho_groups: 1,
++    jung_groups: 1,
++    jong_groups: 1,
++    cho_map: &FONT_0_HANGUL_CHO,
++    jung_map: &FONT_0_HANGUL_JUNG,
++    jong_map: &FONT_0_HANGUL_JONG,
++    widths: &HUMANMOEUMT_HANGUL_WIDTHS,
++};
++static MEASURED_FONT_METRIC_OVERLAYS: [FontMetric; 10] = [
+     FontMetric {
+         name: "HanyangSinMyeongJo",
+         bold: false,
+@@ -384,4 +436,20 @@ static MEASURED_FONT_METRIC_OVERLAYS: [FontMetric; 8] = [
+         latin_ranges: &HANYOONGOTHIC760_LATIN_RANGES,
+         hangul: Some(&HANYOONGOTHIC760_HANGUL),
+     },
++    FontMetric {
++        name: "한컴산뜻돋움",
++        bold: false,
++        italic: false,
++        em_size: 1000,
++        latin_ranges: &HANSANTTEUTDOTUM_LATIN_RANGES,
++        hangul: Some(&HANSANTTEUTDOTUM_HANGUL),
++    },
++    FontMetric {
++        name: "휴먼모음T",
++        bold: false,
++        italic: false,
++        em_size: 512,
++        latin_ranges: &HUMANMOEUMT_LATIN_RANGES,
++        hangul: Some(&HUMANMOEUMT_HANGUL),
++    },
+ ];
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+index 8b63533e7..07949d291 100644
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -114,11 +114,10 @@ fn style_params(style: &TextStyle) -> (f64, f64, f64) {
+     } else {
+         12.0
+     };
+-    // [#5756] 위/아래첨자 run 의 **전진폭**은 그리는 크기(0.7배)를 따른다.
++    // [#5756] 위/아래첨자 run 의 **전진폭**은 그리는 크기(0.64배)를 따른다.
+     // 한글 저장 lineseg 실측(156732409 3쪽): 위첨자 전진을 본문 크기로 재면
+     // 칸 안쪽 폭 327.95px 에 담긴 40글자가 382.9px 로 늘어 칸 오른쪽 괘선 밖
+-    // 54.9px 에 찍힌다 — 0.7배로 재면 327.4px 로 저장 줄바꿈(textpos)과 정확히
+-    // 맞는다. 자간/장평은 크기 비례라 함께 줄어든다. 탭 폭 기본값은 본문 크기
++    // 54.9px 에 찍힌다 — 줄인 크기로 재면 칸 안에 든다. 자간/장평은 크기 비례라 함께 줄어든다. 탭 폭 기본값은 본문 크기
+     // 기준을 유지한다.
+     let font_size = if style.superscript || style.subscript {
+         base_font_size * crate::renderer::SCRIPT_FONT_SCALE
+@@ -1078,10 +1077,10 @@ fn measure_char_width_embedded_decision<'a>(
+         };
+     }
+     let is_old_face = font_family.split(',').any(|face| widens_when_bold(face.trim()));
+-    // 반각 사각형(￭)도 옛 글꼴은 다른 기호처럼 온칸이다(한/글 2024 실측).
+-    if is_old_face && c == '\u{FFED}' {
++    // 반각 사각형(￭)도 옛 글꼴은 다른 기호처럼 온칸이고, 가운뎃점(‧)은 반 칸이다(한/글 2024 실측).
++    if is_old_face && matches!(c, '\u{FFED}' | '\u{2027}') {
+         return EmbeddedWidthDecision {
+-            width_px: Some(font_size),
++            width_px: Some(if c == '\u{2027}' { font_size / 2.0 } else { font_size }),
+             width_source: "hancomLatinTable",
+             metric: None,
+             character_match: "hit",
+@@ -1180,14 +1179,9 @@ fn measure_char_width_embedded_decision<'a>(
+                     || primary_name.starts_with("HY")
+                     || primary_name == "휴먼명조");
+         if c == '\u{2027}' && glyph_w >= mm.metric.em_size {
+-            // 옛 한글 글꼴은 반칸, 나머지는 한컴바탕의 좁은 가운뎃점이다(한/글 2024, 글꼴 27종 실측).
+-            let per_mille = if is_old_face {
+-                500
+-            } else {
+-                174
+-            };
++            // 한컴바탕의 좁은 가운뎃점이다(한/글 2024, 글꼴 27종 실측).
+             (
+-                (mm.metric.em_size as u32 * per_mille / 1000) as u16,
++                (mm.metric.em_size as u32 * 174 / 1000) as u16,
+                 "metricNarrowPunctuationOverlay",
+             )
+         } else if is_narrow_unicode_punct && glyph_w >= mm.metric.em_size && !keeps_full_quote {
+@@ -1303,9 +1297,10 @@ pub(crate) fn char_width_decision<'a>(
+             negative_spacing_clamped: false,
+         };
+     }
+-    if c == '\u{2007}' {
++    if matches!(c, '\u{2007}' | '\u{a0}') {
+         // 한/글의 고정폭 빈칸은 글꼴·크기와 상관없이 0.25em 이다(한/글 2024, 글꼴 7종 실측).
+-        let base_width_px = font_size * 0.25;
++        // 묶음 빈칸은 띄어쓰기처럼 0.5em 이다(한/글 2024 가 다시 나눈 줄과 PDF 의 빈칸 길이로 확인).
++        let base_width_px = font_size * if c == '\u{a0}' { 0.5 } else { 0.25 };
+         let final_width_px =
+             hancom_advance_px(base_width_px, font_size, ratio, style.letter_spacing, false)
+                 + style.extra_char_spacing;
+@@ -2175,6 +2170,8 @@ mod tests {
+         assert!((width("맑은 고딕", true, "12(AB)") - width("맑은 고딕", false, "12(AB)")).abs() < 0.01);
+         assert!((width("한양신명조", true, " ") - width("한양신명조", false, " ")).abs() < 0.01);
+         assert!((width("바탕", false, "\u{2007}") - 25.0).abs() < 0.06);
++        assert!((width("Times New Roman", false, "\u{a0}") - 50.0).abs() < 0.06);
++        assert!((width("한양신명조", false, "‧") - 50.0).abs() < 0.06);
+     }
+ 
+     /// 띄어쓰기는 글꼴·크기와 상관없이 0.5em 이다(한/글 2024 실측). #3820 이 PDF 한 쪽에서
+diff --git a/src/renderer/layout_frame.rs b/src/renderer/layout_frame.rs
+index 29178faf4..8439ec7df 100644
+--- a/src/renderer/layout_frame.rs
++++ b/src/renderer/layout_frame.rs
+@@ -81,6 +81,7 @@ fn snap_base_left(edge: i32, pitch: i32) -> i32 {
+ pub struct ParagraphBox {
+     horizontal: Range<i32>,
+     origin_is_derivable: bool,
++    single_line: bool,
+ }
+ 
+ impl ParagraphBox {
+@@ -90,6 +91,7 @@ impl ParagraphBox {
+         Self {
+             horizontal,
+             origin_is_derivable: true,
++            single_line: false,
+         }
+     }
+ 
+@@ -183,12 +185,26 @@ impl ParagraphBox {
+         }
+     }
+ 
++    /// 표 칸의 "한 줄로 입력"(`lineWrap=SQUEEZE`). 한/글은 이 칸의 글을 폭에 맞춰 나누지 않고
++    /// (강제 줄 나눔만 따른다) 넘치면 글자를 좁혀 넣는다. 저장하는 줄의 폭은 칸 폭 그대로다.
++    pub(crate) fn single_line_if(self, single_line: bool) -> Self {
++        Self {
++            single_line,
++            ..self
++        }
++    }
++
++    pub(crate) fn is_single_line(&self) -> bool {
++        self.single_line
++    }
++
+     /// A box in a nested flow's own coordinates. Pass the real inset when the
+     /// caller has one; `0..width` when the flow's left edge *is* the origin.
+     pub(crate) fn content(horizontal: Range<i32>) -> Self {
+         Self {
+             horizontal,
+             origin_is_derivable: true,
++            single_line: false,
+         }
+     }
+ 
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index 95c57a7cd..f73b2fa2f 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -289,11 +289,12 @@ pub struct TextStyle {
+ }
+ 
+ /// 위첨자/아래첨자 글리프를 그릴 때 적용하는 본문 대비 글꼴 크기 배율.
+-pub const SCRIPT_FONT_SCALE: f64 = 0.7;
++/// 아래 두 값과 함께 한/글 2022·2024 가 만든 PDF 10여 개에서 쟀다(15pt 본문의 첨자는 9.6pt).
++pub const SCRIPT_FONT_SCALE: f64 = 0.64;
+ /// 위첨자 baseline 상향 이동량 (본문 글꼴 크기 대비 em).
+-pub const SUPERSCRIPT_RISE_EM: f64 = 0.3;
++pub const SUPERSCRIPT_RISE_EM: f64 = 0.44;
+ /// 아래첨자 baseline 하향 이동량 (본문 글꼴 크기 대비 em).
+-pub const SUBSCRIPT_DROP_EM: f64 = 0.15;
++pub const SUBSCRIPT_DROP_EM: f64 = 0.12;
+ 
+ impl TextStyle {
+     /// 위첨자/아래첨자 run 의 **그리기** 글꼴 크기와 baseline 을 계산한다.
+@@ -2250,7 +2251,7 @@ mod tests {
+     #[test]
+     fn test_script_draw_metrics_matches_shared_contract() {
+         // [#2771] SVG/Canvas/HTML/Skia/paint JSON 이 공유하는 첨자 계약:
+-        // 글꼴 0.7 배 + baseline 위 0.3em / 아래 0.15em.
++        // 글꼴 0.64 배 + baseline 위 0.44em / 아래 0.12em.
+         let base = TextStyle {
+             font_size: 20.0,
+             ..Default::default()
+@@ -2262,12 +2263,12 @@ mod tests {
+         };
+         let (sup_size, sup_y) = sup.script_draw_metrics(20.0, 100.0);
+         assert!(
+-            (sup_size - 14.0).abs() < 1e-9,
+-            "위첨자 글꼴은 0.7 배여야 함: {sup_size}"
++            (sup_size - 12.8).abs() < 1e-9,
++            "위첨자 글꼴은 0.64 배여야 함: {sup_size}"
+         );
+         assert!(
+-            (sup_y - 94.0).abs() < 1e-9,
+-            "위첨자 baseline 은 0.3em 위여야 함: {sup_y}"
++            (sup_y - 91.2).abs() < 1e-9,
++            "위첨자 baseline 은 0.44em 위여야 함: {sup_y}"
+         );
+ 
+         let sub = TextStyle {
+@@ -2276,12 +2277,12 @@ mod tests {
+         };
+         let (sub_size, sub_y) = sub.script_draw_metrics(20.0, 100.0);
+         assert!(
+-            (sub_size - 14.0).abs() < 1e-9,
+-            "아래첨자 글꼴은 0.7 배여야 함: {sub_size}"
++            (sub_size - 12.8).abs() < 1e-9,
++            "아래첨자 글꼴은 0.64 배여야 함: {sub_size}"
+         );
+         assert!(
+-            (sub_y - 103.0).abs() < 1e-9,
+-            "아래첨자 baseline 은 0.15em 아래여야 함: {sub_y}"
++            (sub_y - 102.4).abs() < 1e-9,
++            "아래첨자 baseline 은 0.12em 아래여야 함: {sub_y}"
+         );
+ 
+         // 비첨자는 인자를 그대로 돌려준다.
+@@ -2370,8 +2371,8 @@ mod tests {
+             );
+         }
+ 
+-        // [#5756] 첨자 run 의 레이아웃 advance 가 그리기 배율(0.7)로 측정되므로
+-        // fit 배율은 첨자에서도 항등(1.0)이다 — 0.7 을 또 곱하면 이중 축소.
++        // [#5756] 첨자 run 의 레이아웃 advance 가 그리기 배율(0.64)로 측정되므로
++        // fit 배율은 첨자에서도 항등(1.0)이다 — 0.64 를 또 곱하면 이중 축소.
+         let sup = TextStyle {
+             superscript: true,
+             ..base.clone()
+@@ -2382,8 +2383,8 @@ mod tests {
+         };
+         for style in [&sup, &sub] {
+             assert_eq!(style.script_advance_scale(), 1.0);
+-            // 그리기 글꼴은 여전히 0.7 배 축소다.
+-            assert_eq!(style.script_draw_metrics(20.0, 0.0).0, 20.0 * 0.7);
++            // 그리기 글꼴은 여전히 0.64 배 축소다.
++            assert_eq!(style.script_draw_metrics(20.0, 0.0).0, 20.0 * 0.64);
+         }
+     }
+ 
+diff --git a/src/renderer/skia/text_replay.rs b/src/renderer/skia/text_replay.rs
+index 200c631ce..7f78771c7 100644
+--- a/src/renderer/skia/text_replay.rs
++++ b/src/renderer/skia/text_replay.rs
+@@ -62,7 +62,7 @@ impl SkiaTextReplay<'_> {
+                 } else {
+                     12.0
+                 };
+-                // [#2771] 위첨자/아래첨자를 SVG/Canvas/HTML 과 동일한 계약(0.7 배
++                // [#2771] 위첨자/아래첨자를 SVG/Canvas/HTML 과 동일한 계약(0.64 배
+                 // 글꼴 + baseline 이동)으로 그린다. 종전 skia 경로는 첨자 분기가
+                 // 아예 없어 본문과 같은 크기·같은 baseline 으로 그렸다.
+                 // baseline 이동은 아래 `y` 계산에서 함께 적용한다.
+@@ -129,7 +129,7 @@ impl SkiaTextReplay<'_> {
+                 } else {
+                     bbox.y + bbox.height
+                 };
+-                // [#2771] 첨자 baseline 이동 (위 0.3em / 아래 0.15em). 비첨자는 항등.
++                // [#2771] 첨자 baseline 이동 (위 0.44em / 아래 0.12em). 비첨자는 항등.
+                 let (_, y) = style.script_draw_metrics(base_font_size, baseline_y);
+                 let effective_rotation = if is_vertical {
+                     rotation + 90.0
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+index 17ab5eeb5..67c726ca3 100644
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -545,10 +545,12 @@ pub fn detect_lang_category(ch: char) -> usize {
+ /// 이 함수로 정한다.
+ pub(crate) fn script_font_slot(ch: char) -> Option<usize> {
+     match ch as u32 {
+-        0x0000..=0x0020 | 0x007F..=0x00A0 => None,
++        0x0000..=0x0020 | 0x007F..=0x009F => None,
+         0x0021..=0x007E | 0x00A1..=0x00BF | 0x00D7 | 0x00F7 | 0x2018..=0x201F => Some(1),
+         0x2010..=0x2017 | 0x2020..=0x205E | 0x20A0..=0x20CF | 0x2100..=0x218F
+-        | 0x3300..=0x33FF | 0xFF01..=0xFF5E | 0xFFE0..=0xFFE6 => Some(5),
++        | 0x3300..=0x33FF | 0xFF01..=0xFF5E | 0xFFE0..=0xFFE6
++        // 묶음 빈칸
++        | 0x00A0 => Some(5),
+         _ => Some(detect_lang_category(ch)),
+     }
+ }
+diff --git a/src/renderer/svg/tests.rs b/src/renderer/svg/tests.rs
+index 73b88f2ea..2501e7679 100644
+--- a/src/renderer/svg/tests.rs
++++ b/src/renderer/svg/tests.rs
+@@ -316,8 +316,8 @@ fn test_svg_draw_text_superscript_adjusts_baseline_and_size() {
+         },
+     );
+     let output = renderer.output();
+-    assert!(output.contains("font-size=\"14\""));
+-    assert!(output.contains("y=\"94\""));
++    assert!(output.contains("font-size=\"12.8\""));
++    assert!(output.contains("y=\"91.2\""));
+ }
+ 
+ /// [deepRFP] 글자 상하 위치(`baseline_shift`)는 글자만 옮기고 밑줄은 제 기준선에 둔다.
+@@ -384,7 +384,7 @@ fn text_x_of(output: &str, glyph: &str) -> f64 {
+ 
+ #[test]
+ fn test_svg_draw_text_script_scales_text_length_by_glyph_size() {
+-    // [#2771] 첨자 글리프는 본문의 0.7 배 크기로 그려진다. 그런데 폭 맞춤에 쓰는
++    // [#2771] 첨자 글리프는 본문의 0.64 배 크기로 그려진다. 그런데 폭 맞춤에 쓰는
+     // textLength 가 본문(base) advance 그대로면 lengthAdjust="spacingAndGlyphs"
+     // 가 0.7 배 글리프를 본문 폭까지 되늘려 1/0.7 ≈ 1.43 배 가로 확대가 난다.
+     // → textLength 도 0.7 배여야 한다.
+@@ -413,12 +413,12 @@ fn test_svg_draw_text_script_scales_text_length_by_glyph_size() {
+         renderer.begin_page(800.0, 600.0);
+         renderer.draw_text("1", 10.0, 100.0, &style);
+         let script_length = text_length_of(renderer.output(), "1");
+-        // [#5756] 이후 첨자 advance 는 측정 단계에서 0.7 배 글꼴로 계산된다 —
++        // [#5756] 이후 첨자 advance 는 측정 단계에서 0.64 배 글꼴로 계산된다 —
+         // 글자 폭이 픽셀 반올림을 거치므로 정확 0.7 배 대신 반올림 오차(≤0.05px)를
+         // 허용한다.
+         assert!(
+-            (script_length - base_length * 0.7).abs() < 0.05,
+-            "첨자 textLength 는 본문의 0.7 배여야 함: base={base_length}, script={script_length}"
++            (script_length - base_length * 0.64).abs() < 0.05,
++            "첨자 textLength 는 본문의 0.64 배여야 함: base={base_length}, script={script_length}"
+         );
+     }
+ }
