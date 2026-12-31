@@ -94,6 +94,20 @@ describe('편집 후 줄 수 유지 (문단 끝에서 글자를 넣었다 지우
   }
 });
 
+// 줄 끝에 걸친 글을 지우면 다음 줄의 시작만 지운 자리로 당겨져 앞줄이 짧게 남았다 (engine/patches/0071)
+it('줄 끝에 걸친 글을 지워도 줄이 짧게 남지 않는다', () => {
+  const doc = new rhwp.HwpDocument(new Uint8Array(readFileSync(fixtureUrl('samples/HWP5-nopassword-123456.hwpx'))));
+  try {
+    const line = (at: number) => JSON.parse(doc.getLineInfo(0, 63, at)) as { charStart: number; charEnd: number };
+    const { charEnd } = line(0);
+    expect(line(charEnd + 1).charStart).toBe(charEnd);
+    doc.deleteText(0, 63, charEnd - 8, 16);
+    expect(line(0).charEnd).toBeGreaterThan(charEnd - 5);
+  } finally {
+    doc.free();
+  }
+});
+
 // 모든 테스트 문서의 여러 줄 본문 문단마다 글자를 넣었다 지운 뒤, 줄 시작 위치의 "종류"(첫 줄 위치, 이어지는 줄 위치)가
 // 그대로인지 본다. 줄 수가 달라지는 문제(줄 나눔 폭 차이)는 별개라서 위치 종류만 비교한다.
 describe('편집 후 들여쓰기·내어쓰기 유지 (문서 전체 훑기)', () => {
@@ -102,8 +116,7 @@ describe('편집 후 들여쓰기·내어쓰기 유지 (문서 전체 훑기)', 
     if (!existsSync(url)) return [];
     return readdirSync(url)
       // exam_science.hwp(저장 보존 시험용)는 뺀다: 수식이 든 문단을 고치면 엔진이 줄을 다시 나눠 한컴 저장 줄과 줄 수가 달라진다(패치 전부터, 화면 문제로 따로 기록)
-      // beside-table-text.hwpx 도 뺀다: 옆 흐름 표에 걸친 문단을 고치면 다시 나눈 줄이 표를 비켜 가지 않는다(패치 전부터, 체크리스트 [423])
-      .filter((f) => /\.hwpx?$/i.test(f) && !f.includes('-password-') && f !== 'broken.hwp' && !f.includes('edited') && f !== 'exam_science.hwp' && f !== 'beside-table-text.hwpx')
+      .filter((f) => /\.hwpx?$/i.test(f) && !f.includes('-password-') && f !== 'broken.hwp' && !f.includes('edited') && f !== 'exam_science.hwp')
       .map((f) => [`${dir}/${f}`, new URL(f, url)] as const);
   });
 

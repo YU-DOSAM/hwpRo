@@ -1,0 +1,1774 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 옆 흐름 표·그림·도형 옆의 글을 고치거나 개체를 옮기면 줄이 개체를 비켜 가게 한다
+
+- 어울림 표·그림·도형 옆의 문단을 고치면 줄이 개체 상자(바깥 여백과 캡션 포함)를 비켜 간다. 종전에는 단 폭으로 다시 나뉘어 글과 개체가 겹쳤다.
+- 뒤 문단이 밀려 개체에 닿거나 벗어나면 그 문단도 다시 나눈다. 문단을 나누거나 합치고, 글자·문단 모양을 바꿀 때도 같다.
+- 개체를 옮기거나 크기를 바꾸면 옆의 글을 새 자리에 맞춰 다시 나눈다.
+- 저장된 줄이 이 계산과 맞는 문단만 다루고, 나머지는 종전 경로에 둔다.
+- 표 옆에서 시작해 표 아래로 이어지는 문단은 뒷줄을 저장된 자리에 놓는다. 종전에는 문단 전체 높이만큼 내려갔다.
+- 한 줄이 표 양쪽으로 갈리면 구간마다 제 자리에 그린다. 첫 줄 아래로 내려 놓은 옆 흐름 표는 세로 거리를 따른다.
+- 한 문단에 옆 흐름 표가 여럿이어도 옆 문단은 한 번만 그린다.
+- 줄 끝에 걸친 글을 지우면 앞줄부터 다시 채운다. 종전에는 지운 자리에서 줄이 짧게 끊긴 채로 남았다.
+---
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+index 24be1059b..b5683c80d 100644
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -1016,6 +1016,7 @@ impl DocumentCore {
+             )));
+         }
+ 
++        let side_wrap = self.watch_side_wrap(sec_idx, para_idx, 0);
+         let mut mods = parse_char_shape_mods(props_json);
+         // border/fill JSON이 있으면 BorderFill 생성/재사용하여 border_fill_id 설정
+         if json_has_border_keys(props_json) {
+@@ -1055,6 +1056,7 @@ impl DocumentCore {
+ 
+         self.document.sections[sec_idx].raw_stream = None;
+         self.rebuild_section(sec_idx);
++        self.rewrap_side_after_format(sec_idx, side_wrap);
+         self.event_log.push(DocumentEvent::CharFormatChanged {
+             section: sec_idx,
+             para: para_idx,
+@@ -1094,6 +1096,7 @@ impl DocumentCore {
+             )));
+         }
+ 
++        let side_wrap = self.watch_side_wrap(sec_idx, para_idx, 0);
+         let styles = resolve_styles_for_document(&self.document, self.dpi);
+         let available_box = {
+             let section = &self.document.sections[sec_idx];
+@@ -1119,6 +1122,7 @@ impl DocumentCore {
+ 
+         self.document.sections[sec_idx].raw_stream = None;
+         self.rebuild_section(sec_idx);
++        self.rewrap_side_after_format(sec_idx, side_wrap);
+         self.event_log.push(DocumentEvent::CharFormatChanged {
+             section: sec_idx,
+             para: para_idx,
+@@ -1435,6 +1439,7 @@ impl DocumentCore {
+             )));
+         }
+ 
++        let side_wrap = self.watch_side_wrap(sec_idx, para_idx, 0);
+         let mut mods = parse_para_shape_mods(props_json);
+ 
+         // 탭 설정 변경 처리: TabDef 생성 → tab_def_id 세팅
+@@ -1495,6 +1500,7 @@ impl DocumentCore {
+ 
+         self.document.sections[sec_idx].raw_stream = None;
+         self.rebuild_section(sec_idx);
++        self.rewrap_side_after_format(sec_idx, side_wrap);
+         self.event_log.push(DocumentEvent::ParaFormatChanged {
+             section: sec_idx,
+             para: para_idx,
+@@ -1530,6 +1536,7 @@ impl DocumentCore {
+             )));
+         }
+ 
++        let side_wrap = self.watch_side_wrap(sec_idx, para_idx, 0);
+         let styles = resolve_styles_for_document(&self.document, self.dpi);
+         let available_box = {
+             let section = &self.document.sections[sec_idx];
+@@ -1554,6 +1561,7 @@ impl DocumentCore {
+ 
+         self.document.sections[sec_idx].raw_stream = None;
+         self.rebuild_section(sec_idx);
++        self.rewrap_side_after_format(sec_idx, side_wrap);
+         self.event_log.push(DocumentEvent::ParaFormatChanged {
+             section: sec_idx,
+             para: para_idx,
+diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
+index be22b03ee..1d5d09a75 100644
+--- a/src/document_core/commands/mod.rs
++++ b/src/document_core/commands/mod.rs
+@@ -8,6 +8,7 @@ mod formatting;
+ mod header_footer_ops;
+ mod html_import;
+ mod object_ops;
++pub(crate) mod side_wrap;
+ // [#3565] 대형 문서 결함을 이분법으로 좁히기 위한 쪽 범위 추출.
+ pub mod page_extract;
+ mod table_ops;
+diff --git a/src/document_core/commands/object_ops/picture.rs b/src/document_core/commands/object_ops/picture.rs
+index 5095e5e4e..b1b0a7bb2 100644
+--- a/src/document_core/commands/object_ops/picture.rs
++++ b/src/document_core/commands/object_ops/picture.rs
+@@ -527,6 +527,7 @@ impl DocumentCore {
+             .resolve_picture_control_ref(section_idx, parent_para_idx, control_idx)
+             .ok()
+             .map(|pic| picture_band_geometry(&pic.common));
++        let side_wrap = self.watch_side_wrap(section_idx, parent_para_idx, 0);
+ 
+         let (
+             caption_created,
+@@ -658,7 +659,9 @@ impl DocumentCore {
+             .resolve_picture_control_ref(section_idx, parent_para_idx, control_idx)
+             .ok()
+             .map(|pic| picture_band_geometry(&pic.common));
+-        if band_geometry_before != band_geometry_after {
++        if band_geometry_before != band_geometry_after
++            && !self.rewrap_side_after_object_change(section_idx, side_wrap)
++        {
+             // 재투영 실패는 이 편집의 실패가 아니다 — 밴드를 만들 수 없는 형상이면
+             // 종전대로 recompose 에 맡긴다.
+             let _ = self.apply_body_edit_through_picture_band(section_idx, parent_para_idx, |_| {});
+@@ -1328,6 +1331,8 @@ impl DocumentCore {
+                 section_idx
+             )));
+         }
++        // [hwpRo] 개체를 지우면 옆에 놓인 글도 다시 나눈다.
++        let side_wrap = self.watch_side_wrap(section_idx, parent_para_idx, 0);
+         let section = &mut self.document.sections[section_idx];
+         if parent_para_idx >= section.paragraphs.len() {
+             return Err(HwpError::RenderError(format!(
+@@ -1416,6 +1421,7 @@ impl DocumentCore {
+         Self::reflow_paragraph_line_segs_after_control_delete(para, &self.styles, self.dpi);
+ 
+         section.raw_stream = None;
++        self.rewrap_side_after_object_change(section_idx, side_wrap);
+         self.recompose_section(section_idx);
+         self.paginate_if_needed();
+ 
+diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
+index 354a416f8..ef086d72b 100644
+--- a/src/document_core/commands/object_ops/shape.rs
++++ b/src/document_core/commands/object_ops/shape.rs
+@@ -10,7 +10,7 @@ use crate::model::paragraph::Paragraph;
+ use crate::model::shape::{Caption, CaptionDirection, CaptionVertAlign, ShapeObject};
+ 
+ impl DocumentCore {
+-    fn shape_caption_ref(shape: &ShapeObject) -> Option<&Caption> {
++    pub(crate) fn shape_caption_ref(shape: &ShapeObject) -> Option<&Caption> {
+         match shape {
+             ShapeObject::Line(s) => s.drawing.caption.as_ref(),
+             ShapeObject::Rectangle(s) => s.drawing.caption.as_ref(),
+@@ -387,6 +387,8 @@ impl DocumentCore {
+     ) -> Result<String, HwpError> {
+         use crate::document_core::helpers::{json_bool, json_i32, json_str};
+ 
++        // [hwpRo] 도형을 옮기거나 크기를 바꾸면 옆에 놓인 글도 다시 나눈다.
++        let side_wrap = self.watch_side_wrap(section_idx, parent_para_idx, 0);
+         let shape = self.resolve_shape_control_mut(section_idx, parent_para_idx, control_idx)?;
+ 
+         // CommonObjAttr 업데이트
+@@ -634,6 +636,7 @@ impl DocumentCore {
+         }
+ 
+         // 리플로우 + 렌더 트리 캐시 무효화
++        self.rewrap_side_after_object_change(section_idx, side_wrap);
+         let section = &mut self.document.sections[section_idx];
+         section.raw_stream = None;
+         self.recompose_section(section_idx);
+@@ -998,6 +1001,8 @@ impl DocumentCore {
+                 section_idx
+             )));
+         }
++        // [hwpRo] 개체를 지우면 옆에 놓인 글도 다시 나눈다.
++        let side_wrap = self.watch_side_wrap(section_idx, parent_para_idx, 0);
+         let section = &mut self.document.sections[section_idx];
+         if parent_para_idx >= section.paragraphs.len() {
+             return Err(HwpError::RenderError(format!(
+@@ -1077,6 +1082,7 @@ impl DocumentCore {
+         Self::reflow_paragraph_line_segs_after_control_delete(para, &self.styles, self.dpi);
+ 
+         section.raw_stream = None;
++        self.rewrap_side_after_object_change(section_idx, side_wrap);
+         self.recompose_section(section_idx);
+         self.paginate_if_needed();
+ 
+diff --git a/src/document_core/commands/side_wrap.rs b/src/document_core/commands/side_wrap.rs
+new file mode 100644
+index 000000000..d2e41acc7
+--- /dev/null
++++ b/src/document_core/commands/side_wrap.rs
+@@ -0,0 +1,627 @@
++// 본문 글을 고칠 때 옆에 글이 흐르는 표·그림·도형을 줄이 비켜 가게 한다
++//! 한/글은 줄이 개체 상자(바깥 여백 포함)에 닿을 때만 그 줄을 좁힌다. 편집한 문단은 다시 나뉘고, 뒤따르는
++//! 문단은 위아래로 밀려 상자에 닿거나 벗어나므로 둘 다 여기서 다룬다.
++//!
++//! 저장된 줄이 이 계산과 맞는 문단만 새로 나눈다. 맞지 않으면 우리가 모르는 규칙이 있는 것이므로 종전 경로에 둔다.
++
++use crate::document_core::DocumentCore;
++use crate::model::control::Control;
++use crate::model::paragraph::{LineSeg, Paragraph};
++use crate::model::shape::{
++    Caption, CaptionDirection, CommonObjAttr, HorzAlign, HorzRelTo, TextFlow, TextWrap, VertAlign,
++    VertRelTo,
++};
++use crate::renderer::composer::{
++    caption_height_px, paragraph_flow_end, recalculate_section_vpos, reflow_line_segs,
++    reflow_line_segs_after_cell_text_edit, reflow_line_segs_beside, ParagraphBox,
++};
++use crate::renderer::layout_frame::{
++    FrameExclusion, FrameExclusionPolicy, MINIMUM_USABLE_INTERVAL_HWP,
++};
++use crate::renderer::page_layout::PageLayoutInfo;
++use crate::renderer::px_to_hwpunit;
++
++/// 저장된 줄과 계산한 줄의 자리가 같다고 보는 차이(HWPUNIT). 한/글은 자리를 4 단위로 맞춘다.
++const ROW_TOLERANCE: i32 = 8;
++
++/// 편집 전에 저장된 줄이 계산과 맞던 문단들.
++pub(crate) struct SideWrapWatch {
++    /// 편집할 문단(개체를 고칠 때는 개체가 놓인 문단)과 그 저장된 줄
++    edited: Option<(usize, Vec<LineSeg>)>,
++    /// 나누거나 합친 문단과 뒤따르는 문단의 편집 뒤 번호
++    paras: Vec<usize>,
++}
++
++/// 옆 흐름 개체가 있는 한 쪽(단)의 치수.
++struct SidePage {
++    /// 이 문단까지 이어지는 쪽(단)의 첫 문단
++    start: usize,
++    /// 옆 흐름 개체를 가진 문단들
++    anchors: Vec<usize>,
++    column_width_px: f64,
++    /// 단 왼쪽 끝을 0 으로 볼 때 가로 기준들의 (시작, 폭)
++    paper_x: (i32, i32),
++    page_x: (i32, i32),
++    column_width: i32,
++    /// 본문 위끝을 0 으로 볼 때 세로 기준들의 (시작, 높이)
++    paper_y: (i32, i32),
++    page_y: (i32, i32),
++}
++
++fn side_object(control: &Control) -> Option<(&CommonObjAttr, Option<&Caption>)> {
++    let (common, caption) = match control {
++        Control::Table(table) => (&table.common, table.caption.as_ref()),
++        Control::Picture(picture) => (&picture.common, picture.caption.as_ref()),
++        Control::Shape(shape) => (shape.common(), DocumentCore::shape_caption_ref(shape)),
++        _ => return None,
++    };
++    (!common.treat_as_char
++        && matches!(
++            common.text_wrap,
++            TextWrap::Square | TextWrap::Tight | TextWrap::Through
++        )
++        && common.width > 0
++        && common.height > 0)
++        .then_some((common, caption))
++}
++
++/// 캡션이 개체 상자에 보태는 (폭, 높이).
++fn caption_extent(caption: Option<&Caption>, dpi: f64) -> (i32, i32) {
++    let Some(caption) = caption.filter(|c| !c.paragraphs.is_empty()) else {
++        return (0, 0);
++    };
++    let gap = i32::from(caption.spacing);
++    match caption.direction {
++        CaptionDirection::Left | CaptionDirection::Right => (caption.width as i32 + gap, 0),
++        CaptionDirection::Top | CaptionDirection::Bottom => {
++            let height = caption_height_px(&Some(caption.clone()), dpi);
++            (0, px_to_hwpunit(height, dpi) + gap)
++        }
++    }
++}
++
++/// 줄들을 (위치, 높이, 구간들)로 묶는다. 개체 양쪽에 글이 있으면 한 줄에 구간이 둘이다.
++fn physical_rows(para: &Paragraph) -> Vec<(i32, i32, Vec<(i32, i32)>)> {
++    let mut rows: Vec<(i32, i32, Vec<(i32, i32)>)> = Vec::new();
++    for seg in &para.line_segs {
++        let span = (seg.column_start, seg.column_start + seg.segment_width);
++        match rows.last_mut() {
++            Some(row) if row.0 == seg.vertical_pos => {
++                row.1 = row.1.max(seg.line_height);
++                row.2.push(span);
++            }
++            _ => rows.push((seg.vertical_pos, seg.line_height, vec![span])),
++        }
++    }
++    rows
++}
++
++/// 줄마다 상자를 비켜 간 자리가 저장된 자리와 같은가.
++fn rows_follow(para: &Paragraph, base: &ParagraphBox, boxes: &[FrameExclusion]) -> bool {
++    let rows = physical_rows(para);
++    !rows.is_empty()
++        && rows.windows(2).all(|pair| pair[0].0 <= pair[1].0)
++        && rows.iter().all(|(top, height, spans)| {
++            let mut frame = base.frame_with(*top, boxes.to_vec());
++            let carved = frame.carve(*height).to_vec();
++            frame.top == *top
++                && carved.len() == spans.len()
++                && carved.iter().zip(spans).all(|(a, b)| {
++                    (a.start - b.0).abs() <= ROW_TOLERANCE && (a.end - b.1).abs() <= ROW_TOLERANCE
++                })
++        })
++}
++
++fn segments_changed(before: &[LineSeg], after: &[LineSeg]) -> bool {
++    let key = |seg: &LineSeg| {
++        (
++            seg.text_start,
++            seg.vertical_pos,
++            seg.line_height,
++            seg.line_spacing,
++            seg.column_start,
++            seg.segment_width,
++        )
++    };
++    !before.iter().map(key).eq(after.iter().map(key))
++}
++
++fn rows_touch(para: &Paragraph, boxes: &[FrameExclusion]) -> bool {
++    para.line_segs.iter().any(|seg| {
++        boxes.iter().any(|b| {
++            b.vertical.start < seg.vertical_pos + seg.line_height
++                && seg.vertical_pos < b.vertical.end
++        })
++    })
++}
++
++impl DocumentCore {
++    /// 문단이 놓인 쪽의 치수와 옆 흐름 개체를 가진 문단들.
++    fn side_page(&self, section_idx: usize, para_idx: usize) -> Option<SidePage> {
++        let section = self.document.sections.get(section_idx)?;
++        let paragraphs = &section.paragraphs;
++        let column_of = |index: usize| {
++            self.para_column_map
++                .get(section_idx)
++                .and_then(|columns| columns.get(index))
++                .copied()
++                .unwrap_or(0) as usize
++        };
++        let top_of = |index: usize| paragraphs[index].line_segs.first().map(|s| s.vertical_pos);
++        let mut start = para_idx;
++        while start > 0
++            && top_of(start - 1)
++                .zip(top_of(start))
++                .is_some_and(|(above, below)| above <= below)
++        {
++            start -= 1;
++        }
++        // 다음 단으로 이어지는 문단은 끝난 단으로 적혀 있으므로 첫 문단의 단을 쓴다
++        let column = column_of(start);
++        let anchors: Vec<usize> = (start..=para_idx)
++            .filter(|&index| {
++                paragraphs[index]
++                    .controls
++                    .iter()
++                    .any(|c| side_object(c).is_some())
++            })
++            .collect();
++        let page_def = &section.section_def.page_def;
++        let column_def = Self::find_column_def_for_paragraph(paragraphs, para_idx);
++        let layout = PageLayoutInfo::from_page_def(page_def, &column_def, self.dpi);
++        let area = layout
++            .column_areas
++            .get(column)
++            .or_else(|| layout.column_areas.first())?;
++        let hu = |px: f64| px_to_hwpunit(px, self.dpi);
++        let body = &layout.body_area;
++        Some(SidePage {
++            start,
++            anchors,
++            column_width_px: area.width,
++            paper_x: (-hu(area.x), hu(layout.page_width)),
++            page_x: (hu(body.x) - hu(area.x), hu(body.width)),
++            column_width: hu(area.width),
++            paper_y: (-hu(body.y), hu(layout.page_height)),
++            page_y: (0, hu(body.height)),
++        })
++    }
++
++    fn side_paragraph_box(&self, page: &SidePage, para: &Paragraph) -> ParagraphBox {
++        ParagraphBox::body_for_style(
++            page.column_width_px,
++            self.styles.para_styles.get(para.para_shape_id as usize),
++            self.dpi,
++        )
++    }
++
++    /// 문단까지 나온 옆 흐름 개체들의 상자. 글이 들어갈 자리를 남기지 않는 개체가 있으면 `None` —
++    /// 그런 표 옆의 문단은 표 아래로 내려가는 별도 규칙을 따른다.
++    fn side_boxes(
++        &self,
++        section_idx: usize,
++        para_idx: usize,
++        page: &SidePage,
++    ) -> Option<Vec<FrameExclusion>> {
++        let paragraphs = &self.document.sections[section_idx].paragraphs;
++        let mut boxes = Vec::new();
++        for &anchor in page.anchors.iter().filter(|&&anchor| anchor <= para_idx) {
++            let para = &paragraphs[anchor];
++            let style = self.styles.para_styles.get(para.para_shape_id as usize);
++            let hu = |px: f64| px_to_hwpunit(px, self.dpi);
++            let margin_left = style.map_or(0, |style| hu(style.margin_left));
++            let spacing_before = style.map_or(0, |style| hu(style.spacing_before));
++            for (control, position) in para.controls.iter().zip(para.control_utf16_positions()) {
++                let Some((common, caption)) = side_object(control) else {
++                    continue;
++                };
++                let (extra_width, extra_height) = caption_extent(caption, self.dpi);
++                let width = common.width as i32
++                    + extra_width
++                    + i32::from(common.margin.left)
++                    + i32::from(common.margin.right);
++                let height = common.height as i32
++                    + extra_height
++                    + i32::from(common.margin.top)
++                    + i32::from(common.margin.bottom);
++                let (dx, dy) = (
++                    common.horizontal_offset as i32,
++                    common.vertical_offset as i32,
++                );
++                let (x0, base_width) = match common.horz_rel_to {
++                    HorzRelTo::Paper => page.paper_x,
++                    HorzRelTo::Page => page.page_x,
++                    HorzRelTo::Column => (0, page.column_width),
++                    HorzRelTo::Para => (margin_left, page.column_width - margin_left),
++                };
++                let left = match common.horz_align {
++                    HorzAlign::Left | HorzAlign::Inside => x0 + dx,
++                    HorzAlign::Center => x0 + (base_width - width) / 2 + dx,
++                    HorzAlign::Right | HorzAlign::Outside => x0 + base_width - width - dx,
++                };
++                let top = match common.vert_rel_to {
++                    // 개체는 자기가 놓인 줄에서부터 잰다. 첫 줄이면 문단 위 간격이 붙기 전 자리부터다.
++                    VertRelTo::Para => {
++                        let row = para
++                            .line_segs
++                            .iter()
++                            .rposition(|seg| seg.text_start <= position)
++                            .unwrap_or(0);
++                        let row_top = para.line_segs.get(row)?.vertical_pos;
++                        let above = if row == 0 && row_top >= spacing_before {
++                            spacing_before
++                        } else {
++                            0
++                        };
++                        row_top - above + dy.max(0)
++                    }
++                    VertRelTo::Paper | VertRelTo::Page => {
++                        let (y0, base_height) = if common.vert_rel_to == VertRelTo::Paper {
++                            page.paper_y
++                        } else {
++                            page.page_y
++                        };
++                        match common.vert_align {
++                            VertAlign::Top | VertAlign::Inside => y0 + dy,
++                            VertAlign::Center => y0 + (base_height - height) / 2 + dy,
++                            VertAlign::Bottom | VertAlign::Outside => {
++                                y0 + base_height - height - dy
++                            }
++                        }
++                    }
++                };
++                boxes.push(FrameExclusion {
++                    horizontal: left..left + width,
++                    vertical: top..top + height,
++                    policy: match common.text_flow {
++                        TextFlow::BothSides => FrameExclusionPolicy::BothSides,
++                        TextFlow::LargestOnly => FrameExclusionPolicy::LargestSide,
++                        TextFlow::LeftOnly => FrameExclusionPolicy::LeftSide,
++                        TextFlow::RightOnly => FrameExclusionPolicy::RightSide,
++                    },
++                });
++            }
++        }
++        let base = self
++            .side_paragraph_box(page, &paragraphs[para_idx])
++            .effective();
++        let roomy = |b: &FrameExclusion| {
++            let left = b.horizontal.start - base.start;
++            let right = base.end - b.horizontal.end;
++            match b.policy {
++                FrameExclusionPolicy::LeftSide => left >= MINIMUM_USABLE_INTERVAL_HWP,
++                FrameExclusionPolicy::RightSide => right >= MINIMUM_USABLE_INTERVAL_HWP,
++                _ => left.max(right) >= MINIMUM_USABLE_INTERVAL_HWP,
++            }
++        };
++        // 이 문단보다 위에서 끝난 개체는 줄에 닿지 않는다
++        let top = paragraphs[para_idx].line_segs.first()?.vertical_pos;
++        boxes.retain(|b| roomy(b) || b.vertical.end > top);
++        boxes.iter().all(roomy).then_some(boxes)
++    }
++
++    /// 저장된 줄이 상자 계산과 맞으면 그 상자들을 낸다.
++    fn followed_side_boxes(
++        &self,
++        section_idx: usize,
++        para_idx: usize,
++        paragraph_box: &ParagraphBox,
++    ) -> Option<Vec<FrameExclusion>> {
++        let page = self
++            .side_page(section_idx, para_idx)
++            .filter(|page| !page.anchors.is_empty())?;
++        let boxes = self.side_boxes(section_idx, para_idx, &page)?;
++        let para = &self.document.sections[section_idx].paragraphs[para_idx];
++        rows_follow(para, paragraph_box, &boxes).then_some(boxes)
++    }
++
++    /// 이 문단의 편집을 여기서 맡을 수 있는가. 맡을 수 있으면 그림 하나만 다루는 종전 경로로 보내지 않는다.
++    pub(crate) fn side_wrap_owns_edit(&self, section_idx: usize, para_idx: usize) -> bool {
++        self.side_page(section_idx, para_idx).is_some_and(|page| {
++            let para = &self.document.sections[section_idx].paragraphs[para_idx];
++            let paragraph_box = self.side_paragraph_box(&page, para);
++            self.followed_side_boxes(section_idx, para_idx, &paragraph_box)
++                .is_some()
++        })
++    }
++
++    /// 본문 문단의 줄을 다시 나눈다. `edit_char_offset` 이 있으면 고친 줄보다 앞의 저장된 줄은 그대로 둔다.
++    pub(crate) fn reflow_body_beside_objects(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        paragraph_box: ParagraphBox,
++        edit_char_offset: Option<usize>,
++    ) {
++        let boxes = self.followed_side_boxes(section_idx, para_idx, &paragraph_box);
++        let para = &mut self.document.sections[section_idx].paragraphs[para_idx];
++        let before = boxes.is_some().then(|| para.clone());
++        match edit_char_offset {
++            Some(offset) => {
++                reflow_line_segs_after_cell_text_edit(
++                    para,
++                    paragraph_box.clone(),
++                    &self.styles,
++                    self.dpi,
++                    offset,
++                );
++            }
++            None => reflow_line_segs(para, paragraph_box.clone(), &self.styles, self.dpi),
++        }
++        let (Some(boxes), Some(mut before)) = (boxes, before) else {
++            return;
++        };
++        if (rows_touch(&before, &boxes) || rows_touch(para, &boxes))
++            && reflow_line_segs_beside(
++                &mut before,
++                paragraph_box,
++                &self.styles,
++                self.dpi,
++                edit_char_offset,
++                &boxes,
++            )
++        {
++            para.replace_line_segs(before.line_segs);
++        }
++    }
++
++    /// 편집하기 전에 부른다. `last_edited` 까지가 고칠 문단이고, 뒤따르는 문단은 편집 뒤 번호가 `shift` 만큼
++    /// 바뀐다. 1 이면 `last_edited` 가 둘로 나뉘고, 음수면 그만큼 앞의 문단에 합쳐진다. 나누거나 합친 문단은
++    /// 줄이 치수만 남고 단 폭으로 다시 나뉘므로 함께 적어 둔다.
++    pub(crate) fn watch_side_wrap(
++        &self,
++        section_idx: usize,
++        last_edited: usize,
++        shift: isize,
++    ) -> Option<SideWrapWatch> {
++        let paragraphs = &self.document.sections.get(section_idx)?.paragraphs;
++        let top_of = |index: usize| paragraphs[index].line_segs.first().map(|s| s.vertical_pos);
++        paragraphs.get(last_edited)?;
++        let mut last = last_edited;
++        while last + 1 < paragraphs.len()
++            && top_of(last)
++                .zip(top_of(last + 1))
++                .is_some_and(|(above, below)| above <= below)
++        {
++            last += 1;
++        }
++        let page = self.side_page(section_idx, last)?;
++        if page.start > last_edited || page.anchors.is_empty() {
++            return None;
++        }
++        let follows = |index: usize| {
++            index >= page.start
++                && self
++                    .side_boxes(section_idx, index, &page)
++                    .is_some_and(|boxes| {
++                        let para = &paragraphs[index];
++                        rows_follow(para, &self.side_paragraph_box(&page, para), &boxes)
++                    })
++        };
++        let edited_follows = follows(last_edited);
++        let mut paras: Vec<usize> = Vec::new();
++        let first_edited = last_edited.saturating_add_signed(shift.min(0));
++        if shift != 0 && edited_follows && follows(first_edited) {
++            paras.extend(first_edited..=first_edited.saturating_add_signed(shift.max(0)));
++        }
++        paras.extend(
++            (last_edited + 1..=last)
++                .filter(|&index| follows(index))
++                .map(|index| index.saturating_add_signed(shift)),
++        );
++        let edited =
++            edited_follows.then(|| (last_edited, paragraphs[last_edited].line_segs.clone()));
++        Some(SideWrapWatch { edited, paras })
++    }
++
++    /// 글자·문단 모양을 바꾼 뒤에 부른다. 서식 경로는 줄을 비우고 단 폭으로 다시 나누므로, 편집한 문단부터
++    /// 원래 자리에서 상자를 비켜 가게 다시 나눈다.
++    pub(crate) fn rewrap_side_after_format(
++        &mut self,
++        section_idx: usize,
++        watch: Option<SideWrapWatch>,
++    ) {
++        let Some(mut watch) = watch else {
++            return;
++        };
++        let Some((para_idx, stored)) = watch.edited.take() else {
++            return;
++        };
++        let para = &mut self.document.sections[section_idx].paragraphs[para_idx];
++        if !segments_changed(&stored, &para.line_segs) {
++            return;
++        }
++        let plain = std::mem::replace(&mut para.line_segs, stored);
++        if !self.rewrap_side_paragraph(section_idx, para_idx) {
++            self.document.sections[section_idx].paragraphs[para_idx].replace_line_segs(plain);
++            return;
++        }
++        self.rewrap_side_followers(section_idx, Some(watch));
++        self.paginate_if_needed();
++    }
++
++    /// 개체를 옮기거나 크기를 바꾸거나 지운 뒤에 부른다. 개체가 놓인 문단의 줄이 상자 계산과 맞았으면 그 문단부터 새
++    /// 상자에 맞게 다시 나눈다. 맞지 않던 문단이면 `false`.
++    pub(crate) fn rewrap_side_after_object_change(
++        &mut self,
++        section_idx: usize,
++        watch: Option<SideWrapWatch>,
++    ) -> bool {
++        let Some(mut watch) = watch else {
++            return false;
++        };
++        let Some((host, stored)) = watch.edited.take() else {
++            return false;
++        };
++        let para = &mut self.document.sections[section_idx].paragraphs[host];
++        if segments_changed(&stored, &para.line_segs) {
++            // 개체를 지우는 경로는 줄의 치수와 자리를 새로 만든다. 원래 자리에서 다시 나눈다.
++            if let Some(first) = para.line_segs.first_mut() {
++                first.vertical_pos = stored[0].vertical_pos;
++            }
++            self.rewrap_side_paragraph(section_idx, host);
++        }
++        watch.paras.insert(0, host);
++        self.rewrap_side_followers(section_idx, Some(watch));
++        true
++    }
++
++    /// 한 문단을 지금 자리에서 상자를 비켜 가게 다시 나누고, 뒤 문단의 자리를 다시 잡는다.
++    fn rewrap_side_paragraph(&mut self, section_idx: usize, para_idx: usize) -> bool {
++        let Some(page) = self.side_page(section_idx, para_idx) else {
++            return false;
++        };
++        let Some(mut boxes) = self.side_boxes(section_idx, para_idx, &page) else {
++            return false;
++        };
++        let para = &self.document.sections[section_idx].paragraphs[para_idx];
++        let paragraph_box = self.side_paragraph_box(&page, para);
++        let stored_end = paragraph_flow_end(para);
++        // 이 문단에 놓인 개체는 제 글자가 있는 줄을 따라 움직인다. 줄이 바뀌어 상자가 옮겨 가면 다시 나눈다.
++        for _ in 0..3 {
++            let para = &mut self.document.sections[section_idx].paragraphs[para_idx];
++            if boxes.is_empty() {
++                // 개체를 지웠거나 글자처럼 놓았으면 비켜 갈 것이 없다
++                reflow_line_segs(para, paragraph_box.clone(), &self.styles, self.dpi);
++            } else if !reflow_line_segs_beside(
++                para,
++                paragraph_box.clone(),
++                &self.styles,
++                self.dpi,
++                None,
++                &boxes,
++            ) {
++                return false;
++            }
++            match self.side_boxes(section_idx, para_idx, &page) {
++                Some(moved) if moved != boxes => boxes = moved,
++                _ => break,
++            }
++        }
++        let hwp3_layout = self.document.layout_profile().hwp3_layout();
++        recalculate_section_vpos(
++            &mut self.document.sections[section_idx].paragraphs,
++            para_idx,
++            None,
++            stored_end,
++            &self.styles,
++            self.dpi,
++            hwp3_layout,
++        );
++        self.recompose_paragraph(section_idx, para_idx);
++        true
++    }
++
++    /// 편집한 문단의 자리를 다시 잡은 뒤에 부른다. 밀려서 상자에 닿거나 벗어난 문단을 다시 나눈다.
++    pub(crate) fn rewrap_side_followers(
++        &mut self,
++        section_idx: usize,
++        watch: Option<SideWrapWatch>,
++    ) {
++        for para_idx in watch.into_iter().flat_map(|watch| watch.paras) {
++            let Some(para) = self.document.sections[section_idx].paragraphs.get(para_idx) else {
++                break;
++            };
++            let settled = self.side_page(section_idx, para_idx).is_none_or(|page| {
++                self.side_boxes(section_idx, para_idx, &page)
++                    .is_none_or(|boxes| {
++                        rows_follow(para, &self.side_paragraph_box(&page, para), &boxes)
++                    })
++            });
++            if !settled {
++                self.rewrap_side_paragraph(section_idx, para_idx);
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// 폭 48188 인 단의 오른쪽에 도형이 있고, 8번 문단부터 그 왼쪽(폭 29138)에 놓인다.
++    fn document() -> DocumentCore {
++        let path = concat!(
++            env!("CARGO_MANIFEST_DIR"),
++            "/samples/issue5809/156518601_p1_square_host.hwpx"
++        );
++        DocumentCore::from_bytes(&std::fs::read(path).unwrap()).unwrap()
++    }
++
++    /// 문단들의 줄 (위치, 폭)
++    fn rows(core: &DocumentCore, paras: std::ops::Range<usize>) -> Vec<Vec<(i32, i32)>> {
++        core.document.sections[0].paragraphs[paras]
++            .iter()
++            .map(|para| {
++                para.line_segs
++                    .iter()
++                    .map(|seg| (seg.vertical_pos, seg.segment_width))
++                    .collect()
++            })
++            .collect()
++    }
++
++    #[test]
++    fn edited_and_pushed_paragraphs_keep_clear_of_the_object() {
++        let mut core = document();
++        let before = rows(&core, 7..13);
++        let text = "가나다 라마바 사아자 ".repeat(8);
++        core.insert_text_native(0, 8, 45, &text).unwrap();
++        // 한/글 2024 에서 같은 글을 넣은 결과. 도형과 캡션은 57681 에서 끝난다.
++        let narrow = |tops: &[i32]| tops.iter().map(|top| (*top, 29138)).collect::<Vec<_>>();
++        assert_eq!(
++            rows(&core, 8..11),
++            vec![
++                narrow(&[39389, 41629, 43869, 46109, 48349, 50589, 52829, 55069]),
++                narrow(&[57609]),
++                vec![(60149, 48188), (62389, 48188), (64629, 48188)],
++            ]
++        );
++        core.delete_text_native(0, 8, 45, text.chars().count())
++            .unwrap();
++        assert_eq!(rows(&core, 7..13), before);
++    }
++
++    #[test]
++    fn moving_the_object_rewraps_the_text_beside_it() {
++        let mut core = document();
++        let before = rows(&core, 7..13);
++        let props = |offset: i32| format!("{{\"horzOffset\":{offset}}}");
++        let control = core.document.sections[0].paragraphs[7]
++            .controls
++            .iter()
++            .position(|control| side_object(control).is_some())
++            .unwrap();
++        core.set_shape_properties_native(0, 7, control, &props(10000))
++            .unwrap();
++        // 도형 왼쪽 10000 과 오른쪽 나머지로 갈린다
++        let moved = rows(&core, 7..9);
++        assert_eq!(moved[0], before[0]);
++        assert_eq!(moved[1][..2], [(39389, 10000), (39389, 48188 - 29618)]);
++        core.set_shape_properties_native(0, 7, control, &props(29138))
++            .unwrap();
++        assert_eq!(rows(&core, 7..13), before);
++        // 지우면 단 폭으로 돌아온다
++        core.delete_shape_control_native(0, 7, control).unwrap();
++        let removed = rows(&core, 7..13);
++        assert_eq!(removed[0], before[0]);
++        assert!(removed.iter().flatten().all(|row| row.1 == 48188));
++        let tops: Vec<i32> = removed.iter().flatten().map(|row| row.0).collect();
++        assert!(tops.windows(2).all(|pair| pair[0] < pair[1]));
++    }
++
++    #[test]
++    fn split_and_merged_paragraphs_keep_clear_of_the_object() {
++        let mut core = document();
++        core.split_paragraph_native(0, 8, 45, None).unwrap();
++        assert_eq!(
++            rows(&core, 8..10),
++            vec![
++                vec![(39389, 29138), (41629, 29138)],
++                vec![(44169, 29138), (46409, 29138)]
++            ]
++        );
++        core.merge_paragraph_native(0, 9).unwrap();
++        assert_eq!(rows(&core, 7..13), rows(&document(), 7..13));
++    }
++}
+diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
+index a1dcaeabe..72f3fa1ae 100644
+--- a/src/document_core/commands/table_ops.rs
++++ b/src/document_core/commands/table_ops.rs
+@@ -2689,6 +2689,8 @@ impl DocumentCore {
+         delta_h: i32,
+         delta_v: i32,
+     ) -> Result<String, HwpError> {
++        // [hwpRo] 표를 옮기거나 크기를 바꾸면 옆에 놓인 글도 다시 나눈다.
++        let side_wrap = self.watch_side_wrap(section_idx, parent_para_idx, 0);
+         let table = self.get_table_mut(section_idx, parent_para_idx, control_idx)?;
+ 
+         let is_treat_as_char = (table.attr & 0x01) != 0;
+@@ -2773,6 +2775,9 @@ impl DocumentCore {
+         }
+ 
+         self.document.sections[section_idx].raw_stream = None;
++        if !is_treat_as_char {
++            self.rewrap_side_after_object_change(section_idx, side_wrap);
++        }
+         self.recompose_section(section_idx);
+         self.paginate_if_needed();
+ 
+@@ -2999,7 +3004,12 @@ impl DocumentCore {
+         json: &str,
+     ) -> Result<String, HwpError> {
+         let path = path_from_flat(parent_para_idx, control_idx);
+-        self.set_table_properties_at_path(section_idx, &path, json)
++        let side_wrap = self.watch_side_wrap(section_idx, parent_para_idx, 0);
++        let result = self.set_table_properties_at_path(section_idx, &path, json)?;
++        if self.rewrap_side_after_object_change(section_idx, side_wrap) {
++            self.paginate_if_needed();
++        }
++        Ok(result)
+     }
+ 
+     /// [hwpRo] 문서 경로(최상위 표면 [문단, 표], 중첩 표면 칸을 거친 경로)로 가리킨 표의 속성을 수정한다
+@@ -3641,6 +3651,8 @@ impl DocumentCore {
+                 section_idx
+             )));
+         }
++        // [hwpRo] 개체를 지우면 옆에 놓인 글도 다시 나눈다.
++        let side_wrap = self.watch_side_wrap(section_idx, parent_para_idx, 0);
+         {
+             let section = &mut self.document.sections[section_idx];
+             if parent_para_idx >= section.paragraphs.len() {
+@@ -3749,6 +3761,7 @@ impl DocumentCore {
+             self.dpi,
+             doc_hwp3_layout,
+         );
++        self.rewrap_side_after_object_change(section_idx, side_wrap);
+         self.recompose_section(section_idx);
+         self.paginate_if_needed();
+ 
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+index cf22c04e0..a70d38d8f 100644
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -1261,6 +1261,7 @@ impl DocumentCore {
+         let stored_end_for_reset = crate::renderer::composer::paragraph_flow_end(
+             &self.document.sections[section_idx].paragraphs[para_idx],
+         );
++        let side_wrap = self.watch_side_wrap(section_idx, para_idx, 0);
+         self.document.sections[section_idx].raw_stream = None;
+ 
+         let deleted_count = if delete_count > 0 {
+@@ -1309,6 +1310,7 @@ impl DocumentCore {
+             doc_hwp3_layout,
+         );
+         self.recompose_paragraph(section_idx, para_idx);
++        self.rewrap_side_followers(section_idx, side_wrap);
+ 
+         let flow_after = body_paragraph_flow_signature(
+             &self.document.sections[section_idx].paragraphs[para_idx],
+@@ -1490,11 +1492,13 @@ impl DocumentCore {
+                 rebuild_char_offsets(para);
+             }
+         };
+-        let picture_band_applied =
+-            self.apply_body_edit_through_picture_band(section_idx, para_idx, &apply_insert)?;
++        // [hwpRo] 저장된 줄이 옆 흐름 상자 계산과 맞는 문단은 `side_wrap` 이 맡는다.
++        let picture_band_applied = !self.side_wrap_owns_edit(section_idx, para_idx)
++            && self.apply_body_edit_through_picture_band(section_idx, para_idx, &apply_insert)?;
+ 
+         if !picture_band_applied {
+             // 편집 시 raw 스트림 무효화 (재직렬화 유도)
++            let side_wrap = self.watch_side_wrap(section_idx, para_idx, 0);
+             self.document.sections[section_idx].raw_stream = None;
+             let para = &mut self.document.sections[section_idx].paragraphs[para_idx];
+             apply_insert(para);
+@@ -1524,6 +1528,7 @@ impl DocumentCore {
+                 doc_hwp3_layout,
+             );
+             self.recompose_paragraph(section_idx, para_idx);
++            self.rewrap_side_followers(section_idx, side_wrap);
+             self.paginate_if_needed();
+ 
+             for _ in 0..2 {
+@@ -1617,11 +1622,13 @@ impl DocumentCore {
+         let apply_delete = |para: &mut Paragraph| {
+             para.delete_text_at(char_offset, count);
+         };
+-        let picture_band_applied =
+-            self.apply_body_edit_through_picture_band(section_idx, para_idx, &apply_delete)?;
++        // [hwpRo] 저장된 줄이 옆 흐름 상자 계산과 맞는 문단은 `side_wrap` 이 맡는다.
++        let picture_band_applied = !self.side_wrap_owns_edit(section_idx, para_idx)
++            && self.apply_body_edit_through_picture_band(section_idx, para_idx, &apply_delete)?;
+ 
+         if !picture_band_applied {
+             // 편집 시 raw 스트림 무효화 (재직렬화 유도)
++            let side_wrap = self.watch_side_wrap(section_idx, para_idx, 0);
+             self.document.sections[section_idx].raw_stream = None;
+             apply_delete(&mut self.document.sections[section_idx].paragraphs[para_idx]);
+ 
+@@ -1649,6 +1656,7 @@ impl DocumentCore {
+                 doc_hwp3_layout,
+             );
+             self.recompose_paragraph(section_idx, para_idx);
++            self.rewrap_side_followers(section_idx, side_wrap);
+             self.paginate_if_needed();
+ 
+             for _ in 0..2 {
+@@ -1740,12 +1748,12 @@ impl DocumentCore {
+         let para = &section.paragraphs[para_idx];
+         let stored = para.line_segs.clone();
+         let para_style = self.styles.para_styles.get(para.para_shape_id as usize);
+-        crate::renderer::composer::reflow_line_segs_after_cell_text_edit(
+-            &mut self.document.sections[section_idx].paragraphs[para_idx],
+-            ParagraphBox::body_for_style(col_area.width, para_style, self.dpi),
+-            &self.styles,
+-            self.dpi,
+-            edit_char_offset,
++        let paragraph_box = ParagraphBox::body_for_style(col_area.width, para_style, self.dpi);
++        self.reflow_body_beside_objects(
++            section_idx,
++            para_idx,
++            paragraph_box,
++            Some(edit_char_offset),
+         );
+         // [hwpRo] 쪽(단)을 넘던 문단: 저장 줄의 세로 위치가 줄 i 에서 되돌아가면 거기서 새 쪽이 시작한다.
+         // 다시 나눈 줄은 위치를 이어 붙여 그 표시를 지우므로, 앞줄 자리가 그대로면 되살린다.
+@@ -1787,12 +1795,8 @@ impl DocumentCore {
+         let para_style = self.styles.para_styles.get(para.para_shape_id as usize);
+         // 본문: 열 상자를 그대로 넘긴다. 이 자리가 대화형 편집의 관문이고,
+         // 종전에 두 끝점을 버려 `column_start=0` 을 발행했던 지점이다.
+-        reflow_line_segs(
+-            &mut self.document.sections[section_idx].paragraphs[para_idx],
+-            ParagraphBox::body_for_style(col_area.width, para_style, self.dpi),
+-            &self.styles,
+-            self.dpi,
+-        );
++        let paragraph_box = ParagraphBox::body_for_style(col_area.width, para_style, self.dpi);
++        self.reflow_body_beside_objects(section_idx, para_idx, paragraph_box, None);
+     }
+ 
+     /// 표 셀 내부 문단에 텍스트 삽입 (네이티브)
+@@ -3408,6 +3412,8 @@ impl DocumentCore {
+             )))
+         } else {
+             // ─── 본문 deleteRange ───
++            let removed = (end_para - start_para) as isize;
++            let side_wrap = self.watch_side_wrap(section_idx, end_para, -removed);
+             if start_para == end_para {
+                 // 같은 문단 내 삭제
+                 let count = end_offset - start_offset;
+@@ -3483,6 +3489,7 @@ impl DocumentCore {
+                 self.recompose_paragraph(section_idx, start_para);
+             }
+ 
++            self.rewrap_side_followers(section_idx, side_wrap);
+             // 재페이지네이션
+             self.paginate_if_needed();
+ 
+@@ -3747,6 +3754,7 @@ impl DocumentCore {
+         // 편집 시 raw 스트림 무효화 (재직렬화 유도)
+         self.document.sections[section_idx].raw_stream = None;
+ 
++        let side_wrap = self.watch_side_wrap(section_idx, para_idx, 1);
+         // 문단 분리
+         let mut new_para =
+             self.document.sections[section_idx].paragraphs[para_idx].split_at(char_offset);
+@@ -3793,6 +3801,7 @@ impl DocumentCore {
+         );
+         self.recompose_paragraph(section_idx, para_idx);
+         self.insert_composed_paragraph(section_idx, new_para_idx);
++        self.rewrap_side_followers(section_idx, side_wrap);
+         self.paginate_if_needed();
+ 
+         for _ in 0..2 {
+@@ -4114,6 +4123,7 @@ impl DocumentCore {
+                 && square_ole_wrap_chain_for_enter(paragraphs, prev_idx).is_some()
+         };
+ 
++        let side_wrap = self.watch_side_wrap(section_idx, para_idx, -1);
+         // 현재 문단을 이전 문단에 병합
+         let current_para = self.document.sections[section_idx]
+             .paragraphs
+@@ -4173,6 +4183,7 @@ impl DocumentCore {
+         );
+         self.remove_composed_paragraph(section_idx, para_idx);
+         self.recompose_paragraph(section_idx, prev_idx);
++        self.rewrap_side_followers(section_idx, side_wrap);
+         self.paginate_if_needed();
+ 
+         for _ in 0..2 {
+@@ -7917,8 +7928,12 @@ mod tests {
+             hwp3_layout,
+         );
+ 
+-        core.insert_text_native(0, INTERIOR, 0, &insertion)
+-            .expect("Picture-owned paragraph insert succeeds");
++        // [hwpRo] `insert_text_native` 는 이 문단을 `side_wrap` 으로 보내므로 띠 경로를 바로 부른다.
++        assert!(core
++            .apply_body_edit_through_picture_band(0, INTERIOR, |paragraph| {
++                paragraph.insert_text_at(0, &insertion);
++            })
++            .expect("Picture-owned paragraph insert succeeds"));
+         assert_eq!(
+             core.document.sections[0].paragraphs[INTERIOR].text,
+             format!("{}{}", insertion, original_text),
+@@ -7984,8 +7999,11 @@ mod tests {
+             hwp3_layout,
+         );
+ 
+-        core.delete_text_native(0, INTERIOR, 0, insertion.chars().count())
+-            .expect("Picture-owned paragraph delete succeeds");
++        assert!(core
++            .apply_body_edit_through_picture_band(0, INTERIOR, |paragraph| {
++                paragraph.delete_text_at(0, insertion.chars().count());
++            })
++            .expect("Picture-owned paragraph delete succeeds"));
+         assert_eq!(
+             core.document.sections[0].paragraphs[INTERIOR].text, original_text,
+             "delete restores the edited paragraph text"
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+index 97ccb8dd0..a64812207 100644
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -3555,7 +3555,8 @@ pub mod lineseg_compare;
+ pub(crate) use line_breaking::{
+     is_line_end_forbidden, is_line_start_forbidden, layout_picture_band, paragraph_flow_end,
+     recalculate_section_vpos, reflow_line_segs, reflow_line_segs_after_cell_split,
+-    reflow_line_segs_after_cell_text_edit, tokenize_paragraph, BreakToken, StoredRowMissPolicy,
++    reflow_line_segs_after_cell_text_edit, reflow_line_segs_beside, tokenize_paragraph, BreakToken,
++    StoredRowMissPolicy,
+ };
+ 
+ #[cfg(test)]
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index 94fc06865..a5629a98b 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -11,10 +11,10 @@ use crate::renderer::layout::{
+     continues_jamo_cluster, estimate_text_width, estimate_text_width_unrounded, hancom_regenerated_space_width,
+     is_cjk_char, line_font_size, resolved_letter_spacing, resolved_to_text_style, trailing_letter_spacing,
+ };
+-use crate::renderer::layout_frame::{FrameRowMetrics, LayoutFrame, ParagraphBox, RowSegment};
+-use crate::renderer::style_resolver::{
+-    detect_lang_category, script_font_slot, ResolvedStyleSet,
++use crate::renderer::layout_frame::{
++    FrameExclusion, FrameRowMetrics, LayoutFrame, ParagraphBox, RowSegment,
+ };
++use crate::renderer::style_resolver::{detect_lang_category, script_font_slot, ResolvedStyleSet};
+ use crate::renderer::{hwpunit_to_px, px_to_hwpunit};
+ use std::ops::Range;
+ 
+@@ -2553,6 +2553,14 @@ fn supports_picture_band_frame_controls(para: &Paragraph) -> bool {
+     non_tac_pictures <= 1
+ }
+ 
++/// [hwpRo] 옆 흐름 개체를 비켜 가며 채울 수 있는 문단인가. 글자처럼 놓이지 않는 개체는 줄 폭을 쓰지
++/// 않으므로 상자로만 다룬다. 글자처럼 놓인 표는 줄을 나누는 규칙이 따로 있어 받지 않는다.
++fn supports_side_wrap_controls(para: &Paragraph) -> bool {
++    para.controls.iter().all(|control| {
++        !matches!(control, Control::Table(_)) || inline_control_size_hwp(control).is_none()
++    })
++}
++
+ /// 본문 뒤 남은 폭에 놓이지 않는 inline control은 별도 physical line을 가진다.
+ ///
+ /// 종전 cell reflow는 text token만 줄바꿈한 뒤 첫 LineSeg를 표 높이만큼 키웠다.
+@@ -2715,7 +2723,7 @@ pub(crate) fn layout_paragraph_in_frame(
+     styles: &ResolvedStyleSet,
+     dpi: f64,
+ ) -> Option<Vec<LineSeg>> {
+-    layout_paragraph_in_frame_impl(para, frame, styles, dpi, true)
++    layout_paragraph_in_frame_impl(para, frame, styles, dpi, true, false, None)
+ }
+ 
+ fn layout_paragraph_in_frame_impl(
+@@ -2724,10 +2732,17 @@ fn layout_paragraph_in_frame_impl(
+     styles: &ResolvedStyleSet,
+     dpi: f64,
+     allow_kerning: bool,
++    // [hwpRo] 옆 흐름 개체의 상자를 호출자가 모두 넘겼는가
++    side_wrap: bool,
++    // [hwpRo] 앞줄을 남기고 이어서 채울 (글자, 토큰) 자리
++    resume: Option<(usize, usize)>,
+ ) -> Option<Vec<LineSeg>> {
+     // [#6102] 폭-중립 자리차지 표 host 도 fill 대상 — 표는 줄 폭을 소비하지
+     // 않으므로(자기 레이아웃 소유자가 따로 배치) 텍스트만 재래핑하면 된다.
+-    if !supports_picture_band_frame_controls(para) && !supports_cached_body_frame_controls(para) {
++    if !side_wrap
++        && !supports_picture_band_frame_controls(para)
++        && !supports_cached_body_frame_controls(para)
++    {
+         return None;
+     }
+ 
+@@ -2848,7 +2863,9 @@ fn layout_paragraph_in_frame_impl(
+         .unwrap_or(LineSeg::TAG_IMPLEMENTATION_PROPERTY);
+     let first_row = frame.row_count();
+     let frame_checkpoint = frame.clone();
+-    let mut cursor = FillCursor::new(0, true);
++    let (resume_char, resume_token) = resume.unwrap_or((0, 0));
++    let tokens = &tokens[resume_token..];
++    let mut cursor = FillCursor::new(resume_char, resume.is_none());
+ 
+     let result = (|| {
+         while !cursor.finished {
+@@ -2889,13 +2906,14 @@ fn layout_paragraph_in_frame_impl(
+                     .then_some(terminal_inline_metrics)
+                     .flatten();
+                 let mut row_terminated = false;
++                let mut paragraph_ended = false;
+                 for interval in intervals {
+                     let available_width_px = crate::renderer::hwpunit_to_px(
+                         interval.end.saturating_sub(interval.start),
+                         dpi,
+                     );
+                     let filled = fill_one_interval(
+-                        &tokens,
++                        tokens,
+                         &text_chars,
+                         available_width_px,
+                         indent_px,
+@@ -2931,7 +2949,10 @@ fn layout_paragraph_in_frame_impl(
+                             _ => Some((control.height_hwp, control.baseline_distance_hwp)),
+                         };
+                     }
+-                    let text_start = if frame.row_count() == first_row && segments.is_empty() {
++                    let text_start = if resume.is_none()
++                        && frame.row_count() == first_row
++                        && segments.is_empty()
++                    {
+                         0
+                     } else {
+                         char_index_to_utf16_offset(para, line.start_idx)
+@@ -2941,6 +2962,7 @@ fn layout_paragraph_in_frame_impl(
+ 
+                     if filled.termination != FillTermination::IntervalFull {
+                         row_terminated = true;
++                        paragraph_ended = filled.termination == FillTermination::ParagraphEnd;
+                         break;
+                     }
+                 }
+@@ -2967,10 +2989,22 @@ fn layout_paragraph_in_frame_impl(
+                 }
+ 
+                 if row_terminated && segments.len() < frame.current_intervals.len() {
+-                    let text_start = segments
++                    let mut text_start = segments
+                         .last()
+                         .map(|segment| segment.text_range.end)
+                         .unwrap_or(0);
++                    if side_wrap && paragraph_ended {
++                        // 한/글은 글이 끝난 뒤의 빈 구간을 문단 끝 표시 다음 자리로 적는다.
++                        if para.text.is_empty() {
++                            let slots = para
++                                .controls
++                                .iter()
++                                .filter(|control| control.occupies_ctrl_char_slot())
++                                .count();
++                            text_start = slots as u32 * CTRL_CHAR_CODE_UNITS;
++                        }
++                        text_start += 1;
++                    }
+                     for interval in frame.current_intervals[segments.len()..].iter().cloned() {
+                         segments.push(RowSegment::new(
+                             text_start..text_start,
+@@ -2999,7 +3033,7 @@ fn layout_paragraph_in_frame_impl(
+     if kerning_failed {
+         // 한 boundary라도 예산/범위 검증에 실패하면 일부 K1 row를 게시하지
+         // 않고 문단 전체를 원래 scalar transaction으로 다시 실행한다.
+-        return layout_paragraph_in_frame_impl(para, frame, styles, dpi, false);
++        return layout_paragraph_in_frame_impl(para, frame, styles, dpi, false, side_wrap, resume);
+     }
+     result
+ }
+@@ -3521,7 +3555,7 @@ pub(crate) fn reflow_line_segs(
+     styles: &ResolvedStyleSet,
+     dpi: f64,
+ ) {
+-    let _ = reflow_line_segs_impl(para, paragraph_box, styles, dpi, None, false);
++    let _ = reflow_line_segs_impl(para, paragraph_box, styles, dpi, None, false, &[]);
+ }
+ 
+ /// 셀 분할로 저장 폭이 stale해진 문단을 다시 조판한다.
+@@ -3536,7 +3570,7 @@ pub(crate) fn reflow_line_segs_after_cell_split(
+     styles: &ResolvedStyleSet,
+     dpi: f64,
+ ) {
+-    let _ = reflow_line_segs_impl(para, paragraph_box, styles, dpi, None, true);
++    let _ = reflow_line_segs_impl(para, paragraph_box, styles, dpi, None, true, &[]);
+ }
+ 
+ /// 저장 LINE_SEG가 유효한 셀 텍스트 편집은 수정된 줄 이전의 경계를 그대로 둔다.
+@@ -3559,9 +3593,32 @@ pub(crate) fn reflow_line_segs_after_cell_text_edit(
+         dpi,
+         Some(edit_char_offset),
+         false,
++        &[],
+     )
+ }
+ 
++/// [hwpRo] 옆에 글이 흐르는 개체의 상자를 비켜 가며 다시 나눈다. 이 문단을 그렇게 나눌 수 없으면
++/// 줄을 그대로 두고 `false` 를 낸다. `edit_char_offset` 의 뜻은 위와 같다.
++pub(crate) fn reflow_line_segs_beside(
++    para: &mut Paragraph,
++    paragraph_box: ParagraphBox,
++    styles: &ResolvedStyleSet,
++    dpi: f64,
++    edit_char_offset: Option<usize>,
++    boxes: &[FrameExclusion],
++) -> bool {
++    !boxes.is_empty()
++        && reflow_line_segs_impl(
++            para,
++            paragraph_box,
++            styles,
++            dpi,
++            edit_char_offset,
++            false,
++            boxes,
++        )
++}
++
+ /// 다시 계산한 줄에 한글의 줄별 들여쓰기 기록(`TAG_INDENTATION`, bit 20)을 새로 찍는다.
+ ///
+ /// 렌더러(`paragraph_layout.rs` #6190)와 한글은 이 비트를 "이 줄에 들여쓰기를 적용한다"는
+@@ -3625,6 +3682,7 @@ fn reflow_line_segs_impl(
+     dpi: f64,
+     preserve_prefix_for_edit: Option<usize>,
+     split_stale_cell_reflow: bool,
++    beside: &[FrameExclusion],
+ ) -> bool {
+     // An impossible box publishes nothing, and this must be the first thing
+     // that happens — before the memo invalidation below, which is already a
+@@ -3725,6 +3783,27 @@ fn reflow_line_segs_impl(
+         }
+     };
+ 
++    if !beside.is_empty() && (stored_zero_percent || !supports_side_wrap_controls(para)) {
++        return false;
++    }
++    let paragraph_top = orig.as_ref().map(|line| line.vertical_pos).unwrap_or(0);
++    // 앞줄 `kept` 를 그대로 두고 (글자, 토큰) 자리부터 상자를 비켜 가며 채운다.
++    let fill_beside = |para: &Paragraph, kept: &[LineSeg], resume: Option<(usize, usize)>| {
++        let top = kept.last().map_or(paragraph_top, |line| {
++            line.vertical_pos + line.line_height + line.line_spacing
++        });
++        let mut frame = paragraph_box.frame_with(top, beside.to_vec());
++        layout_paragraph_in_frame_impl(para, &mut frame, styles, dpi, true, true, resume)
++    };
++    if !beside.is_empty() && para.text.is_empty() {
++        let Some(mut rows) = fill_beside(para, &[], None) else {
++            return false;
++        };
++        stamp_indentation_tags(&mut rows, indent_for_tags, 0, stored_indent_bits);
++        para.replace_line_segs(rows);
++        return true;
++    }
++
+     if para.text.is_empty() {
+         // [#4677] 각 인라인 개체의 **UTF-16 오프셋**을 함께 들고 다닌다. lineseg 의
+         // `text_start` 는 PARA_TEXT 안의 코드유닛 위치이고 확장 제어문자 하나가 8 유닛을
+@@ -3921,14 +4000,20 @@ fn reflow_line_segs_impl(
+             // 삭제 대상이 들어 있던 마지막 줄도 다시 채워야 직전 줄에 합쳐질 수 있다.
+             // line=0이면 prefix 없이 full reflow한다. 그 줄이 통째로 지워진 경우(시작 ==
+             // 글 끝)도 같다 — 종전엔 사라진 줄의 시작을 찾지 못해 문단 전체를 다시 나눴다.
++            // 줄 시작에서 고친 때도 그렇다. 줄 끝에 걸친 글을 지우면 다음 줄의 시작이 지운 자리로 당겨지므로,
++            // 그 줄만 다시 채우면 글이 지워진 앞줄이 짧은 채로 남는다.
++            let edit_at_line_start = edit_line
++                .zip(edit_utf16)
++                .is_some_and(|(line, offset)| original_line_segs[line].text_start == offset);
++            let refill_previous = edit_is_document_end || edit_at_line_start;
+             let affected_line = edit_line.and_then(|line| {
+-                if edit_is_document_end {
++                if refill_previous {
+                     line.checked_sub(1)
+                 } else {
+                     Some(line)
+                 }
+             });
+-            if let Some(line) = edit_line.filter(|line| edit_is_document_end && *line > 0) {
++            if let Some(line) = edit_line.filter(|line| refill_previous && *line > 0) {
+                 let start = original_line_segs[line].text_start;
+                 end_delete_step_back = if start >= text_utf16_len {
+                     Some((line - 1, text_len, None))
+@@ -3966,6 +4051,49 @@ fn reflow_line_segs_impl(
+         }
+     }
+ 
++    if !beside.is_empty() {
++        // 한 줄이 개체 양쪽으로 갈린 문단은 저장된 구간 하나가 한 줄이 아니므로 처음부터 채운다.
++        let split_rows = original_line_segs
++            .windows(2)
++            .any(|pair| pair[0].vertical_pos == pair[1].vertical_pos);
++        if split_rows {
++            preserved_prefix.clear();
++            end_delete_step_back = None;
++        }
++        let resume = (!preserved_prefix.is_empty()).then_some((reflow_start_idx, token_start));
++        let Some(mut rows) = fill_beside(para, &preserved_prefix, resume) else {
++            return false;
++        };
++        // 끝에서 지웠을 때 직전 줄의 저장 경계를 지키는 규칙은 아래의 일반 경로와 같다.
++        if let Some((kept_line, next_start_idx, next_token)) = end_delete_step_back {
++            let next_start = char_index_to_utf16_offset(para, next_start_idx);
++            if preserved_prefix.len() == kept_line
++                && rows.get(1).is_some_and(|row| row.text_start < next_start)
++            {
++                preserved_prefix.push(original_line_segs[kept_line].clone());
++                rows = match next_token {
++                    Some(token) => {
++                        match fill_beside(para, &preserved_prefix, Some((next_start_idx, token))) {
++                            Some(rows) => rows,
++                            None => return false,
++                        }
++                    }
++                    None => Vec::new(),
++                };
++            }
++        }
++        let kept = preserved_prefix.len();
++        preserved_prefix.append(&mut rows);
++        stamp_indentation_tags(
++            &mut preserved_prefix,
++            indent_for_tags,
++            kept,
++            stored_indent_bits,
++        );
++        para.replace_line_segs(preserved_prefix);
++        return true;
++    }
++
+     // The frame owns physical-row recurrence only for an ordinary scalar
+     // reflow. Stored-prefix edits, split-cell recovery, empty paragraphs, and
+     // inline controls retain their established specialized paths below.
+@@ -4645,7 +4773,7 @@ mod fill_cursor_tests {
+ #[cfg(test)]
+ mod frame_reflow_tests {
+     use super::*;
+-    use crate::renderer::layout_frame::{FrameExclusion, FrameExclusionPolicy};
++    use crate::renderer::layout_frame::FrameExclusionPolicy;
+     use crate::renderer::style_resolver::{ResolvedCharStyle, ResolvedParaStyle};
+ 
+     fn styles(font_sizes: &[f64]) -> ResolvedStyleSet {
+diff --git a/src/renderer/composer/tests.rs b/src/renderer/composer/tests.rs
+index 7ada46250..175a36d9a 100644
+--- a/src/renderer/composer/tests.rs
++++ b/src/renderer/composer/tests.rs
+@@ -2583,3 +2583,39 @@ fn punctuation_uses_the_latin_font_after_hangul() {
+     );
+     assert!(split_line_runs_by_font(&[run], &styles("휴먼명조")).is_none());
+ }
++
++/// 줄 끝에 걸친 글을 지우면 다음 줄의 시작이 지운 자리로 당겨진다. 그 앞줄부터 다시 채워야 줄이 짧게 남지
++/// 않는다 (hwpRo, 한/글 2024 와 같음).
++#[test]
++fn deleting_across_a_line_end_refills_the_line_above() {
++    let styles = make_styles_with_font_size(10.0);
++    let text = "가나 다라마 바사 아자차 카타 파하가 나다 라마바 사아 자차카".to_string();
++    let count = text.chars().count() as u32;
++    let mut para = Paragraph {
++        text,
++        char_offsets: (0..count).collect(),
++        char_count: count + 1,
++        char_shapes: vec![CharShapeRef {
++            start_pos: 0,
++            char_shape_id: 0,
++        }],
++        ..Default::default()
++    };
++    let width = || ParagraphBox::content_width_px(80.0, 96.0);
++    reflow_line_segs(&mut para, width(), &styles, 96.0);
++    para.line_segs
++        .iter_mut()
++        .for_each(|line| line.tag = LineSeg::TAG_SINGLE_SEGMENT_LINE);
++    assert!(para.line_segs.len() > 3);
++
++    let at = para.line_segs[2].text_start as usize - 2;
++    para.delete_text_at(at, 4);
++    let mut fresh = para.clone();
++    reflow_line_segs(&mut fresh, width(), &styles, 96.0);
++    reflow_line_segs_after_cell_text_edit(&mut para, width(), &styles, 96.0, at);
++
++    let starts = |para: &Paragraph| -> Vec<u32> {
++        para.line_segs.iter().map(|line| line.text_start).collect()
++    };
++    assert_eq!(starts(&para), starts(&fresh));
++}
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index f58737e18..bf4512cb4 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -1954,8 +1954,11 @@ fn square_table_control_line_y(
+     }
+     let line = control_line_seg_index(para, control_index).filter(|line| *line > 0)?;
+     let (first, own) = (para.line_segs.first()?, para.line_segs.get(line)?);
+-    let narrowed =
+-        own.segment_width < first.segment_width || own.column_start != first.column_start;
++    // 표를 그 줄 아래로 내려 놓았으면 그 줄은 좁아지지 않고 다음 문단부터 좁아진다
++    let below = signed_hwpunit(table.common.vertical_offset) >= own.line_height.max(1);
++    let narrowed = below
++        || own.segment_width < first.segment_width
++        || own.column_start != first.column_start;
+     let stored = para
+         .line_segs
+         .iter()
+@@ -10048,7 +10051,8 @@ impl LayoutEngine {
+                 } else if !is_tac
+                     && tbl_is_square
+                     && matches!(t.common.vert_rel_to, VertRelTo::Para)
+-                    && para_has_visible_text(para)
++                    && (para_has_visible_text(para)
++                        || crate::renderer::text_anchor_square_table_strip(para).is_some())
+                     && signed_hwpunit(t.common.vertical_offset) > 0
+                 {
+                     // [#5566] 가시 텍스트 host 에 앵커된 어울림(Square) 표의 문단 기준
+@@ -10803,6 +10807,11 @@ impl LayoutEngine {
+                 // Task #463: 인라인 floating 표 우측 x 계산 (paragraph border box 확장용).
+                 // table_layout::compute_table_x_position 와 동일 공식.
+                 let tbl_x_right = compute_square_wrap_tbl_x_right(t, col_area, self.dpi);
++                // [hwpRo] 한 문단에 옆 흐름 표가 여럿이어도 옆 문단은 한 번만 그린다
++                let first_square = !para.controls[..control_index].iter().any(|c| {
++                    matches!(c, Control::Table(t)
++                        if crate::renderer::float_placement::is_para_square_float(&t.common))
++                });
+                 self.layout_wrap_around_paras(
+                     tree,
+                     col_node,
+@@ -10812,7 +10821,7 @@ impl LayoutEngine {
+                     col_area,
+                     page_content.section_index,
+                     para_index,
+-                    wrap_around_paras,
++                    if first_square { wrap_around_paras } else { &[] },
+                     table_y_before,
+                     // [hwpRo] 나뉘지 않은 표의 옆 문단은 모두 이 쪽에 있다. 표가 문단 끝에 붙어 아래
+                     // 줄에 놓이면 옆 문단이 이 높이를 넘으므로, 높이로 거르면 글이 사라진다.
+@@ -11449,16 +11458,17 @@ impl LayoutEngine {
+             // [hwpRo] 옆 흐름 표 뒤의 문단은 표가 아니라 글의 줄을 따라 이어진다. 저장된 자리가
+             // 표 줄 간격만큼 위이면 그 자리로 되돌린다(HWP 문서는 뒤에서 다시 맞추지 않는다).
+             if let Some(Control::Table(t)) = para.controls.get(control_index) {
+-                let beside = wrap_around_paras
++                let last = wrap_around_paras
+                     .iter()
+                     .filter(|wp| wp.table_para_index == para_index)
+-                    .map(|wp| wp.para_index)
+-                    .max()
+-                    .unwrap_or(para_index);
+-                let next = paragraphs.get(beside + 1);
+-                let stored = |p: &Paragraph| {
++                    .max_by_key(|wp| wp.para_index);
++                let beside = last.map_or(para_index, |wp| wp.para_index);
++                // 앞줄만 표 옆에 놓인 문단은 그 뒷줄이 이어진다
++                let tail = last.map(|wp| wp.end_line).filter(|end| *end != usize::MAX);
++                let next = paragraphs.get(if tail.is_some() { beside } else { beside + 1 });
++                let stored = |p: &Paragraph, line: usize| {
+                     p.line_segs
+-                        .first()
++                        .get(line)
+                         .filter(|seg| {
+                             seg.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY
+                                 == 0
+@@ -11467,10 +11477,11 @@ impl LayoutEngine {
+                 };
+                 if let (true, Some(own), Some(following)) = (
+                     crate::renderer::float_placement::is_para_square_float(&t.common),
+-                    stored(para),
+-                    next.and_then(stored),
++                    stored(para, 0),
++                    next.and_then(|p| stored(p, tail.unwrap_or(0))),
+                 ) {
+                     let before = next
++                        .filter(|_| tail.is_none())
+                         .and_then(|p| styles.para_styles.get(p.para_shape_id as usize))
+                         .map_or(0.0, |s| s.spacing_before.max(0.0));
+                     let target =
+@@ -13380,9 +13391,11 @@ impl LayoutEngine {
+             let Some(para) = paragraphs.get(wp.para_index) else {
+                 continue;
+             };
++            // [hwpRo] 표 아래 전폭으로 돌아간 뒷줄은 본문 흐름이 놓는다
+             let para_bottom = para
+                 .line_segs
+                 .iter()
++                .take(wp.end_line)
+                 .filter(|seg| {
+                     seg.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
+                 })
+@@ -13648,6 +13661,17 @@ impl LayoutEngine {
+                 if start_line == end_line {
+                     continue;
+                 }
++                // [hwpRo] 한 줄이 표 양쪽으로 갈리면 구간마다 저장된 시작 자리를 쓴다
++                let split_rows = para
++                    .line_segs
++                    .windows(2)
++                    .any(|pair| pair[0].vertical_pos == pair[1].vertical_pos)
++                    .then(|| super::pagination::WrapAnchorRef {
++                        anchor_para_index: table_para_index,
++                        anchor_cs: table_seg.column_start,
++                        anchor_sw: table_seg.segment_width,
++                        anchor_image_margin_right: 0,
++                    });
+                 self.layout_partial_paragraph(
+                     tree,
+                     col_node,
+@@ -13655,7 +13679,11 @@ impl LayoutEngine {
+                     comp,
+                     styles,
+                     styles.hwp3_variant && self.endnote_para_source_for(wp.para_index).is_none(),
+-                    &strip_area,
++                    if split_rows.is_some() {
++                        col_area
++                    } else {
++                        &strip_area
++                    },
+                     para_y,
+                     start_line,
+                     end_line,
+@@ -13663,7 +13691,7 @@ impl LayoutEngine {
+                     wp.para_index,
+                     None,
+                     Some(bin_data_content),
+-                    None, // 표 호스트 어울림 문단 — 별도 wrap_anchor 메커니즘
++                    split_rows.as_ref(), // 표 호스트 어울림 문단 — 별도 wrap_anchor 메커니즘
+                 );
+                 // 어울림 문단은 항상 ↵ 표시 필요
+                 force_para_end_on_last_run(col_node);
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index a626ca71c..9cd2377a1 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -4483,7 +4483,17 @@ impl LayoutEngine {
+                             })
+                         })
+                 };
++            // [hwpRo] 개체 양쪽에 글이 놓인 줄은 같은 높이의 구간 둘로 저장된다. 구간마다 제 자리에서 시작한다.
++            let row_split_by_object = cell_ctx.is_none()
++                && para.is_some_and(|p| {
++                    let top = |i: usize| p.line_segs.get(i).map(|s| s.vertical_pos);
++                    let own = top(line_idx);
++                    own.is_some()
++                        && (own == top(line_idx + 1)
++                            || line_idx.checked_sub(1).is_some_and(|i| own == top(i)))
++                });
+             let uses_stored_segment_geometry = (has_picture_shape_square_wrap
++                || row_split_by_object
+                 || line_has_inline_tac_table
+                 || precomputed_body_wrap_line
+                 || empty_stored_wrap_line
+diff --git a/src/renderer/layout_frame.rs b/src/renderer/layout_frame.rs
+index 8439ec7df..5b86f14e2 100644
+--- a/src/renderer/layout_frame.rs
++++ b/src/renderer/layout_frame.rs
+@@ -5,7 +5,7 @@ use std::ops::Range;
+ use crate::model::paragraph::LineSeg;
+ 
+ const SEGMENT_BOUNDARY_TAGS: u32 = LineSeg::TAG_FIRST_SEGMENT | LineSeg::TAG_LAST_SEGMENT;
+-const MINIMUM_USABLE_INTERVAL_HWP: i32 = 1_440;
++pub(crate) const MINIMUM_USABLE_INTERVAL_HWP: i32 = 1_440;
+ /// The column solver's unconditional inline-extent quantum.
+ ///
+ /// The recovered column-solver trace records this as a third quantization above
+@@ -369,6 +369,8 @@ fn stored_row_matches_frame_expectation(expected: &Range<i32>, stored: &LineSeg)
+ pub(crate) enum FrameExclusionPolicy {
+     BothSides,
+     LargestSide,
++    LeftSide,
++    RightSide,
+ }
+ 
+ #[derive(Debug, Clone, PartialEq, Eq)]
+@@ -468,8 +470,12 @@ impl LayoutFrame {
+                                 carved.push(left_interval);
+                             }
+                         } else {
+-                            carved.push(left_interval);
+-                            carved.push(right_interval);
++                            if exclusion.policy != FrameExclusionPolicy::RightSide {
++                                carved.push(left_interval);
++                            }
++                            if exclusion.policy != FrameExclusionPolicy::LeftSide {
++                                carved.push(right_interval);
++                            }
+                         }
+                     } else if interval.start < left {
+                         carved.push(interval.start..left);
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index 50a75e4e6..2cdb0046a 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -1440,9 +1440,6 @@ pub(crate) fn text_anchor_square_table_strip(
+         return None;
+     }
+     let has_real_text = para.text.chars().any(|c| c > '\u{001F}' && c != '\u{FFFC}');
+-    if !has_real_text {
+-        return None;
+-    }
+     let cm = para.controls.iter().find_map(|c| match c {
+         crate::model::control::Control::Table(t)
+             if !t.common.treat_as_char
+@@ -1453,6 +1450,10 @@ pub(crate) fn text_anchor_square_table_strip(
+         }
+         _ => None,
+     })?;
++    // [hwpRo] 글 없는 문단에 붙은 표도 첫 줄 아래로 내려 놓으면 그 줄은 전폭이고 다음 문단부터 띠에 놓인다.
++    if !has_real_text && (cm.vertical_offset as i32) < first.line_height.max(1) {
++        return None;
++    }
+     let strip_cs = cm.horizontal_offset as i32
+         + cm.margin.left as i32
+         + cm.width as i32
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+index 258275ac6..322ee2550 100644
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -7327,11 +7327,36 @@ impl TypesetEngine {
+             // wrap zone 내부 paragraph 로 인정.
+             let cs_only_match =
+                 st.wrap_around_any_seg && para_cs == st.wrap_around_cs && para_sw > 0;
++            // [hwpRo] 표 양쪽에 글이 놓이면 한 줄이 구간 둘로 저장된다. 띠는 그 가운데 하나이므로 줄마다
++            // 띠 구간이 들었는지 본다. 값은 문단 첫머리에서 띠에 걸친 줄들의 구간 수다.
++            let banded_segments = {
++                let segs = &para.line_segs;
++                let mut end = 0;
++                while end < segs.len() {
++                    let next = segs[end..]
++                        .iter()
++                        .position(|s| s.vertical_pos != segs[end].vertical_pos)
++                        .map_or(segs.len(), |n| end + n);
++                    let in_band = segs[end..next].iter().any(|s| {
++                        s.column_start == st.wrap_around_cs
++                            && s.segment_width as i32 == st.wrap_around_sw
++                    });
++                    if !in_band {
++                        break;
++                    }
++                    end = next;
++                }
++                end
++            };
++            let split_row_match = banded_segments > 1
++                && para.line_segs[0].vertical_pos == para.line_segs[1].vertical_pos
++                && !st.wrap_around_derived_band;
+             if (para_cs == st.wrap_around_cs && para_sw == st.wrap_around_sw)
+                 || (any_seg_matches && (is_empty_para || st.wrap_around_any_seg))
+                 || sw0_match
+                 || anchor_image_match
+                 || cs_only_match
++                || split_row_match
+             {
+                 // [Task #604 R3] wrap_around 매칭 분기를 anchor 종류 기반으로 본질화.
+                 //
+@@ -7417,7 +7442,8 @@ impl TypesetEngine {
+                             s.column_start == st.wrap_around_cs
+                                 && s.segment_width as i32 == st.wrap_around_sw
+                         })
+-                        .unwrap_or(false);
++                        .unwrap_or(false)
++                        || banded_segments == para.line_segs.len();
+                     if last_seg_match || is_empty_para {
+                         let source_offset_to_text_bottom = (!is_empty_para)
+                             .then(|| {
+@@ -7460,14 +7486,7 @@ impl TypesetEngine {
+                     // 문단 전체를 일반 흐름으로 두면 띠와 전폭 줄을 함께 다시 소비해
+                     // 이후 페이지가 과도하게 늘어난다. 저장 LINE_SEG와 조판 줄이 1:1이고
+                     // 전폭 꼬리가 정확히 한 줄인 안정적인 형상만 분리한다.
+-                    let wrap_prefix_len = para
+-                        .line_segs
+-                        .iter()
+-                        .take_while(|seg| {
+-                            seg.column_start == st.wrap_around_cs
+-                                && seg.segment_width as i32 == st.wrap_around_sw
+-                        })
+-                        .count();
++                    let wrap_prefix_len = banded_segments;
+                     // [#4650 · #4599 ⑩] 종전에는 전폭 꼬리 '정확히 한 줄'만 분리했으나, 반폭
+                     // Square 표 옆 문단이 여러 전폭 꼬리 줄을 갖는 형상(156714641 p1
+                     // pi13: 표 옆 prefix 4줄 + 전폭 꼬리 5줄)이 일반 배치로 떨어져
+diff --git a/tests/cases/issue_6204_object_move_invalidates_linesegs.rs b/tests/cases/issue_6204_object_move_invalidates_linesegs.rs
+index 255ff4eb9..6b3121564 100644
+--- a/tests/cases/issue_6204_object_move_invalidates_linesegs.rs
++++ b/tests/cases/issue_6204_object_move_invalidates_linesegs.rs
+@@ -5,15 +5,17 @@
+ //! 텍스트 편집(삽입/삭제)은 이미 `apply_body_edit_through_picture_band` 로 밴드를
+ //! 다시 투영하는데, **개체 속성 편집만 그 경로를 타지 않았다.**
+ //!
+-//! 이 표본은 어울림(Square) 그림을 단 문단이다. 그림을 왼쪽으로 옮기면 배제 밴드가
+-//! 넓어져 호스트 문단이 두 조각으로 되감겨야 한다.
++//! 이 표본은 어울림(Square) 그림을 단 문단과 그 옆에 놓인 문단들이다. 그림을 왼쪽으로 옮기면 옆 문단의
++//! 줄이 그림 양쪽 두 조각으로 갈려야 한다.
+ //!
+-//! | | `horzOffset` | 저장 `ls.segment_width` |
++//! [hwpRo] 한/글 2024 에서 같은 문서의 그림을 옮겨 확인했다. 그림은 호스트 줄보다 아래에서 시작하므로 호스트
++//! 문단은 전폭 그대로이고, 다음 문단부터 갈린다.
++//!
++//! | | `horzOffset` | 옆 문단의 저장 `ls.segment_width` |
+ //! |---|---|---|
+-//! | 이동 전 | 29015 | `[48188]` (전폭) |
+-//! | 이동 후 (수정 전) | 5000 | `[48188]` ✘ **그대로** |
+-//! | 이동 후 (수정 후) | 5000 | `[4434, 24403]` ✔ |
+-//! | 저장 → 재로드 | 5000 | `[4434, 24403]` ✔ |
++//! | 이동 전 | 29015 | `[29015, 29015]` |
++//! | 이동 후 | 5000 | `[5000, 23837, …]` |
++//! | 저장 → 재로드 | 5000 | 위와 같음 |
+ #![cfg(not(target_arch = "wasm32"))]
+ 
+ use std::path::Path;
+@@ -25,11 +27,13 @@ const SAMPLE: &str = "samples/issue6204/square_picture_band_host.hwp";
+ /// 어울림 그림을 단 호스트 문단과 그 안의 그림 컨트롤 인덱스.
+ const HOST_PARA: usize = 0;
+ const PICTURE_CTRL: usize = 1;
++/// 그림 옆에 놓인 첫 문단.
++const BESIDE_PARA: usize = 1;
+ /// 옮길 목표 오프셋(HWPUNIT) — 원래 29015 에서 왼쪽으로.
+ const NEW_HORZ_OFFSET: i32 = 5000;
+ 
+ fn stored_segment_widths(core: &DocumentCore) -> Vec<i32> {
+-    core.document().sections[0].paragraphs[HOST_PARA]
++    core.document().sections[0].paragraphs[BESIDE_PARA]
+         .line_segs
+         .iter()
+         .map(|seg| seg.segment_width)
+@@ -53,11 +57,7 @@ fn issue_6204_moving_a_square_picture_reflows_its_band() {
+         DocumentCore::from_bytes(&std::fs::read(path).expect("read sample")).expect("open");
+ 
+     let before = stored_segment_widths(&core);
+-    assert_eq!(
+-        before.len(),
+-        1,
+-        "이동 전에는 전폭 한 줄이어야 한다 — 실측 {before:?}"
+-    );
++    assert_eq!(before, [29015, 29015], "이동 전에는 그림 왼쪽에만 놓인다");
+ 
+     core.set_picture_properties_native(
+         0,
+@@ -73,8 +73,9 @@ fn issue_6204_moving_a_square_picture_reflows_its_band() {
+         "그림 오프셋은 반영돼야 한다"
+     );
+     let after = stored_segment_widths(&core);
+-    assert_ne!(
+-        after, before,
++    assert_eq!(
++        after[..2],
++        [5000, 23837],
+         "개체를 옮기면 그 배제 밴드에 되감긴 문단의 저장 LINE_SEG 도 다시 새겨야 한다 — \
+          그대로 두면 본문이 옛 그림 위치에 되감긴 채 남는다 (실측 {after:?})"
+     );
