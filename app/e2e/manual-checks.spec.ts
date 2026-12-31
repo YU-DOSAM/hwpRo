@@ -252,8 +252,8 @@ test('69 묶음 개체 안 글상자 글자를 눌러 고치고, 화살표로 �
   await expect(status(page)).toHaveAttribute('data-state', 'saved');
   const pageBox = (await page.frameLocator('#editor iframe').locator('#scroll-content canvas').first().boundingBox())!;
   const scale = pageBox.width / 793.7; // 쪽 너비(px)
-  // '시스템 현황' 첫 글자 왼쪽 끝(엔진 글자 위치 364.1, 297.9, 높이 26.7)
-  await page.mouse.click(pageBox.x + 366 * scale, pageBox.y + 311 * scale);
+  // '시스템 현황' 첫 글자 왼쪽 끝(엔진 글자 위치 364.1, 352.1, 높이 26.7)
+  await page.mouse.click(pageBox.x + 366 * scale, pageBox.y + 365 * scale);
   await page.keyboard.type('가');
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');

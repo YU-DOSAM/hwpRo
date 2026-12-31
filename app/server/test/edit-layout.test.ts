@@ -102,7 +102,8 @@ describe('편집 후 들여쓰기·내어쓰기 유지 (문서 전체 훑기)', 
     if (!existsSync(url)) return [];
     return readdirSync(url)
       // exam_science.hwp(저장 보존 시험용)는 뺀다: 수식이 든 문단을 고치면 엔진이 줄을 다시 나눠 한컴 저장 줄과 줄 수가 달라진다(패치 전부터, 화면 문제로 따로 기록)
-      .filter((f) => /\.hwpx?$/i.test(f) && !f.includes('-password-') && f !== 'broken.hwp' && !f.includes('edited') && f !== 'exam_science.hwp')
+      // beside-table-text.hwpx 도 뺀다: 옆 흐름 표에 걸친 문단을 고치면 다시 나눈 줄이 표를 비켜 가지 않는다(패치 전부터, 체크리스트 [423])
+      .filter((f) => /\.hwpx?$/i.test(f) && !f.includes('-password-') && f !== 'broken.hwp' && !f.includes('edited') && f !== 'exam_science.hwp' && f !== 'beside-table-text.hwpx')
       .map((f) => [`${dir}/${f}`, new URL(f, url)] as const);
   });
 

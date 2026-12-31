@@ -787,7 +787,7 @@ test('한컴 표째 복사를 표 칸 안에 붙이면 중첩 표(글자처럼 �
     await expect(status(page)).toHaveAttribute('data-state', 'saved');
     const original = disk(name);
     const box = (await page.locator('#editor iframe').boundingBox())!;
-    await page.mouse.click(box.x + box.width / 2, box.y + 412); // 첫머리 제목 표 칸 안
+    await page.mouse.click(box.x + box.width / 2, box.y + 446); // 첫머리 제목 표 칸 안
     const studio = page.frames().find((f) => f.url().includes('/studio/'))!;
     await studio.evaluate(() => {
       const canvas = document.createElement('canvas');
