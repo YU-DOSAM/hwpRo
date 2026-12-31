@@ -1,0 +1,2093 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 점선·화살표와 넣은 차트의 그림, 쪽을 넘는 표의 빈 높이를 한/글에 맞춘다
+
+- 점선은 선 굵기에 비례해 그린다. 긴 파선과 원형 점선을 따로 두고, HWPX 의 파선·점선 이름이 뒤바뀐 것을 바로잡는다.
+- 화살표 머리는 한/글에서 잰 크기와 모양으로 직접 그린다. HWPX 의 화살표를 읽고, 연결선은 저장된 크기를 쓴다.
+- 차트 미리 그림은 바깥 WMF 를 쓰고 색표를 바르게 읽으며 칸에 맞춰 늘린다.
+- 저장 높이가 첫 조각뿐인 표는 남은 빈 높이를 다음 쪽에 잇는다.
+---
+diff --git a/src/paint/json.rs b/src/paint/json.rs
+index e42827e81..2ab40ee85 100644
+--- a/src/paint/json.rs
++++ b/src/paint/json.rs
+@@ -3015,6 +3015,8 @@ fn stroke_dash_str(value: StrokeDash) -> &'static str {
+         StrokeDash::Dot => "dot",
+         StrokeDash::DashDot => "dashDot",
+         StrokeDash::DashDotDot => "dashDotDot",
++        StrokeDash::LongDash => "longDash",
++        StrokeDash::Circle => "circle",
+     }
+ }
+ 
+@@ -3033,6 +3035,7 @@ fn arrow_style_str(value: ArrowStyle) -> &'static str {
+         ArrowStyle::None => "none",
+         ArrowStyle::Arrow => "arrow",
+         ArrowStyle::ConcaveArrow => "concaveArrow",
++        ArrowStyle::Spear => "spear",
+         ArrowStyle::OpenDiamond => "openDiamond",
+         ArrowStyle::OpenCircle => "openCircle",
+         ArrowStyle::OpenSquare => "openSquare",
+diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
+index 147499856..d14e66700 100644
+--- a/src/parser/hwpx/header.rs
++++ b/src/parser/hwpx/header.rs
+@@ -740,8 +740,8 @@ fn parse_char_shape(
+                                         // 밑줄 모양 13종 (표 27 선 종류 + 물결선)
+                                         cs.underline_shape = match attr_str(&attr).as_str() {
+                                             "SOLID" => 0,
+-                                            "DASH" => 1,
+-                                            "DOT" => 2,
++                                            "DOT" => 1,
++                                            "DASH" => 2,
+                                             "DASH_DOT" => 3,
+                                             "DASH_DOT_DOT" => 4,
+                                             "LONG_DASH" => 5,
+@@ -772,8 +772,8 @@ fn parse_char_shape(
+                                         cs.strikethrough = is_real_strike_shape(&val);
+                                         cs.strike_shape = match val.as_str() {
+                                             "SOLID" => 0,
+-                                            "DASH" => 1,
+-                                            "DOT" => 2,
++                                            "DOT" => 1,
++                                            "DASH" => 2,
+                                             "DASH_DOT" => 3,
+                                             "DASH_DOT_DOT" => 4,
+                                             "LONG_DASH" => 5,
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+index d7c6cf3ff..18a9f168a 100644
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -1208,8 +1208,8 @@ fn parse_note_pr_children(
+                                     {
+                                         shape.separator_line_type = match s {
+                                             "SOLID" => 1,
+-                                            "DASH" => 2,
+-                                            "DOT" => 3,
++                                            "DOT" => 2,
++                                            "DASH" => 3,
+                                             "DASH_DOT" => 4,
+                                             "DASH_DOT_DOT" => 5,
+                                             "LONG_DASH" => 6,
+@@ -1805,8 +1805,9 @@ fn parse_hwpx_line_type(value: &str) -> u8 {
+     match value {
+         "NONE" => 0,
+         "SOLID" => 1,
+-        "DASH" => 2,
+-        "DOT" => 3,
++        // 이름이 HWP5 선 번호와 반대다(한/글 2024 저장본 실측).
++        "DOT" => 2,
++        "DASH" => 3,
+         "DASH_DOT" => 4,
+         "DASH_DOT_DOT" => 5,
+         "LONG_DASH" => 6,
+@@ -3923,11 +3924,31 @@ fn parse_line_shape_attr(e: &quick_xml::events::BytesStart) -> ShapeBorderLine {
+         }
+     }
+ 
++    // 채움 여부는 headfill/tailfill 이 따로 정한다. FILLED_* 는 한/글이 쓰지 않지만
++    // 이 엔진의 옛 판이 저장한 파일에 있어 같은 모양으로 읽는다.
++    fn arrow_style(value: &str) -> u32 {
++        match value {
++            "ARROW" => 1,
++            "SPEAR" => 2,
++            "CONCAVE_ARROW" => 3,
++            "EMPTY_DIAMOND" | "FILLED_DIAMOND" => 4,
++            "EMPTY_CIRCLE" | "FILLED_CIRCLE" => 5,
++            "EMPTY_BOX" | "FILLED_BOX" => 6,
++            _ => 0,
++        }
++    }
++
+     let mut bl = ShapeBorderLine::default();
+     for attr in e.attributes().flatten() {
+         match attr.key.as_ref().as_bytes() {
+             b"color" => bl.color = parse_color(&attr),
+             b"width" => bl.width = parse_i32(&attr),
++            b"headStyle" => {
++                bl.attr = (bl.attr & !(0x3F << 10)) | (arrow_style(&attr_str(&attr)) << 10);
++            }
++            b"tailStyle" => {
++                bl.attr = (bl.attr & !(0x3F << 16)) | (arrow_style(&attr_str(&attr)) << 16);
++            }
+             b"style" => {
+                 // 선 스타일 → attr 비트 플래그 (하위 바이트)
+                 let style_val: u32 = match attr_str(&attr).as_str() {
+@@ -3935,8 +3956,10 @@ fn parse_line_shape_attr(e: &quick_xml::events::BytesStart) -> ShapeBorderLine {
+                     // bit 6 이 endCap(bit 6~9)에 겹쳐 써져 소실됐다(#1531).
+                     "NONE" => 0,
+                     "SOLID" => 1,
+-                    "DASH" => 2,
+-                    "DOT" => 3,
++                    // HWPX 의 DASH/DOT 이름은 HWP5 선 번호와 반대다(표 테두리와 같다).
++                    // 한/글 2024 는 DASH 를 3(점선), DOT 을 2(긴 점선)로 저장한다.
++                    "DOT" => 2,
++                    "DASH" => 3,
+                     "DASH_DOT" => 4,
+                     "DASH_DOT_DOT" => 5,
+                     "LONG_DASH" => 6,
+@@ -3958,18 +3981,19 @@ fn parse_line_shape_attr(e: &quick_xml::events::BytesStart) -> ShapeBorderLine {
+                 };
+                 bl.attr = (bl.attr & !(0x0F << 6)) | ((end_cap & 0x0F) << 6);
+             }
++            // 한/글 저장본 실측: 시작 채움 = bit 30, 끝 채움 = bit 31
+             b"headfill" => {
+                 if parse_bool(&attr) {
+-                    bl.attr |= 0x8000_0000;
++                    bl.attr |= 0x4000_0000;
+                 } else {
+-                    bl.attr &= !0x8000_0000;
++                    bl.attr &= !0x4000_0000;
+                 }
+             }
+             b"tailfill" => {
+                 if parse_bool(&attr) {
+-                    bl.attr |= 0x4000_0000;
++                    bl.attr |= 0x8000_0000;
+                 } else {
+-                    bl.attr &= !0x4000_0000;
++                    bl.attr &= !0x8000_0000;
+                 }
+             }
+             b"headSz" => {
+@@ -10383,8 +10407,8 @@ mod tests {
+     fn test_task1124_col_line_type_and_width_mapping() {
+         assert_eq!(parse_hwpx_line_type("NONE"), 0);
+         assert_eq!(parse_hwpx_line_type("SOLID"), 1);
+-        assert_eq!(parse_hwpx_line_type("DASH"), 2);
+-        assert_eq!(parse_hwpx_line_type("DOT"), 3);
++        assert_eq!(parse_hwpx_line_type("DASH"), 3);
++        assert_eq!(parse_hwpx_line_type("DOT"), 2);
+         assert_eq!(parse_hwpx_line_type("DASH_DOT"), 4);
+         assert_eq!(parse_hwpx_line_type("DASH_DOT_DOT"), 5);
+         assert_eq!(parse_hwpx_line_type("LONG_DASH"), 6);
+diff --git a/src/parser/ole_container.rs b/src/parser/ole_container.rs
+index 93f7e5ae0..324a6eb63 100644
+--- a/src/parser/ole_container.rs
++++ b/src/parser/ole_container.rs
+@@ -393,6 +393,11 @@ fn strip_ole_presentation_header(data: &[u8]) -> Option<Vec<u8>> {
+         // " EMF" = 0x20 0x45 0x4D 0x46
+         let sig = &data[i + 40..i + 44];
+         if sig == b" EMF" {
++            // WMF 는 EMF 를 약 8KB 조각으로 나눠 META_ESCAPE 에 담기도 한다. 그 첫 조각을
++            // EMF 로 읽으면 조각 사이의 머리말이 자료에 섞여 비트맵이 찢어진다 — WMF 로 그린다.
++            if strip_ole_presentation_header_wmf(&data[..i]).is_some() {
++                return None;
++            }
+             return Some(data[i..].to_vec());
+         }
+     }
+diff --git a/src/renderer/canvaskit_m07_pack_contract.rs b/src/renderer/canvaskit_m07_pack_contract.rs
+index db4a118fc..3abd75e0f 100644
+--- a/src/renderer/canvaskit_m07_pack_contract.rs
++++ b/src/renderer/canvaskit_m07_pack_contract.rs
+@@ -3,6 +3,7 @@ fn parse_arrow(name: &str) -> ArrowStyle {
+         "none" => ArrowStyle::None,
+         "arrow" => ArrowStyle::Arrow,
+         "concaveArrow" => ArrowStyle::ConcaveArrow,
++        "spear" => ArrowStyle::Spear,
+         "openDiamond" => ArrowStyle::OpenDiamond,
+         "openCircle" => ArrowStyle::OpenCircle,
+         "openSquare" => ArrowStyle::OpenSquare,
+@@ -31,6 +32,8 @@ fn parse_dash(name: &str) -> StrokeDash {
+         "dot" => StrokeDash::Dot,
+         "dashDot" => StrokeDash::DashDot,
+         "dashDotDot" => StrokeDash::DashDotDot,
++        "longDash" => StrokeDash::LongDash,
++        "circle" => StrokeDash::Circle,
+         other => panic!("unknown dash {other}"),
+     }
+ }
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index c2354786f..08c40ecf8 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -6005,8 +6005,8 @@ impl LayoutEngine {
+             3 => StrokeDash::Dot,
+             4 => StrokeDash::DashDot,
+             5 => StrokeDash::DashDotDot,
+-            6 => StrokeDash::Dash,
+-            7 => StrokeDash::Dot,
++            6 => StrokeDash::LongDash,
++            7 => StrokeDash::Circle,
+             _ => StrokeDash::Solid,
+         };
+         for i in 0..zone_layout.column_areas.len() - 1 {
+diff --git a/src/renderer/layout/border_rendering.rs b/src/renderer/layout/border_rendering.rs
+index 4d439fbaf..8c99aacda 100644
+--- a/src/renderer/layout/border_rendering.rs
++++ b/src/renderer/layout/border_rendering.rs
+@@ -1349,8 +1349,10 @@ fn border_line_type_to_dash(lt: BorderLineType) -> Option<StrokeDash> {
+     match lt {
+         BorderLineType::None => None,
+         BorderLineType::Solid => Some(StrokeDash::Solid),
+-        BorderLineType::Dash | BorderLineType::LongDash => Some(StrokeDash::Dash),
+-        BorderLineType::Dot | BorderLineType::Circle => Some(StrokeDash::Dot),
++        BorderLineType::Dash => Some(StrokeDash::Dash),
++        BorderLineType::LongDash => Some(StrokeDash::LongDash),
++        BorderLineType::Dot => Some(StrokeDash::Dot),
++        BorderLineType::Circle => Some(StrokeDash::Circle),
+         BorderLineType::DashDot => Some(StrokeDash::DashDot),
+         BorderLineType::DashDotDot => Some(StrokeDash::DashDotDot),
+         _ => Some(StrokeDash::Solid), // Double, Wave 등은 Solid로 대체
+diff --git a/src/renderer/layout/picture_footnote.rs b/src/renderer/layout/picture_footnote.rs
+index e19523477..f1254885c 100644
+--- a/src/renderer/layout/picture_footnote.rs
++++ b/src/renderer/layout/picture_footnote.rs
+@@ -1746,10 +1746,12 @@ impl LayoutEngine {
+             0.1 / 25.4 * self.dpi
+         };
+         let stroke_dash = match line_type {
+-            2 => super::super::StrokeDash::Dot,        // 점선
+-            3 => super::super::StrokeDash::Dash,       // 긴 점선 (파선)
++            2 => super::super::StrokeDash::Dash,       // 긴 점선 (파선)
++            3 => super::super::StrokeDash::Dot,        // 점선
+             4 => super::super::StrokeDash::DashDot,    // 일점쇄선
+             5 => super::super::StrokeDash::DashDotDot, // 이점쇄선
++            6 => super::super::StrokeDash::LongDash,   // 긴 파선
++            7 => super::super::StrokeDash::Circle,     // 둥근 점선
+             _ => super::super::StrokeDash::Solid,      // 1=실선, 기타
+         };
+         let style = super::super::ShapeStyle {
+diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
+index c6f289523..fe9f775d9 100644
+--- a/src/renderer/layout/shape_layout.rs
++++ b/src/renderer/layout/shape_layout.rs
+@@ -1414,15 +1414,12 @@ impl LayoutEngine {
+                             | LinkLineType::StrokeOneWay
+                             | LinkLineType::ArcOneWay => {
+                                 line_style.end_arrow = super::super::ArrowStyle::Arrow;
+-                                line_style.end_arrow_size = 4; // 중간 크기
+                             }
+                             LinkLineType::StraightBoth
+                             | LinkLineType::StrokeBoth
+                             | LinkLineType::ArcBoth => {
+                                 line_style.start_arrow = super::super::ArrowStyle::Arrow;
+-                                line_style.start_arrow_size = 4;
+                                 line_style.end_arrow = super::super::ArrowStyle::Arrow;
+-                                line_style.end_arrow_size = 4;
+                             }
+                             _ => {}
+                         }
+@@ -1580,15 +1577,12 @@ impl LayoutEngine {
+                             | LinkLineType::StrokeOneWay
+                             | LinkLineType::ArcOneWay => {
+                                 line_style.end_arrow = super::super::ArrowStyle::Arrow;
+-                                line_style.end_arrow_size = 4;
+                             }
+                             LinkLineType::StraightBoth
+                             | LinkLineType::StrokeBoth
+                             | LinkLineType::ArcBoth => {
+                                 line_style.start_arrow = super::super::ArrowStyle::Arrow;
+-                                line_style.start_arrow_size = 4;
+                                 line_style.end_arrow = super::super::ArrowStyle::Arrow;
+-                                line_style.end_arrow_size = 4;
+                             }
+                             _ => {}
+                         }
+@@ -2228,7 +2222,7 @@ impl LayoutEngine {
+                                             .encode(&svg_bytes);
+                                         let href = format!("data:image/svg+xml;base64,{}", b64);
+                                         let svg_fragment = format!(
+-                                            "<image x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" preserveAspectRatio=\"xMidYMid meet\" xlink:href=\"{}\" href=\"{}\"/>",
++                                            "<image x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" preserveAspectRatio=\"none\" xlink:href=\"{}\" href=\"{}\"/>",
+                                             render_x, render_y, render_w, render_h, href, href
+                                         );
+                                         push_ole_raw_svg_render_node(
+@@ -2273,7 +2267,7 @@ impl LayoutEngine {
+                                         .encode(&*render_bytes);
+                                     let href = format!("data:{};base64,{}", render_mime, b64);
+                                     let svg_fragment = format!(
+-                                    "<image x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" preserveAspectRatio=\"xMidYMid meet\" xlink:href=\"{}\" href=\"{}\"/>",
++                                    "<image x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" preserveAspectRatio=\"none\" xlink:href=\"{}\" href=\"{}\"/>",
+                                     render_x, render_y, render_w, render_h, href, href
+                                 );
+                                     push_ole_raw_svg_render_node(
+@@ -2367,7 +2361,7 @@ impl LayoutEngine {
+                                                 .encode(&svg_bytes);
+                                             let href = format!("data:image/svg+xml;base64,{}", b64);
+                                             let svg_fragment = format!(
+-                                                "<image x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" preserveAspectRatio=\"xMidYMid meet\" xlink:href=\"{}\" href=\"{}\"/>",
++                                                "<image x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" preserveAspectRatio=\"none\" xlink:href=\"{}\" href=\"{}\"/>",
+                                                 render_x, render_y, render_w, render_h, href, href
+                                             );
+                                             push_ole_raw_svg_render_node(
+@@ -2439,7 +2433,7 @@ impl LayoutEngine {
+                                             .encode(&*render_bytes);
+                                         let href = format!("data:{};base64,{}", render_mime, b64);
+                                         let svg_fragment = format!(
+-                                            "<image x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" preserveAspectRatio=\"xMidYMid meet\" xlink:href=\"{}\" href=\"{}\"/>",
++                                            "<image x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" preserveAspectRatio=\"none\" xlink:href=\"{}\" href=\"{}\"/>",
+                                             render_x, render_y, render_w, render_h, href, href
+                                         );
+                                         push_ole_raw_svg_render_node(
+diff --git a/src/renderer/layout/utils.rs b/src/renderer/layout/utils.rs
+index 49a84bcb2..efdcbe47d 100644
+--- a/src/renderer/layout/utils.rs
++++ b/src/renderer/layout/utils.rs
+@@ -522,10 +522,12 @@ pub(crate) fn drawing_to_shape_style(
+     // 0=None, 1=Solid, 2=Dash, 3=Dot, 4=DashDot, 5=DashDotDot,
+     // 6=LongDash, 7=CircleDot, 8=Double, 9=ThinBold, 10=BoldThin, 11=ThinBoldThin
+     let stroke_dash = match shape_line_type {
+-        2 | 6 => StrokeDash::Dash,
+-        3 | 7 => StrokeDash::Dot,
++        2 => StrokeDash::Dash,
++        3 => StrokeDash::Dot,
+         4 => StrokeDash::DashDot,
+         5 => StrokeDash::DashDotDot,
++        6 => StrokeDash::LongDash,
++        7 => StrokeDash::Circle,
+         _ => StrokeDash::Solid,
+     };
+ 
+@@ -596,8 +598,8 @@ pub(crate) fn drawing_to_line_style(drawing: &crate::model::shape::DrawingObjAtt
+         3 => (StrokeDash::Dot, super::super::LineRenderType::Single),
+         4 => (StrokeDash::DashDot, super::super::LineRenderType::Single),
+         5 => (StrokeDash::DashDotDot, super::super::LineRenderType::Single),
+-        6 => (StrokeDash::Dash, super::super::LineRenderType::Single), // LongDash
+-        7 => (StrokeDash::Dot, super::super::LineRenderType::Single),  // CircleDot
++        6 => (StrokeDash::LongDash, super::super::LineRenderType::Single),
++        7 => (StrokeDash::Circle, super::super::LineRenderType::Single),
+         8 => (StrokeDash::Solid, super::super::LineRenderType::Double),
+         9 => (
+             StrokeDash::Solid,
+@@ -662,7 +664,7 @@ fn arrow_type_from_hwp(hwp_type: u32, fill: bool) -> ArrowStyle {
+     match hwp_type {
+         0 => ArrowStyle::None,
+         1 => ArrowStyle::Arrow,
+-        2 => ArrowStyle::Arrow, // LinedArrow (선형 화살표) → Arrow로 근사
++        2 => ArrowStyle::Spear, // LinedArrow (선형 화살표)
+         3 => ArrowStyle::ConcaveArrow,
+         4 => {
+             if fill {
+diff --git a/src/renderer/line_shapes.rs b/src/renderer/line_shapes.rs
+new file mode 100644
+index 000000000..4985e6bfe
+--- /dev/null
++++ b/src/renderer/line_shapes.rs
+@@ -0,0 +1,245 @@
++//! 점선 간격과 화살표 머리 모양 — 한/글 2024 가 PDF 로 낸 좌표를 잰 값이다. SVG 와 캔버스가 함께 쓴다.
++
++use super::render_tree::PathNode;
++use super::{ArrowStyle, PathCommand, StrokeDash};
++
++/// 화살표 머리 배율의 바닥값 1mm(96dpi px). 선이 이보다 가늘면 1mm 로 셈한다.
++const ARROW_UNIT_MIN_PX: f64 = 96.0 / 25.4;
++
++/// 원호를 3차 베지에로 근사하는 계수.
++const CIRCLE_KAPPA: f64 = 0.552_284_75;
++
++/// 선 굵기에 대한 [칠, 빈칸, …] 비율. 실선은 빈 목록이다.
++pub(crate) fn dash_pattern(dash: StrokeDash, width: f64) -> Vec<f64> {
++    let ratios: &[f64] = match dash {
++        StrokeDash::Solid => &[],
++        StrokeDash::Dash => &[7.3, 4.4],
++        StrokeDash::Dot => &[1.47, 2.2],
++        StrokeDash::DashDot => &[14.64, 4.44, 1.47, 4.44],
++        StrokeDash::DashDotDot => &[14.64, 4.44, 1.47, 4.44, 1.47, 4.44],
++        StrokeDash::LongDash => &[14.64, 4.44],
++        // 둥근 끝을 단 길이 0 인 칠 = 지름이 선 굵기인 점.
++        StrokeDash::Circle => &[0.01, 2.02],
++    };
++    ratios.iter().map(|ratio| ratio * width).collect()
++}
++
++/// 그릴 화살표 머리. 좌표는 이미 쪽 좌표로 옮겨져 있다.
++pub(crate) struct ArrowHead {
++    pub commands: Vec<PathCommand>,
++    /// 선 색으로 칠한다.
++    pub filled: bool,
++    /// 선 굵기로 테두리를 긋는다.
++    pub stroked: bool,
++    /// 본선을 끝점에서 이만큼 줄인다.
++    pub line_cut: f64,
++}
++
++/// 화살표 머리를 만든다. `tip` 은 선의 끝점, `dir` 은 선 안쪽에서 바깥쪽을 보는 단위 벡터다.
++///
++/// `size` 는 HWP 의 0~8 = 길이(작은·중간·큰) × 3 + 폭(작은·중간·큰).
++pub(crate) fn arrow_head(
++    style: ArrowStyle,
++    size: u8,
++    line_width: f64,
++    tip: (f64, f64),
++    dir: (f64, f64),
++) -> Option<ArrowHead> {
++    let unit = line_width.max(ARROW_UNIT_MIN_PX);
++    let len_level = f64::from((size / 3).min(2)) + 1.0;
++    let wid_level = f64::from(size % 3) + 1.0;
++    // 삼각형 갈래: 끝점에서 안쪽으로 2·unit·길이, 폭은 위아래로 unit·폭.
++    let (length, half) = (2.0 * unit * len_level, unit * wid_level);
++    let tri_cut = unit * len_level / wid_level;
++    // 마름모·원·네모: 끝점에 중심을 두고 1, 5/3, 3 배.
++    let node_half = |level: f64| unit * [1.0, 5.0 / 3.0, 3.0][level as usize - 1];
++    let (nx, ny) = (node_half(len_level), node_half(wid_level));
++
++    // (안쪽으로 a, 옆으로 b) → 쪽 좌표
++    let at = |a: f64, b: f64| {
++        (
++            tip.0 - dir.0 * a - dir.1 * b,
++            tip.1 - dir.1 * a + dir.0 * b,
++        )
++    };
++    let polygon = |points: &[(f64, f64)], close: bool| {
++        let mut commands: Vec<PathCommand> = points
++            .iter()
++            .enumerate()
++            .map(|(i, &(a, b))| {
++                let (x, y) = at(a, b);
++                if i == 0 {
++                    PathCommand::MoveTo(x, y)
++                } else {
++                    PathCommand::LineTo(x, y)
++                }
++            })
++            .collect();
++        if close {
++            commands.push(PathCommand::ClosePath);
++        }
++        commands
++    };
++    let solid = |commands, line_cut| ArrowHead {
++        commands,
++        filled: true,
++        stroked: false,
++        line_cut,
++    };
++    let node = |commands, filled: bool| ArrowHead {
++        commands,
++        filled,
++        stroked: !filled,
++        line_cut: if filled { 0.0 } else { nx },
++    };
++
++    Some(match style {
++        ArrowStyle::None => return None,
++        ArrowStyle::Arrow => solid(
++            polygon(&[(0.0, 0.0), (length, half), (length, -half)], true),
++            tri_cut,
++        ),
++        ArrowStyle::ConcaveArrow => solid(
++            polygon(
++                &[
++                    (0.0, 0.0),
++                    (length, half),
++                    (length * 2.0 / 3.0, 0.0),
++                    (length, -half),
++                ],
++                true,
++            ),
++            tri_cut,
++        ),
++        ArrowStyle::Spear => ArrowHead {
++            commands: polygon(&[(length, half), (0.0, 0.0), (length, -half)], false),
++            filled: false,
++            stroked: true,
++            line_cut: 0.0,
++        },
++        ArrowStyle::Diamond | ArrowStyle::OpenDiamond => node(
++            polygon(&[(nx, 0.0), (0.0, ny), (-nx, 0.0), (0.0, -ny)], true),
++            style == ArrowStyle::Diamond,
++        ),
++        ArrowStyle::Square | ArrowStyle::OpenSquare => node(
++            polygon(&[(nx, ny), (-nx, ny), (-nx, -ny), (nx, -ny)], true),
++            style == ArrowStyle::Square,
++        ),
++        ArrowStyle::Circle | ArrowStyle::OpenCircle => {
++            let (kx, ky) = (nx * CIRCLE_KAPPA, ny * CIRCLE_KAPPA);
++            let curve = |c1: (f64, f64), c2: (f64, f64), end: (f64, f64)| {
++                let (a, b, c) = (at(c1.0, c1.1), at(c2.0, c2.1), at(end.0, end.1));
++                PathCommand::CurveTo(a.0, a.1, b.0, b.1, c.0, c.1)
++            };
++            let start = at(nx, 0.0);
++            node(
++                vec![
++                    PathCommand::MoveTo(start.0, start.1),
++                    curve((nx, ky), (kx, ny), (0.0, ny)),
++                    curve((-kx, ny), (-nx, ky), (-nx, 0.0)),
++                    curve((-nx, -ky), (-kx, -ny), (0.0, -ny)),
++                    curve((kx, -ny), (nx, -ky), (nx, 0.0)),
++                    PathCommand::ClosePath,
++                ],
++                style == ArrowStyle::Circle,
++            )
++        }
++    })
++}
++
++/// 연결선(꺾은선·곡선)의 양 끝 화살표 머리와, 머리에 가리는 만큼 양 끝을 줄인 선.
++/// 방향은 끝점에서 0.5px 넘게 떨어진 첫 점으로 정한다.
++pub(crate) fn connector_shapes(path: &PathNode) -> (Vec<PathCommand>, Vec<ArrowHead>) {
++    let mut commands = path.commands.clone();
++    let (Some(ls), Some((x1, y1, x2, y2))) = (&path.line_style, path.connector_endpoints) else {
++        return (commands, Vec::new());
++    };
++    let points: Vec<(f64, f64)> = path
++        .commands
++        .iter()
++        .flat_map(|command| match *command {
++            PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => vec![(x, y)],
++            PathCommand::CurveTo(ax, ay, bx, by, x, y) => vec![(ax, ay), (bx, by), (x, y)],
++            _ => Vec::new(),
++        })
++        .collect();
++    let direction = |tip: (f64, f64), other: (f64, f64), near: Option<&(f64, f64)>| {
++        let from = near.copied().unwrap_or(other);
++        let (dx, dy) = (tip.0 - from.0, tip.1 - from.1);
++        let length = dx.hypot(dy).max(0.001);
++        (dx / length, dy / length)
++    };
++    let (start, end) = ((x1, y1), (x2, y2));
++    let away = |tip: (f64, f64)| {
++        move |p: &&(f64, f64)| (p.0 - tip.0).abs() > 0.5 || (p.1 - tip.1).abs() > 0.5
++    };
++    let start_dir = direction(start, end, points.iter().find(away(start)));
++    let end_dir = direction(end, start, points.iter().rev().find(away(end)));
++    let start_head = arrow_head(ls.start_arrow, ls.start_arrow_size, ls.width, start, start_dir);
++    let end_head = arrow_head(ls.end_arrow, ls.end_arrow_size, ls.width, end, end_dir);
++    if let (Some(head), Some(PathCommand::MoveTo(x, y))) = (&start_head, commands.first_mut()) {
++        *x -= start_dir.0 * head.line_cut;
++        *y -= start_dir.1 * head.line_cut;
++    }
++    if let (
++        Some(head),
++        Some(PathCommand::LineTo(x, y) | PathCommand::CurveTo(_, _, _, _, x, y)),
++    ) = (&end_head, commands.last_mut())
++    {
++        *x -= end_dir.0 * head.line_cut;
++        *y -= end_dir.1 * head.line_cut;
++    }
++    (commands, start_head.into_iter().chain(end_head).collect())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn points(head: &ArrowHead) -> Vec<(f64, f64)> {
++        head.commands
++            .iter()
++            .filter_map(|c| match c {
++                PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => Some((*x, *y)),
++                _ => None,
++            })
++            .collect()
++    }
++
++    // 한/글 2024 실측: 굵기 34HU 선의 중간·중간 화살표는 길이 1152HU, 반폭 575HU, 본선은 288HU 줄어든다.
++    #[test]
++    fn arrow_matches_hangul_measurement() {
++        let head = arrow_head(ArrowStyle::Arrow, 4, 34.0 / 75.0, (0.0, 0.0), (-1.0, 0.0)).unwrap();
++        let p = points(&head);
++        assert!((p[1].0 * 75.0 - 1152.0).abs() < 20.0, "{p:?}");
++        assert!((p[1].1.abs() * 75.0 - 575.0).abs() < 10.0, "{p:?}");
++        assert!((head.line_cut * 75.0 - 288.0).abs() < 6.0);
++    }
++
++    // 크기의 첫째 자리는 길이, 둘째 자리는 폭이다.
++    #[test]
++    fn arrow_size_is_length_then_width() {
++        let head = arrow_head(ArrowStyle::Arrow, 1, 0.5, (0.0, 0.0), (1.0, 0.0)).unwrap();
++        let p = points(&head);
++        assert!((p[1].0.abs() - p[1].1.abs()).abs() < 1e-9, "길이 2·1, 반폭 1·2 {p:?}");
++    }
++
++    // 원·네모·마름모는 끝점이 가운데이고, 속이 비면 본선이 테두리에서 멈춘다.
++    #[test]
++    fn node_heads_are_centred_on_the_end_point() {
++        let open = arrow_head(ArrowStyle::OpenSquare, 8, 1.0, (10.0, 5.0), (1.0, 0.0)).unwrap();
++        let p = points(&open);
++        let (cx, cy) = ((p[0].0 + p[2].0) / 2.0, (p[0].1 + p[2].1) / 2.0);
++        assert!((cx - 10.0).abs() < 1e-9 && (cy - 5.0).abs() < 1e-9);
++        assert!((open.line_cut - 3.0 * ARROW_UNIT_MIN_PX).abs() < 1e-9);
++        let filled = arrow_head(ArrowStyle::Square, 8, 1.0, (10.0, 5.0), (1.0, 0.0)).unwrap();
++        assert!(filled.filled && filled.line_cut == 0.0);
++    }
++
++    #[test]
++    fn dash_scales_with_line_width() {
++        assert!(dash_pattern(StrokeDash::Solid, 2.0).is_empty());
++        assert_eq!(dash_pattern(StrokeDash::Dash, 2.0), vec![14.6, 8.8]);
++        assert_eq!(dash_pattern(StrokeDash::DashDotDot, 1.0).len(), 6);
++    }
++}
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index 1fde16bdf..279701c9c 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -39,6 +39,7 @@ pub mod image_resolver;
+ pub(crate) mod kerning;
+ pub mod layer_renderer;
+ pub mod layout;
++pub(crate) mod line_shapes;
+ pub(crate) mod layout_frame;
+ pub mod page_layout;
+ pub mod page_number;
+@@ -565,6 +566,10 @@ pub enum StrokeDash {
+     Dot,
+     DashDot,
+     DashDotDot,
++    /// 긴 파선
++    LongDash,
++    /// 둥근 점선
++    Circle,
+ }
+ 
+ /// 선 렌더링 종류 (이중선/삼중선)
+@@ -591,6 +596,8 @@ pub enum ArrowStyle {
+     Arrow,
+     /// 오목한 화살 모양 (채움)
+     ConcaveArrow,
++    /// 선으로 그린 화살 모양
++    Spear,
+     /// 속이 빈 다이아몬드
+     OpenDiamond,
+     /// 속이 빈 원
+diff --git a/src/renderer/skia/renderer.rs b/src/renderer/skia/renderer.rs
+index afad64fef..8ef4b55e9 100644
+--- a/src/renderer/skia/renderer.rs
++++ b/src/renderer/skia/renderer.rs
+@@ -597,20 +597,15 @@ impl SkiaLayerRenderer {
+         let active_layer = node.layer.or(inherited_layer);
+         let clip_enabled = output_options.clip_enabled;
+         let apply_dash = |paint: &mut Paint, dash: StrokeDash| {
+-            let base_width = paint.stroke_width().max(1.0);
+-            let intervals: Option<[f32; 6]> = match dash {
+-                StrokeDash::Solid => None,
+-                StrokeDash::Dash => Some([6.0, 3.0, 0.0, 0.0, 0.0, 0.0]),
+-                StrokeDash::Dot => Some([2.0, 2.0, 0.0, 0.0, 0.0, 0.0]),
+-                StrokeDash::DashDot => Some([6.0, 3.0, 2.0, 3.0, 0.0, 0.0]),
+-                StrokeDash::DashDotDot => Some([6.0, 3.0, 2.0, 3.0, 2.0, 3.0]),
+-            };
+-            if let Some(intervals) = intervals {
+-                let intervals = intervals
+-                    .into_iter()
+-                    .filter(|value| *value > 0.0)
+-                    .map(|value| value * base_width)
+-                    .collect::<Vec<_>>();
++            let base_width = f64::from(paint.stroke_width().max(1.0));
++            let intervals = crate::renderer::line_shapes::dash_pattern(dash, base_width)
++                .into_iter()
++                .map(|value| value as f32)
++                .collect::<Vec<_>>();
++            if !intervals.is_empty() {
++                if dash == StrokeDash::Circle {
++                    paint.set_stroke_cap(paint::Cap::Round);
++                }
+                 if let Some(effect) = PathEffect::dash(&intervals, 0.0) {
+                     paint.set_path_effect(effect);
+                 }
+diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
+index 79191007c..2be144b80 100644
+--- a/src/renderer/svg.rs
++++ b/src/renderer/svg.rs
+@@ -586,7 +586,14 @@ impl SvgRenderer {
+             }
+             RenderNodeType::Path(path) => {
+                 self.open_shape_transform(&path.transform, &node.bbox);
+-                self.draw_path_with_gradient(&path.commands, &path.style, path.gradient.as_deref());
++                let (commands, heads) = super::line_shapes::connector_shapes(path);
++                self.draw_path_with_gradient(&commands, &path.style, path.gradient.as_deref());
++                if let Some(ref ls) = path.line_style {
++                    let color = color_to_svg(ls.color);
++                    for head in heads {
++                        self.draw_arrow_head(&head, &color, ls.width);
++                    }
++                }
+             }
+             RenderNodeType::Equation(eq) => {
+                 // 수식 SVG 조각을 bbox 위치에 배치
+@@ -1097,191 +1104,26 @@ impl SvgRenderer {
+         }
+     }
+ 
+-    /// 화살표 마커 SVG 정의 생성 (중복 시 기존 ID 반환)
+-    ///
+-    /// HWP 화살표 크기(0-8): {작은,중간,큰} × {작은,중간,큰} (너비 × 길이)
+-    /// 선 두께와 길이를 고려하여 마커 크기 결정
+-    fn ensure_arrow_marker(
+-        &mut self,
+-        color: &str,
+-        stroke_width: f64,
+-        line_len: f64,
+-        arrow: &super::ArrowStyle,
+-        arrow_size: u8,
+-        is_start: bool,
+-    ) -> String {
+-        let type_name = match arrow {
+-            super::ArrowStyle::Arrow => "arrow",
+-            super::ArrowStyle::ConcaveArrow => "concave",
+-            super::ArrowStyle::OpenDiamond => "odiamond",
+-            super::ArrowStyle::OpenCircle => "ocircle",
+-            super::ArrowStyle::OpenSquare => "osquare",
+-            super::ArrowStyle::Diamond => "diamond",
+-            super::ArrowStyle::Circle => "circle",
+-            super::ArrowStyle::Square => "square",
+-            super::ArrowStyle::None => "none",
+-        };
+-        let dir = if is_start { "s" } else { "e" };
+-        let color_id = color.replace('#', "");
+-        let id = format!("mk-{}-{}-{}-{}", type_name, dir, color_id, arrow_size);
+-
+-        if !self.defs_ids.insert(id.clone()) {
+-            return id;
+-        }
+-
+-        // HWP 화살표 크기 → 너비/길이 배율
+-        // arrow_size: 0=작은-작은, 1=작은-중간, 2=작은-큰,
+-        //             3=중간-작은, 4=중간-중간, 5=중간-큰,
+-        //             6=큰-작은, 7=큰-중간, 8=큰-큰
+-        let width_level = arrow_size / 3; // 0=작은, 1=중간, 2=큰
+-        let length_level = arrow_size % 3; // 0=작은, 1=중간, 2=큰
+-
+-        // 너비 배율 (선 두께 대비 화살표 높이)
+-        let width_mult = match width_level {
+-            0 => 1.5, // 작은: 선 두께의 1.5배
+-            1 => 2.5, // 중간: 선 두께의 2.5배
+-            _ => 3.5, // 큰: 선 두께의 3.5배
+-        };
+-        // 길이 배율 (화살표 높이 대비 길이)
+-        let length_mult = match length_level {
+-            0 => 1.0, // 작은
+-            1 => 1.5, // 중간
+-            _ => 2.0, // 큰
+-        };
+-
+-        let arrow_h = (stroke_width * width_mult).max(3.0);
+-        let arrow_w = (arrow_h * length_mult).min(line_len * 0.3); // 선 길이의 30% 이하
+-        let half_h = arrow_h / 2.0;
+-
+-        let def = match arrow {
+-            super::ArrowStyle::Arrow => {
+-                // 선이 화살표 길이만큼 줄어드므로 refX는 화살표 밑변(base) 위치
+-                // start: refX=arrow_w (밑변이 줄어든 시작점에 정렬, 팁은 원래 시작점 방향)
+-                // end:   refX=0 (밑변이 줄어든 끝점에 정렬, 팁은 원래 끝점 방향)
+-                if is_start {
+-                    format!(
+-                        "<marker id=\"{}\" viewBox=\"0 0 {} {}\" refX=\"{}\" refY=\"{}\" markerWidth=\"{}\" markerHeight=\"{}\" orient=\"auto\" markerUnits=\"userSpaceOnUse\">\
+-                        <path d=\"M {} 0 L 0 {} L {} {}\" fill=\"{}\" stroke=\"none\"/></marker>\n",
+-                        id, arrow_w, arrow_h, arrow_w, half_h, arrow_w, arrow_h,
+-                        arrow_w, half_h, arrow_w, arrow_h, color,
+-                    )
+-                } else {
+-                    format!(
+-                        "<marker id=\"{}\" viewBox=\"0 0 {} {}\" refX=\"0\" refY=\"{}\" markerWidth=\"{}\" markerHeight=\"{}\" orient=\"auto\" markerUnits=\"userSpaceOnUse\">\
+-                        <path d=\"M 0 0 L {} {} L 0 {}\" fill=\"{}\" stroke=\"none\"/></marker>\n",
+-                        id, arrow_w, arrow_h, half_h, arrow_w, arrow_h,
+-                        arrow_w, half_h, arrow_h, color,
+-                    )
+-                }
+-            }
+-            super::ArrowStyle::ConcaveArrow => {
+-                let concave = arrow_w * 0.3;
+-                if is_start {
+-                    format!(
+-                        "<marker id=\"{}\" viewBox=\"0 0 {} {}\" refX=\"{}\" refY=\"{}\" markerWidth=\"{}\" markerHeight=\"{}\" orient=\"auto\" markerUnits=\"userSpaceOnUse\">\
+-                        <path d=\"M {} 0 L 0 {} L {} {} L {} {} Z\" fill=\"{}\" stroke=\"none\"/></marker>\n",
+-                        id, arrow_w, arrow_h, arrow_w, half_h, arrow_w, arrow_h,
+-                        arrow_w, half_h, arrow_w, arrow_h, concave, half_h, color,
+-                    )
+-                } else {
+-                    format!(
+-                        "<marker id=\"{}\" viewBox=\"0 0 {} {}\" refX=\"0\" refY=\"{}\" markerWidth=\"{}\" markerHeight=\"{}\" orient=\"auto\" markerUnits=\"userSpaceOnUse\">\
+-                        <path d=\"M 0 0 L {} {} L 0 {} L {} {} Z\" fill=\"{}\" stroke=\"none\"/></marker>\n",
+-                        id, arrow_w, arrow_h, half_h, arrow_w, arrow_h,
+-                        arrow_w, half_h, arrow_h, arrow_w - concave, half_h, color,
+-                    )
+-                }
+-            }
+-            super::ArrowStyle::OpenDiamond => {
+-                let half_w = arrow_w / 2.0;
+-                let sw = (stroke_width * 0.3).max(0.5);
+-                let ref_x = if is_start { arrow_w } else { 0.0 };
+-                format!(
+-                    "<marker id=\"{}\" viewBox=\"0 0 {} {}\" refX=\"{}\" refY=\"{}\" markerWidth=\"{}\" markerHeight=\"{}\" orient=\"auto\" markerUnits=\"userSpaceOnUse\">\
+-                    <path d=\"M {} 0 L {} {} L {} {} L 0 {} Z\" fill=\"white\" stroke=\"{}\" stroke-width=\"{}\"/></marker>\n",
+-                    id, arrow_w, arrow_h, ref_x, half_h, arrow_w, arrow_h,
+-                    half_w, arrow_w, half_h, half_w, arrow_h, half_h, color, sw,
+-                )
+-            }
+-            super::ArrowStyle::OpenCircle => {
+-                let half_w = arrow_w / 2.0;
+-                let rx = half_w * 0.8;
+-                let ry = half_h * 0.8;
+-                let sw = (stroke_width * 0.3).max(0.5);
+-                let ref_x = if is_start { arrow_w } else { 0.0 };
+-                format!(
+-                    "<marker id=\"{}\" viewBox=\"0 0 {} {}\" refX=\"{}\" refY=\"{}\" markerWidth=\"{}\" markerHeight=\"{}\" orient=\"auto\" markerUnits=\"userSpaceOnUse\">\
+-                    <ellipse cx=\"{}\" cy=\"{}\" rx=\"{}\" ry=\"{}\" fill=\"white\" stroke=\"{}\" stroke-width=\"{}\"/></marker>\n",
+-                    id, arrow_w, arrow_h, ref_x, half_h, arrow_w, arrow_h,
+-                    half_w, half_h, rx, ry, color, sw,
+-                )
+-            }
+-            super::ArrowStyle::OpenSquare => {
+-                let sw = (stroke_width * 0.3).max(0.5);
+-                let ref_x = if is_start { arrow_w } else { 0.0 };
+-                format!(
+-                    "<marker id=\"{}\" viewBox=\"0 0 {} {}\" refX=\"{}\" refY=\"{}\" markerWidth=\"{}\" markerHeight=\"{}\" orient=\"auto\" markerUnits=\"userSpaceOnUse\">\
+-                    <rect x=\"0\" y=\"0\" width=\"{}\" height=\"{}\" fill=\"white\" stroke=\"{}\" stroke-width=\"{}\"/></marker>\n",
+-                    id, arrow_w, arrow_h, ref_x, half_h, arrow_w, arrow_h,
+-                    arrow_w, arrow_h, color, sw,
+-                )
+-            }
+-            super::ArrowStyle::Diamond => {
+-                let half_w = arrow_w / 2.0;
+-                let ref_x = if is_start { arrow_w } else { 0.0 };
+-                format!(
+-                    "<marker id=\"{}\" viewBox=\"0 0 {} {}\" refX=\"{}\" refY=\"{}\" markerWidth=\"{}\" markerHeight=\"{}\" orient=\"auto\" markerUnits=\"userSpaceOnUse\">\
+-                    <path d=\"M {} 0 L {} {} L {} {} L 0 {} Z\" fill=\"{}\" stroke=\"none\"/></marker>\n",
+-                    id, arrow_w, arrow_h, ref_x, half_h, arrow_w, arrow_h,
+-                    half_w, arrow_w, half_h, half_w, arrow_h, half_h, color,
+-                )
+-            }
+-            super::ArrowStyle::Circle => {
+-                let half_w = arrow_w / 2.0;
+-                let rx = half_w * 0.8;
+-                let ry = half_h * 0.8;
+-                let ref_x = if is_start { arrow_w } else { 0.0 };
+-                format!(
+-                    "<marker id=\"{}\" viewBox=\"0 0 {} {}\" refX=\"{}\" refY=\"{}\" markerWidth=\"{}\" markerHeight=\"{}\" orient=\"auto\" markerUnits=\"userSpaceOnUse\">\
+-                    <ellipse cx=\"{}\" cy=\"{}\" rx=\"{}\" ry=\"{}\" fill=\"{}\" stroke=\"none\"/></marker>\n",
+-                    id, arrow_w, arrow_h, ref_x, half_h, arrow_w, arrow_h,
+-                    half_w, half_h, rx, ry, color,
+-                )
+-            }
+-            super::ArrowStyle::Square => {
+-                let ref_x = if is_start { arrow_w } else { 0.0 };
+-                format!(
+-                    "<marker id=\"{}\" viewBox=\"0 0 {} {}\" refX=\"{}\" refY=\"{}\" markerWidth=\"{}\" markerHeight=\"{}\" orient=\"auto\" markerUnits=\"userSpaceOnUse\">\
+-                    <rect x=\"0\" y=\"0\" width=\"{}\" height=\"{}\" fill=\"{}\" stroke=\"none\"/></marker>\n",
+-                    id, arrow_w, arrow_h, ref_x, half_h, arrow_w, arrow_h,
+-                    arrow_w, arrow_h, color,
+-                )
++    /// 화살표 머리 하나를 그린다
++    fn draw_arrow_head(&mut self, head: &super::line_shapes::ArrowHead, color: &str, width: f64) {
++        let mut d = String::new();
++        for command in &head.commands {
++            match command {
++                PathCommand::MoveTo(x, y) => d.push_str(&format!("M{x:.2},{y:.2} ")),
++                PathCommand::LineTo(x, y) => d.push_str(&format!("L{x:.2},{y:.2} ")),
++                PathCommand::CurveTo(ax, ay, bx, by, x, y) => d.push_str(&format!(
++                    "C{ax:.2},{ay:.2} {bx:.2},{by:.2} {x:.2},{y:.2} "
++                )),
++                PathCommand::ClosePath => d.push('Z'),
++                PathCommand::ArcTo(..) => {}
+             }
+-            super::ArrowStyle::None => return id,
+-        };
+-
+-        self.defs.push(def);
+-        id
+-    }
+-
+-    /// 화살표 크기(arrow_w, arrow_h) 계산
+-    /// ensure_arrow_marker와 동일한 로직으로 화살표 길이를 반환
+-    fn calc_arrow_dims(stroke_width: f64, line_len: f64, arrow_size: u8) -> (f64, f64) {
+-        let width_level = arrow_size / 3;
+-        let length_level = arrow_size % 3;
+-        let width_mult = match width_level {
+-            0 => 1.5,
+-            1 => 2.5,
+-            _ => 3.5,
+-        };
+-        let length_mult = match length_level {
+-            0 => 1.0,
+-            1 => 1.5,
+-            _ => 2.0,
+-        };
+-        let arrow_h = (stroke_width * width_mult).max(3.0);
+-        let arrow_w = (arrow_h * length_mult).min(line_len * 0.3);
+-        (arrow_w, arrow_h)
++        }
++        let fill = if head.filled { color } else { "none" };
++        let stroke = if head.stroked { color } else { "none" };
++        self.output.push_str(&format!(
++            "<path d=\"{}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{width}\"/>\n",
++            d.trim_end(),
++        ));
+     }
+ 
+     /// 그라데이션 색상 stop 목록 생성
+@@ -1335,13 +1177,7 @@ impl SvgRenderer {
+                 color_to_svg(stroke),
+                 style.stroke_width
+             ));
+-            match style.stroke_dash {
+-                StrokeDash::Dash => attrs.push_str(" stroke-dasharray=\"6 3\""),
+-                StrokeDash::Dot => attrs.push_str(" stroke-dasharray=\"2 2\""),
+-                StrokeDash::DashDot => attrs.push_str(" stroke-dasharray=\"6 3 2 3\""),
+-                StrokeDash::DashDotDot => attrs.push_str(" stroke-dasharray=\"6 3 2 3 2 3\""),
+-                _ => {}
+-            }
++            attrs.push_str(&dash_attrs(style.stroke_dash, style.stroke_width));
+         }
+ 
+         if style.opacity < 1.0 {
+@@ -1421,13 +1257,7 @@ impl SvgRenderer {
+                 color_to_svg(stroke),
+                 style.stroke_width
+             ));
+-            match style.stroke_dash {
+-                StrokeDash::Dash => attrs.push_str(" stroke-dasharray=\"6 3\""),
+-                StrokeDash::Dot => attrs.push_str(" stroke-dasharray=\"2 2\""),
+-                StrokeDash::DashDot => attrs.push_str(" stroke-dasharray=\"6 3 2 3\""),
+-                StrokeDash::DashDotDot => attrs.push_str(" stroke-dasharray=\"6 3 2 3 2 3\""),
+-                _ => {}
+-            }
++            attrs.push_str(&dash_attrs(style.stroke_dash, style.stroke_width));
+         }
+ 
+         self.output.push_str(&format!("<path {}/>\n", attrs));
+@@ -3500,65 +3330,51 @@ impl Renderer for SvgRenderer {
+         let dy = y2 - y1;
+         let line_len = (dx * dx + dy * dy).sqrt();
+ 
+-        // 화살표 머리 크기만큼 선 끝점 조정
+-        // 선이 화살표 머리 안으로 침범하지 않도록 줄임
++        // 화살표 머리가 덮는 만큼 선 끝점을 줄인다
+         let mut lx1 = x1;
+         let mut ly1 = y1;
+         let mut lx2 = x2;
+         let mut ly2 = y2;
+-        let mut marker_start_attr = String::new();
+-        let mut marker_end_attr = String::new();
++        let mut heads = Vec::new();
+ 
+         if line_len > 0.0 {
+             let ux = dx / line_len; // 단위 벡터
+             let uy = dy / line_len;
+ 
+-            if style.start_arrow != super::ArrowStyle::None {
+-                let (arrow_w, _) = Self::calc_arrow_dims(width, line_len, style.start_arrow_size);
+-                let marker_id = self.ensure_arrow_marker(
+-                    &color,
+-                    width,
+-                    line_len,
+-                    &style.start_arrow,
+-                    style.start_arrow_size,
+-                    true,
+-                );
+-                marker_start_attr = format!(" marker-start=\"url(#{})\"", marker_id);
+-                // 시작점을 화살표 길이만큼 전진
+-                lx1 += ux * arrow_w;
+-                ly1 += uy * arrow_w;
++            if let Some(head) = super::line_shapes::arrow_head(
++                style.start_arrow,
++                style.start_arrow_size,
++                width,
++                (x1, y1),
++                (-ux, -uy),
++            ) {
++                lx1 += ux * head.line_cut;
++                ly1 += uy * head.line_cut;
++                heads.push(head);
+             }
+-            if style.end_arrow != super::ArrowStyle::None {
+-                let (arrow_w, _) = Self::calc_arrow_dims(width, line_len, style.end_arrow_size);
+-                let marker_id = self.ensure_arrow_marker(
+-                    &color,
+-                    width,
+-                    line_len,
+-                    &style.end_arrow,
+-                    style.end_arrow_size,
+-                    false,
+-                );
+-                marker_end_attr = format!(" marker-end=\"url(#{})\"", marker_id);
+-                // 끝점을 화살표 길이만큼 후퇴
+-                lx2 -= ux * arrow_w;
+-                ly2 -= uy * arrow_w;
++            if let Some(head) = super::line_shapes::arrow_head(
++                style.end_arrow,
++                style.end_arrow_size,
++                width,
++                (x2, y2),
++                (ux, uy),
++            ) {
++                lx2 -= ux * head.line_cut;
++                ly2 -= uy * head.line_cut;
++                heads.push(head);
+             }
+         }
+ 
+-        let mut attrs = format!(
+-            "x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"{}\"",
+-            lx1, ly1, lx2, ly2, color, width,
+-        );
+-        match style.dash {
+-            super::StrokeDash::Dash => attrs.push_str(" stroke-dasharray=\"6 3\""),
+-            super::StrokeDash::Dot => attrs.push_str(" stroke-dasharray=\"2 2\""),
+-            super::StrokeDash::DashDot => attrs.push_str(" stroke-dasharray=\"6 3 2 3\""),
+-            super::StrokeDash::DashDotDot => attrs.push_str(" stroke-dasharray=\"6 3 2 3 2 3\""),
+-            _ => {} // Solid
++        // 두 머리가 선을 다 덮으면 본선은 없다
++        if heads.is_empty() || (lx2 - lx1) * dx + (ly2 - ly1) * dy > 0.0 {
++            self.output.push_str(&format!(
++                "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"{}\"{}/>\n",
++                lx1, ly1, lx2, ly2, color, width, dash_attrs(style.dash, width),
++            ));
++        }
++        for head in &heads {
++            self.draw_arrow_head(head, &color, width);
+         }
+-        attrs.push_str(&marker_start_attr);
+-        attrs.push_str(&marker_end_attr);
+-        self.output.push_str(&format!("<line {}/>\n", attrs));
+     }
+ 
+     fn draw_ellipse(&mut self, cx: f64, cy: f64, rx: f64, ry: f64, style: &ShapeStyle) {
+@@ -3614,6 +3430,21 @@ impl Renderer for SvgRenderer {
+     }
+ }
+ 
++/// 점선 간격 속성. 실선이면 빈 문자열이다.
++fn dash_attrs(dash: StrokeDash, width: f64) -> String {
++    let pattern = super::line_shapes::dash_pattern(dash, width.max(0.5));
++    if pattern.is_empty() {
++        return String::new();
++    }
++    let list: Vec<String> = pattern.iter().map(|value| format!("{value:.2}")).collect();
++    let cap = if dash == StrokeDash::Circle {
++        " stroke-linecap=\"round\""
++    } else {
++        ""
++    };
++    format!(" stroke-dasharray=\"{}\"{cap}", list.join(" "))
++}
++
+ /// COLORREF (BGR) → SVG 색상 문자열 변환
+ fn color_to_svg(color: u32) -> String {
+     let b = (color >> 16) & 0xFF;
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+index e642b993e..a81daaedd 100644
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -85,6 +85,56 @@ fn flow_noninline_picture(ctrl: &Control) -> Option<&crate::model::image::Pictur
+     }
+ }
+ 
++/// 선언 높이가 첫 조각의 높이뿐인 표인가. 한/글이 나머지 조각을 다음 쪽에 그렸다는 증거는 둘이다.
++/// - 다음 문단의 저장 자리가 새 쪽에서 정확히 '남은 행 높이 + 표 바깥 여백' 만큼 내려와 있다.
++/// - 다음 문단이 쪽 나누기(또는 문단 앞에서 항상 쪽 나눔)로 시작해 그 자리를 알 수 없으면, 선언 아랫변이 본문 바닥에 닿아 있다.
++fn table_declares_only_first_fragment(
++    para: &Paragraph,
++    table: &crate::model::table::Table,
++    effective_height: f64,
++    next_paragraph: Option<&Paragraph>,
++    styles: &ResolvedStyleSet,
++    page_base: i32,
++    body_height: f64,
++    dpi: f64,
++) -> bool {
++    let to_hu = |px: f64| (px * 7200.0 / dpi).round() as i64;
++    let remainder = to_hu(effective_height) - i64::from(table.common.height);
++    let margins = i64::from(table.common.margin.top) + i64::from(table.common.margin.bottom);
++    let stored_vpos = |p: &Paragraph| {
++        p.line_segs
++            .iter()
++            .find(|ls| !is_synthetic_line_seg(ls))
++            .map(|ls| i64::from(ls.vertical_pos))
++    };
++    if !matches!(
++        table.page_break,
++        crate::model::table::TablePageBreak::RowBreak
++    ) || table.common.treat_as_char
++        || remainder <= 500
++    {
++        return false;
++    }
++    let Some(next) = next_paragraph else {
++        return false;
++    };
++    let next_starts_page = next.column_type == ColumnBreakType::Page
++        || styles
++            .para_styles
++            .get(next.para_shape_id as usize)
++            .is_some_and(|style| style.page_break_before);
++    if next_starts_page {
++        // 앞 쪽에서 이어진 조각으로 시작한 쪽은 첫 문단 자리가 기준으로 잡혀 있어, 쪽 처음(0)으로도 본다.
++        return stored_vpos(para).is_some_and(|top| {
++            [i64::from(page_base), 0].iter().any(|base| {
++                let gap = to_hu(body_height) - (top - base + i64::from(table.common.height));
++                (0..=margins + 150).contains(&gap)
++            })
++        });
++    }
++    stored_vpos(next).is_some_and(|vpos| (vpos - remainder - margins).abs() <= 150)
++}
++
+ /// [#2085] 표 행-스캔 분할점 캐리 (값 왕복). split_end_cut 은 move.
+ struct BlockTableRowScan {
+     consumed: f64,
+@@ -378,6 +428,8 @@ struct BlockRowScanVars {
+     split_band_reserve: f64,
+     /// [deepRFP] 행 통째 넣기 판정에만 쓰는 조각 바닥 여유(px).
+     whole_row_reserve: f64,
++    /// 글은 이 쪽에서 끝나고 빈 나머지 높이만 다음 쪽에 있는 표(`table_declares_only_first_fragment`).
++    declares_only_first_fragment: bool,
+ }
+ 
+ /// [#2064] `compute_endnote_metrics` 의 호출-시점 입력 묶음 — 라운드 5 클로저의 캡처를
+@@ -22108,6 +22160,7 @@ impl TypesetEngine {
+             split_band_used,
+             split_band_reserve,
+             whole_row_reserve,
++            declares_only_first_fragment,
+         } = v;
+         let BlockTableRowScan {
+             mut consumed,
+@@ -23227,6 +23280,31 @@ impl TypesetEngine {
+             }
+             let native_short_parent_child_splittable =
+                 layout_engine.native_short_parent_child_row_is_fragmentable(table, r, styles);
++            // 글을 이 쪽에 다 두고, 남은 빈 높이를 다음 쪽에 잇는다.
++            if declares_only_first_fragment
++                && r + 1 == row_count
++                && row_start_cut.is_empty()
++                && !is_continuation
++            {
++                let band = (avail_for_rows - consumed - cs_before).max(0.0);
++                let declared =
++                    hwpunit_to_px(table.common.height.min(i32::MAX as u32) as i32, self.dpi);
++                let probe = layout_engine.advance_row_cut(table, r, &[], f64::MAX, styles);
++                let padding =
++                    layout_engine.row_remaining_visible_padding_height(table, r, &[], styles);
++                if declared <= band + 0.5
++                    && row_total > band + 6.0
++                    && probe.consumed_height > 0.0
++                    && probe.consumed_height + padding <= band + 0.5
++                {
++                    consumed += cs_before + band;
++                    end_row = r + 1;
++                    end_row_height_override = Some(band);
++                    split_end_cut = probe.end_cut;
++                    split_end_limit = band;
++                    break;
++                }
++            }
+             let splittable = can_intra_split
+                 && (mt.is_row_splittable(r) || native_short_parent_child_splittable);
+             if !splittable {
+@@ -25190,6 +25268,18 @@ impl TypesetEngine {
+         // body frame. Measured overshoot buckets cannot distinguish a font-metric
+         // drift from a real source-owned fragment boundary.
+         let rowbreak_at_fragment_start = st.current_items.is_empty();
++        // 선언만 보고 통째로 놓으면 다음 쪽 조각이 사라지고 뒤가 모두 당겨진다.
++        let declares_only_first_fragment = next_rewinds_after_table
++            && table_declares_only_first_fragment(
++                para,
++                table,
++                ft.effective_height,
++                paragraphs_all.get(para_idx + 1),
++                styles,
++                st.vpos_page_base.unwrap_or(0),
++                st.base_available_height(),
++                self.dpi,
++            );
+         let midpage_rowbreak_has_saved_object_bottom = para
+             .line_segs
+             .iter()
+@@ -25335,7 +25425,8 @@ impl TypesetEngine {
+             && !hwpx_tac_cell_leftover_missing_owned_line;
+         let declared_table_whole_fits = near_measured_rowbreak_fits
+             || hwpx_tac_cell_leftover_declared_fits
+-            || (!uses_painted_row_footprint_for_whole_fit
++            || (!declares_only_first_fragment
++                && !uses_painted_row_footprint_for_whole_fit
+                 && declared_fit_scope_ok
+                 // This HWPX compatibility route uses the measured table height,
+                 // not the declared object height. Requiring the declared object to
+@@ -27197,6 +27288,16 @@ impl TypesetEngine {
+             } else {
+                 LANDSCAPE_ROWBREAK_SHORT_ROW_MAX_HEIGHT_PX
+             };
++            let declares_only_first_fragment = table_declares_only_first_fragment(
++                para,
++                table,
++                cut_row_h.iter().sum::<f64>() + cs * row_count.saturating_sub(1) as f64,
++                source.next_paragraph,
++                styles,
++                st.vpos_page_base.unwrap_or(0),
++                base_available,
++                self.dpi,
++            );
+             // [Task #1025] split_block_start: 블록 분할 시 연속분 커서 복귀 기록.
+             let issue2424_scan_started = issue2424_step_enabled.then(std::time::Instant::now);
+             let BlockTableRowScan {
+@@ -27237,6 +27338,7 @@ impl TypesetEngine {
+                     split_band_used,
+                     split_band_reserve,
+                     whole_row_reserve: fit_bottom_reserve,
++                    declares_only_first_fragment,
+                 },
+                 BlockTableRowScan {
+                     consumed: 0.0,
+@@ -27375,6 +27477,7 @@ impl TypesetEngine {
+                                 split_band_used,
+                                 split_band_reserve,
+                                 whole_row_reserve: fit_bottom_reserve,
++                    declares_only_first_fragment,
+                             },
+                             BlockTableRowScan {
+                                 consumed: 0.0,
+@@ -27457,6 +27560,7 @@ impl TypesetEngine {
+ 
+             if end_row >= row_count && split_end_limit == 0.0 {
+                 let skip_terminal_empty_sliver = is_continuation
++                    && !declares_only_first_fragment
+                     && !start_cut.is_empty()
+                     && !start_cut_is_block
+                     && mt.allows_row_break_split()
+diff --git a/src/renderer/web_canvas.rs b/src/renderer/web_canvas.rs
+index 272a279f1..3a0d99252 100644
+--- a/src/renderer/web_canvas.rs
++++ b/src/renderer/web_canvas.rs
+@@ -1065,87 +1065,12 @@ impl WebCanvasRenderer {
+ 
+     fn render_path(&mut self, bbox: &BoundingBox, path: &PathNode, restore_transform: bool) {
+         self.open_shape_transform(&path.transform, bbox);
+-        self.draw_path_with_gradient(&path.commands, &path.style, path.gradient.as_deref());
+-        if let (Some(ref ls), Some((x1, y1, x2, y2))) = (&path.line_style, path.connector_endpoints)
+-        {
++        let (commands, heads) = super::line_shapes::connector_shapes(path);
++        self.draw_path_with_gradient(&commands, &path.style, path.gradient.as_deref());
++        if let Some(ref ls) = path.line_style {
+             let color = color_to_css(ls.color);
+-            let width = ls.width;
+-            let cmds = &path.commands;
+-            let len = ((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1))
+-                .sqrt()
+-                .max(1.0);
+-            if ls.start_arrow != super::ArrowStyle::None {
+-                let (dx, dy) = {
+-                    let mut found = (x1 - x2, y1 - y2);
+-                    for cmd in cmds.iter().skip(1) {
+-                        let (px, py) = match cmd {
+-                            super::PathCommand::LineTo(px, py) => (*px, *py),
+-                            super::PathCommand::CurveTo(cx, cy, _, _, _, _) => (*cx, *cy),
+-                            _ => continue,
+-                        };
+-                        if (x1 - px).abs() > 0.5 || (y1 - py).abs() > 0.5 {
+-                            found = (x1 - px, y1 - py);
+-                            break;
+-                        }
+-                    }
+-                    found
+-                };
+-                let d = (dx * dx + dy * dy).sqrt().max(0.001);
+-                let (aw, ah) = calc_arrow_dims(width, len, ls.start_arrow_size);
+-                draw_arrow_head(
+-                    &self.ctx,
+-                    x1,
+-                    y1,
+-                    dx / d,
+-                    dy / d,
+-                    aw,
+-                    ah,
+-                    &ls.start_arrow,
+-                    &color,
+-                    width,
+-                );
+-            }
+-            if ls.end_arrow != super::ArrowStyle::None {
+-                let (dx, dy) = {
+-                    let mut pts: Vec<(f64, f64)> = Vec::new();
+-                    for cmd in cmds.iter() {
+-                        match cmd {
+-                            super::PathCommand::MoveTo(px, py)
+-                            | super::PathCommand::LineTo(px, py) => {
+-                                pts.push((*px, *py));
+-                            }
+-                            super::PathCommand::CurveTo(_, _, cx, cy, ex, ey) => {
+-                                pts.push((*cx, *cy));
+-                                pts.push((*ex, *ey));
+-                            }
+-                            _ => {}
+-                        }
+-                    }
+-                    let mut found = (x2 - x1, y2 - y1);
+-                    for i in (0..pts.len()).rev() {
+-                        let ddx = x2 - pts[i].0;
+-                        let ddy = y2 - pts[i].1;
+-                        if ddx.abs() > 0.5 || ddy.abs() > 0.5 {
+-                            found = (x2 - pts[i].0, y2 - pts[i].1);
+-                            break;
+-                        }
+-                    }
+-                    found
+-                };
+-                let d = (dx * dx + dy * dy).sqrt().max(0.001);
+-                let (aw, ah) = calc_arrow_dims(width, len, ls.end_arrow_size);
+-                draw_arrow_head(
+-                    &self.ctx,
+-                    x2,
+-                    y2,
+-                    dx / d,
+-                    dy / d,
+-                    aw,
+-                    ah,
+-                    &ls.end_arrow,
+-                    &color,
+-                    width,
+-                );
++            for head in heads {
++                self.draw_arrow_head(&head, &color, ls.width);
+             }
+         }
+         if restore_transform {
+@@ -1208,7 +1133,7 @@ impl WebCanvasRenderer {
+             }
+             // 한글 편집 화면의 테두리는 굵은 파선이 아니라 잔 점선이다 — 오라클 화면
+             // 실측(2px on / 2px off)에 맞춘다. `svg.rs` 의 stroke-dasharray 와 같은 값.
+-            self.set_line_dash(&StrokeDash::Dot);
++            self.set_dash_array(&[2.0, 2.0]);
+             self.ctx.set_stroke_style_str("#999999");
+             self.ctx.set_line_width(1.0);
+             self.ctx
+@@ -1253,7 +1178,7 @@ impl WebCanvasRenderer {
+         }
+         self.ctx.set_fill_style_str(&color_to_css(ph.fill_color));
+         self.ctx.fill_rect(bbox.x, bbox.y, bbox.width, bbox.height);
+-        self.set_line_dash(&StrokeDash::Dash);
++        self.set_dash_array(&[6.0, 3.0]);
+         self.ctx
+             .set_stroke_style_str(&color_to_css(ph.stroke_color));
+         self.ctx.set_line_width(1.0);
+@@ -1562,42 +1487,54 @@ impl WebCanvasRenderer {
+         node.bbox.x < body_left || node.bbox.x + node.bbox.width > body_right
+     }
+ 
+-    /// 선 대시 패턴 설정
+-    fn set_line_dash(&self, dash: &StrokeDash) {
+-        let pattern: js_sys::Array = match dash {
+-            StrokeDash::Solid => js_sys::Array::new(),
+-            StrokeDash::Dash => {
+-                let arr = js_sys::Array::new();
+-                arr.push(&JsValue::from_f64(6.0));
+-                arr.push(&JsValue::from_f64(3.0));
+-                arr
+-            }
+-            StrokeDash::Dot => {
+-                let arr = js_sys::Array::new();
+-                arr.push(&JsValue::from_f64(2.0));
+-                arr.push(&JsValue::from_f64(2.0));
+-                arr
+-            }
+-            StrokeDash::DashDot => {
+-                let arr = js_sys::Array::new();
+-                arr.push(&JsValue::from_f64(6.0));
+-                arr.push(&JsValue::from_f64(3.0));
+-                arr.push(&JsValue::from_f64(2.0));
+-                arr.push(&JsValue::from_f64(3.0));
+-                arr
+-            }
+-            StrokeDash::DashDotDot => {
+-                let arr = js_sys::Array::new();
+-                arr.push(&JsValue::from_f64(6.0));
+-                arr.push(&JsValue::from_f64(3.0));
+-                arr.push(&JsValue::from_f64(2.0));
+-                arr.push(&JsValue::from_f64(3.0));
+-                arr.push(&JsValue::from_f64(2.0));
+-                arr.push(&JsValue::from_f64(3.0));
+-                arr
++    /// 선 대시 패턴 설정. 선이 화면 한 점보다 가늘면 간격은 한 점 굵기로 셈해 점이 뭉개지지 않게 한다.
++    fn set_line_dash(&self, dash: &StrokeDash, width: f64) {
++        let device_px = if self.scale > 0.0 { 1.0 / self.scale } else { 1.0 };
++        self.set_dash_array(&super::line_shapes::dash_pattern(
++            *dash,
++            width.max(device_px),
++        ));
++        if *dash == StrokeDash::Circle {
++            self.ctx.set_line_cap("round");
++        }
++    }
++
++    fn set_dash_array(&self, pattern: &[f64]) {
++        let array = js_sys::Array::new();
++        for value in pattern {
++            array.push(&JsValue::from_f64(*value));
++        }
++        let _ = self.ctx.set_line_dash(&array);
++    }
++
++    fn clear_line_dash(&self) {
++        let _ = self.ctx.set_line_dash(&js_sys::Array::new());
++        self.ctx.set_line_cap("butt");
++    }
++
++    /// 화살표 머리 하나를 그린다
++    fn draw_arrow_head(&self, head: &super::line_shapes::ArrowHead, color: &str, width: f64) {
++        self.ctx.begin_path();
++        for command in &head.commands {
++            match command {
++                PathCommand::MoveTo(x, y) => self.ctx.move_to(*x, *y),
++                PathCommand::LineTo(x, y) => self.ctx.line_to(*x, *y),
++                PathCommand::CurveTo(ax, ay, bx, by, x, y) => {
++                    self.ctx.bezier_curve_to(*ax, *ay, *bx, *by, *x, *y)
++                }
++                PathCommand::ClosePath => self.ctx.close_path(),
++                PathCommand::ArcTo(..) => {}
+             }
+-        };
+-        let _ = self.ctx.set_line_dash(&pattern);
++        }
++        if head.filled {
++            self.ctx.set_fill_style_str(color);
++            self.ctx.fill();
++        }
++        if head.stroked {
++            self.ctx.set_stroke_style_str(color);
++            self.ctx.set_line_width(width);
++            self.ctx.stroke();
++        }
+     }
+ 
+     /// HWP 각도(도) → Canvas linearGradient 좌표 변환
+@@ -1840,9 +1777,9 @@ impl WebCanvasRenderer {
+             if let Some(stroke) = style.stroke_color {
+                 self.ctx.set_stroke_style_str(&color_to_css(stroke));
+                 self.ctx.set_line_width(style.stroke_width.max(0.5));
+-                self.set_line_dash(&style.stroke_dash);
++                self.set_line_dash(&style.stroke_dash, style.stroke_width);
+                 self.ctx.stroke();
+-                let _ = self.ctx.set_line_dash(&js_sys::Array::new());
++                self.clear_line_dash();
+             }
+         } else {
+             if let Some(grad) = gradient {
+@@ -1865,9 +1802,9 @@ impl WebCanvasRenderer {
+             if let Some(stroke) = style.stroke_color {
+                 self.ctx.set_stroke_style_str(&color_to_css(stroke));
+                 self.ctx.set_line_width(style.stroke_width.max(0.5));
+-                self.set_line_dash(&style.stroke_dash);
++                self.set_line_dash(&style.stroke_dash, style.stroke_width);
+                 self.ctx.stroke_rect(x, y, w, h);
+-                let _ = self.ctx.set_line_dash(&js_sys::Array::new());
++                self.clear_line_dash();
+             }
+         }
+ 
+@@ -1916,9 +1853,9 @@ impl WebCanvasRenderer {
+         if let Some(stroke) = style.stroke_color {
+             self.ctx.set_stroke_style_str(&color_to_css(stroke));
+             self.ctx.set_line_width(style.stroke_width.max(0.5));
+-            self.set_line_dash(&style.stroke_dash);
++            self.set_line_dash(&style.stroke_dash, style.stroke_width);
+             self.ctx.stroke();
+-            let _ = self.ctx.set_line_dash(&js_sys::Array::new());
++            self.clear_line_dash();
+         }
+         self.clear_shadow(style);
+     }
+@@ -2037,9 +1974,9 @@ impl WebCanvasRenderer {
+         if let Some(stroke) = style.stroke_color {
+             self.ctx.set_stroke_style_str(&color_to_css(stroke));
+             self.ctx.set_line_width(style.stroke_width.max(0.5));
+-            self.set_line_dash(&style.stroke_dash);
++            self.set_line_dash(&style.stroke_dash, style.stroke_width);
+             self.ctx.stroke();
+-            let _ = self.ctx.set_line_dash(&js_sys::Array::new());
++            self.clear_line_dash();
+         }
+ 
+         // 그림자 해제
+@@ -2697,39 +2634,31 @@ impl Renderer for WebCanvasRenderer {
+             let ux = dx / line_len;
+             let uy = dy / line_len;
+ 
+-            if style.start_arrow != super::ArrowStyle::None {
+-                let (arrow_w, arrow_h) = calc_arrow_dims(width, line_len, style.start_arrow_size);
+-                draw_arrow_head(
+-                    &self.ctx,
+-                    x1,
+-                    y1,
+-                    -ux,
+-                    -uy,
+-                    arrow_w,
+-                    arrow_h,
+-                    &style.start_arrow,
+-                    &color,
+-                    width,
+-                );
+-                lx1 += ux * arrow_w;
+-                ly1 += uy * arrow_w;
+-            }
+-            if style.end_arrow != super::ArrowStyle::None {
+-                let (arrow_w, arrow_h) = calc_arrow_dims(width, line_len, style.end_arrow_size);
+-                draw_arrow_head(
+-                    &self.ctx,
+-                    x2,
+-                    y2,
+-                    ux,
+-                    uy,
+-                    arrow_w,
+-                    arrow_h,
+-                    &style.end_arrow,
+-                    &color,
+-                    width,
+-                );
+-                lx2 -= ux * arrow_w;
+-                ly2 -= uy * arrow_w;
++            if let Some(head) = super::line_shapes::arrow_head(
++                style.start_arrow,
++                style.start_arrow_size,
++                width,
++                (x1, y1),
++                (-ux, -uy),
++            ) {
++                self.draw_arrow_head(&head, &color, width);
++                lx1 += ux * head.line_cut;
++                ly1 += uy * head.line_cut;
++            }
++            if let Some(head) = super::line_shapes::arrow_head(
++                style.end_arrow,
++                style.end_arrow_size,
++                width,
++                (x2, y2),
++                (ux, uy),
++            ) {
++                self.draw_arrow_head(&head, &color, width);
++                lx2 -= ux * head.line_cut;
++                ly2 -= uy * head.line_cut;
++            }
++            // 두 머리가 선을 다 덮으면 본선은 없다
++            if (lx2 - lx1) * dx + (ly2 - ly1) * dy <= 0.0 {
++                return;
+             }
+         }
+ 
+@@ -2751,7 +2680,7 @@ impl Renderer for WebCanvasRenderer {
+         }
+ 
+         self.ctx.set_stroke_style_str(&color);
+-        self.set_line_dash(&style.dash);
++        self.set_line_dash(&style.dash, width);
+ 
+         // 이중선/삼중선: SVG draw_multi_line과 동일한 오프셋 비율 방식
+         // (width_ratio, offset_ratio) — offset은 선 중심으로부터의 거리 비율
+@@ -2806,7 +2735,7 @@ impl Renderer for WebCanvasRenderer {
+             }
+         }
+ 
+-        let _ = self.ctx.set_line_dash(&js_sys::Array::new());
++        self.clear_line_dash();
+ 
+         // 그림자 해제
+         if style.shadow.is_some() {
+@@ -3700,157 +3629,6 @@ impl WebCanvasRenderer {
+     }
+ }
+ 
+-/// 화살표 크기 계산 (SVG 렌더러와 동일 로직)
+-#[cfg(target_arch = "wasm32")]
+-fn calc_arrow_dims(stroke_width: f64, line_len: f64, arrow_size: u8) -> (f64, f64) {
+-    let width_level = arrow_size / 3;
+-    let length_level = arrow_size % 3;
+-    let width_mult = match width_level {
+-        0 => 1.5,
+-        1 => 2.5,
+-        _ => 3.5,
+-    };
+-    let length_mult = match length_level {
+-        0 => 1.0,
+-        1 => 1.5,
+-        _ => 2.0,
+-    };
+-    let arrow_h = (stroke_width * width_mult).max(3.0);
+-    let arrow_w = (arrow_h * length_mult).min(line_len * 0.3);
+-    (arrow_w, arrow_h)
+-}
+-
+-/// Canvas 2D에 화살표 머리 그리기
+-///
+-/// (tip_x, tip_y): 화살표 끝점 (선의 시작/끝 좌표)
+-/// (dir_x, dir_y): 선이 향하는 방향의 단위벡터 (tip에서 선 바깥쪽을 향함)
+-/// arrow_w: 화살표 길이, arrow_h: 화살표 높이(폭)
+-#[cfg(target_arch = "wasm32")]
+-fn draw_arrow_head(
+-    ctx: &web_sys::CanvasRenderingContext2d,
+-    tip_x: f64,
+-    tip_y: f64,
+-    dir_x: f64,
+-    dir_y: f64,
+-    arrow_w: f64,
+-    arrow_h: f64,
+-    arrow_style: &super::ArrowStyle,
+-    color: &str,
+-    stroke_width: f64,
+-) {
+-    use super::ArrowStyle;
+-
+-    // 화살표 로컬 좌표 → 월드 좌표 변환
+-    // along: 선 방향 (tip → base), perp: 수직 방향
+-    let along_x = -dir_x; // tip에서 base 방향
+-    let along_y = -dir_y;
+-    let perp_x = dir_y; // 90도 회전 (오른쪽)
+-    let perp_y = -dir_x;
+-
+-    let half_h = arrow_h / 2.0;
+-
+-    // 로컬(along, perp) → 월드(x, y) 변환
+-    let to_world = |along: f64, perp: f64| -> (f64, f64) {
+-        (
+-            tip_x + along * along_x + perp * perp_x,
+-            tip_y + along * along_y + perp * perp_y,
+-        )
+-    };
+-
+-    match arrow_style {
+-        ArrowStyle::Arrow => {
+-            // 삼각형: tip → 좌하 → 우하
+-            let (bx1, by1) = to_world(arrow_w, -half_h);
+-            let (bx2, by2) = to_world(arrow_w, half_h);
+-            ctx.begin_path();
+-            ctx.move_to(tip_x, tip_y);
+-            ctx.line_to(bx1, by1);
+-            ctx.line_to(bx2, by2);
+-            ctx.close_path();
+-            ctx.set_fill_style_str(color);
+-            ctx.fill();
+-        }
+-        ArrowStyle::ConcaveArrow => {
+-            let concave = arrow_w * 0.3;
+-            let (bx1, by1) = to_world(arrow_w, -half_h);
+-            let (bx2, by2) = to_world(arrow_w, half_h);
+-            let (cx, cy) = to_world(arrow_w - concave, 0.0);
+-            ctx.begin_path();
+-            ctx.move_to(tip_x, tip_y);
+-            ctx.line_to(bx1, by1);
+-            ctx.line_to(cx, cy);
+-            ctx.line_to(bx2, by2);
+-            ctx.close_path();
+-            ctx.set_fill_style_str(color);
+-            ctx.fill();
+-        }
+-        ArrowStyle::Diamond | ArrowStyle::OpenDiamond => {
+-            let half_w = arrow_w / 2.0;
+-            let (px1, py1) = to_world(0.0, 0.0); // 앞 꼭짓점 (tip 쪽)
+-            let (px2, py2) = to_world(half_w, -half_h); // 좌
+-            let (px3, py3) = to_world(arrow_w, 0.0); // 뒤 꼭짓점
+-            let (px4, py4) = to_world(half_w, half_h); // 우
+-            ctx.begin_path();
+-            ctx.move_to(px1, py1);
+-            ctx.line_to(px2, py2);
+-            ctx.line_to(px3, py3);
+-            ctx.line_to(px4, py4);
+-            ctx.close_path();
+-            if *arrow_style == ArrowStyle::Diamond {
+-                ctx.set_fill_style_str(color);
+-                ctx.fill();
+-            } else {
+-                ctx.set_fill_style_str("white");
+-                ctx.fill();
+-                ctx.set_stroke_style_str(color);
+-                ctx.set_line_width((stroke_width * 0.3).max(0.5));
+-                ctx.stroke();
+-            }
+-        }
+-        ArrowStyle::Circle | ArrowStyle::OpenCircle => {
+-            let half_w = arrow_w / 2.0;
+-            let (cx, cy) = to_world(half_w, 0.0);
+-            let rx = half_w * 0.8;
+-            let ry = half_h * 0.8;
+-            ctx.begin_path();
+-            let _ = ctx.ellipse(cx, cy, rx, ry, 0.0, 0.0, std::f64::consts::TAU);
+-            if *arrow_style == ArrowStyle::Circle {
+-                ctx.set_fill_style_str(color);
+-                ctx.fill();
+-            } else {
+-                ctx.set_fill_style_str("white");
+-                ctx.fill();
+-                ctx.set_stroke_style_str(color);
+-                ctx.set_line_width((stroke_width * 0.3).max(0.5));
+-                ctx.stroke();
+-            }
+-        }
+-        ArrowStyle::Square | ArrowStyle::OpenSquare => {
+-            let (px1, py1) = to_world(0.0, -half_h);
+-            let (px2, py2) = to_world(arrow_w, -half_h);
+-            let (px3, py3) = to_world(arrow_w, half_h);
+-            let (px4, py4) = to_world(0.0, half_h);
+-            ctx.begin_path();
+-            ctx.move_to(px1, py1);
+-            ctx.line_to(px2, py2);
+-            ctx.line_to(px3, py3);
+-            ctx.line_to(px4, py4);
+-            ctx.close_path();
+-            if *arrow_style == ArrowStyle::Square {
+-                ctx.set_fill_style_str(color);
+-                ctx.fill();
+-            } else {
+-                ctx.set_fill_style_str("white");
+-                ctx.fill();
+-                ctx.set_stroke_style_str(color);
+-                ctx.set_line_width((stroke_width * 0.3).max(0.5));
+-                ctx.stroke();
+-            }
+-        }
+-        ArrowStyle::None => {}
+-    }
+-}
+-
+ /// COLORREF (BGR) → CSS 색상 문자열 변환
+ ///
+ /// HWP의 COLORREF는 BGR 순서 (0x00BBGGRR)이므로
+diff --git a/src/serializer/hwpx/char_shape_tables/line_shape.rs b/src/serializer/hwpx/char_shape_tables/line_shape.rs
+index 145d4f24b..debd7b712 100644
+--- a/src/serializer/hwpx/char_shape_tables/line_shape.rs
++++ b/src/serializer/hwpx/char_shape_tables/line_shape.rs
+@@ -3,8 +3,9 @@
+ /// HWP5 선 종류 id → HWPX `shape` 토큰.
+ pub const LINE_SHAPE_HWPX: [&str; 13] = [
+     "SOLID",
+-    "DASH",
++    // HWPX 이름은 HWP5 번호와 반대다: 1(긴 점선)=DOT, 2(점선)=DASH (한/글 2024 저장본 실측).
+     "DOT",
++    "DASH",
+     "DASH_DOT",
+     "DASH_DOT_DOT",
+     "LONG_DASH",
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+index eea7c42bd..1445e1ffd 100644
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -206,8 +206,8 @@ fn page_starts_on_str(page_num_type: u8) -> &'static str {
+ fn note_line_type_str(t: u8) -> &'static str {
+     match t {
+         0 => "NONE",
+-        2 => "DASH",
+-        3 => "DOT",
++        2 => "DOT",
++        3 => "DASH",
+         4 => "DASH_DOT",
+         5 => "DASH_DOT_DOT",
+         6 => "LONG_DASH",
+@@ -2430,8 +2430,8 @@ fn render_col_pr_ctrl(cd: &ColumnDef) -> String {
+ /// `parse_hwpx_line_type` 역매핑 (colLine type).
+ fn col_line_type_str(t: u8) -> &'static str {
+     match t {
+-        2 => "DASH",
+-        3 => "DOT",
++        2 => "DOT",
++        3 => "DASH",
+         4 => "DASH_DOT",
+         5 => "DASH_DOT_DOT",
+         6 => "LONG_DASH",
+diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
+index bc3278b8d..250913ba7 100644
+--- a/src/serializer/hwpx/shape.rs
++++ b/src/serializer/hwpx/shape.rs
+@@ -802,8 +802,9 @@ pub(crate) fn write_line_shape<W: Write>(
+     let style = match bl.attr & 0x3F {
+         0 => "NONE",
+         1 => "SOLID",
+-        2 => "DASH",
+-        3 => "DOT",
++        // HWPX 이름은 HWP5 번호와 반대다(표 테두리와 같다).
++        2 => "DOT",
++        3 => "DASH",
+         4 => "DASH_DOT",
+         5 => "DASH_DOT_DOT",
+         6 => "LONG_DASH",
+@@ -819,12 +820,12 @@ pub(crate) fn write_line_shape<W: Write>(
+         2 => "SQUARE",
+         _ => "ROUND",
+     };
+-    let head_fill_b = bl.attr & 0x8000_0000 != 0;
+-    let tail_fill_b = bl.attr & 0x4000_0000 != 0;
++    let head_fill_b = bl.attr & 0x4000_0000 != 0;
++    let tail_fill_b = bl.attr & 0x8000_0000 != 0;
+     let headfill = bool01(head_fill_b);
+     let tailfill = bool01(tail_fill_b);
+-    let head_style = arrow_style_str((bl.attr >> 10) & 0x3F, head_fill_b);
+-    let tail_style = arrow_style_str((bl.attr >> 16) & 0x3F, tail_fill_b);
++    let head_style = arrow_style_str((bl.attr >> 10) & 0x3F);
++    let tail_style = arrow_style_str((bl.attr >> 16) & 0x3F);
+     let head_sz = arrow_size_str((bl.attr >> 22) & 0x0F);
+     let tail_sz = arrow_size_str((bl.attr >> 26) & 0x0F);
+     let outline = match bl.outline_style {
+@@ -853,17 +854,15 @@ pub(crate) fn write_line_shape<W: Write>(
+ }
+ 
+ /// HWP5 화살표 모양 값(hwplib LineArrowShape, `arrow_type_from_hwp` 참조) →
+-/// OWPML Core `ArrowType` 역매핑. fill 은 채움 여부(bit 30/31)다.
+-fn arrow_style_str(v: u32, fill: bool) -> &'static str {
++/// OWPML Core `ArrowType` 역매핑. 채움은 headfill/tailfill 이 맡는다 — 한/글 2024 는
++/// FILLED_* 이름을 읽지 못하고 화살표를 지운다.
++fn arrow_style_str(v: u32) -> &'static str {
+     match v {
+         1 => "ARROW",
+         2 => "SPEAR",
+         3 => "CONCAVE_ARROW",
+-        4 if fill => "FILLED_DIAMOND",
+         4 => "EMPTY_DIAMOND",
+-        5 if fill => "FILLED_CIRCLE",
+         5 => "EMPTY_CIRCLE",
+-        6 if fill => "FILLED_BOX",
+         6 => "EMPTY_BOX",
+         _ => "NORMAL",
+     }
+@@ -1398,18 +1397,19 @@ mod tests {
+     fn task1531_line_shape_none_preserved() {
+         assert_eq!(line_shape_style(0), "NONE"); // 정본 코드 0 = NONE
+         assert_eq!(line_shape_style(1), "SOLID"); // 1 = SOLID
+-        assert_eq!(line_shape_style(2), "DASH"); // 2 = DASH (회귀 방지)
++        assert_eq!(line_shape_style(2), "DOT"); // 한/글: 2 = DOT, 3 = DASH
++        assert_eq!(line_shape_style(3), "DASH");
+         let none_with_flat_end_cap = 1 << 6;
+         assert_eq!(line_shape_style(none_with_flat_end_cap), "NONE");
+     }
+ 
+-    /// #2956: attr 에 파싱된 화살표 끝 모양(bit 16~21, 채움 bit 30)이 저장 시
++    /// #2956: attr 에 파싱된 화살표 끝 모양(bit 16~21, 채움 bit 31)이 저장 시
+     /// "NORMAL" 로 하드코딩되지 않고 보존돼야 한다.
+     #[test]
+     fn task2956_line_shape_arrow_style_preserved() {
+         use crate::model::style::ShapeBorderLine;
+-        // tail = FILLED_DIAMOND(4) + tail_fill(bit30)
+-        let attr = (4u32 << 16) | (1 << 30);
++        // tail = 마름모(4) + 끝 채움(bit31)
++        let attr = (4u32 << 16) | (1 << 31);
+         let bl = ShapeBorderLine {
+             attr,
+             ..Default::default()
+@@ -1418,7 +1418,9 @@ mod tests {
+         write_line_shape(&mut w, &bl).expect("write_line_shape");
+         let xml = String::from_utf8(w.into_inner()).unwrap();
+         assert!(
+-            xml.contains("tailStyle=\"FILLED_DIAMOND\""),
++            xml.contains("tailStyle=\"EMPTY_DIAMOND\"")
++                && xml.contains("headfill=\"0\"")
++                && xml.contains("tailfill=\"1\""),
+             "화살표 끝 모양이 소실됨: {xml}"
+         );
+     }
+diff --git a/src/serializer/hwpx/table.rs b/src/serializer/hwpx/table.rs
+index 553fed725..4834091d2 100644
+--- a/src/serializer/hwpx/table.rs
++++ b/src/serializer/hwpx/table.rs
+@@ -1800,7 +1800,7 @@ mod tests {
+             cd.column_count = 2;
+             cd.same_width = true;
+             cd.spacing = 1134;
+-            cd.separator_type = 2; // DASH
++            cd.separator_type = 3; // DASH
+             cd.separator_width = 1; // 0.12 mm
+             para.controls
+                 .push(crate::model::control::Control::ColumnDef(cd));
+diff --git a/src/wmf/converter/bitmap.rs b/src/wmf/converter/bitmap.rs
+index 65378e7af..303031cc5 100644
+--- a/src/wmf/converter/bitmap.rs
++++ b/src/wmf/converter/bitmap.rs
+@@ -377,6 +377,11 @@ impl DeviceIndependentBitmap {
+                     crate::wmf::parser::BitmapInfoHeader::Info(
+                         crate::wmf::parser::BitmapInfoHeaderInfo {
+                             bit_count: new_bit_count,
++                            // 색표를 풀었으니 색 개수도 비운다 — 남기면 읽는 쪽이 그만큼
++                            // 건너뛰어 그림이 옆으로 밀린다.
++                            image_size: 0,
++                            color_used: 0,
++                            color_important: 0,
+                             ..v
+                         },
+                     )
+@@ -385,6 +390,11 @@ impl DeviceIndependentBitmap {
+                     crate::wmf::parser::BitmapInfoHeader::V4(
+                         crate::wmf::parser::BitmapInfoHeaderV4 {
+                             bit_count: new_bit_count,
++                            // 색표를 풀었으니 색 개수도 비운다 — 남기면 읽는 쪽이 그만큼
++                            // 건너뛰어 그림이 옆으로 밀린다.
++                            image_size: 0,
++                            color_used: 0,
++                            color_important: 0,
+                             ..v
+                         },
+                     )
+@@ -393,6 +403,11 @@ impl DeviceIndependentBitmap {
+                     crate::wmf::parser::BitmapInfoHeader::V5(
+                         crate::wmf::parser::BitmapInfoHeaderV5 {
+                             bit_count: new_bit_count,
++                            // 색표를 풀었으니 색 개수도 비운다 — 남기면 읽는 쪽이 그만큼
++                            // 건너뛰어 그림이 옆으로 밀린다.
++                            image_size: 0,
++                            color_used: 0,
++                            color_important: 0,
+                             ..v
+                         },
+                     )
+diff --git a/src/wmf/converter/svg/ternary_raster_operator.rs b/src/wmf/converter/svg/ternary_raster_operator.rs
+index 06ed2e073..e8049d1b9 100644
+--- a/src/wmf/converter/svg/ternary_raster_operator.rs
++++ b/src/wmf/converter/svg/ternary_raster_operator.rs
+@@ -246,8 +246,7 @@ impl TernaryRasterOperator {
+             // 되므로 **정보가 줄지 않는다**.
+             //
+             // 소스를 쓰는 미구현 ROP(`SRCPAINT`·`SRCAND` 등, 투명 blit 관용구)은
+-            // 원본 그림을 그린다 — 마스크 패스(`SRCAND`)는 겹쳐 그려도 같은 그림이라
+-            // 시각 결과가 유지된다.
++            // 원본 그림을 그리되, 두 패스는 어두운 쪽·밝은 쪽 남기기로 겹친다.
+             //
+             // **이 갈래는 종전에 아무것도 그리지 않던 경우에만 걸린다** — 이미 그려지던
+             // 출력은 하나도 바뀌지 않는다.
+@@ -305,6 +304,16 @@ impl TernaryRasterOperator {
+                     .set("width", width)
+                     .set("height", height)
+                     .set("href", bitmap.as_data_url());
++                // 가림 그림 두 장을 겹치는 투명 그리기: AND 는 어두운 쪽, OR 는 밝은 쪽을 남긴다.
++                let image = match operation {
++                    TernaryRasterOperation::SRCAND => {
++                        image.set("style", "mix-blend-mode:multiply")
++                    }
++                    TernaryRasterOperation::SRCPAINT => {
++                        image.set("style", "mix-blend-mode:screen")
++                    }
++                    _ => image,
++                };
+                 match transform {
+                     Some(transform) => image.set("transform", transform),
+                     None => image,
+diff --git a/src/wmf/parser/objects/structure/device_independent_bitmap.rs b/src/wmf/parser/objects/structure/device_independent_bitmap.rs
+index ebcd691af..b78fe8a37 100644
+--- a/src/wmf/parser/objects/structure/device_independent_bitmap.rs
++++ b/src/wmf/parser/objects/structure/device_independent_bitmap.rs
+@@ -34,9 +34,24 @@ impl DeviceIndependentBitmap {
+     pub(crate) fn parse_with_color_usage<R: crate::wmf::Read>(
+         buf: &mut R,
+         color_usage: crate::wmf::parser::ColorUsage,
++    ) -> Result<(Self, usize), crate::wmf::parser::ParseError> {
++        Self::parse_in_record(buf, color_usage, usize::MAX)
++    }
++
++    /// 레코드에 남은 바이트 수를 알 때 쓴다. 머리와 그림 점만으로 레코드가 꽉 차면 색표를
++    /// 빼고 저장한 그림이라, 색표를 읽지 않는다(한/글 차트의 1비트 가림 그림).
++    pub(crate) fn parse_in_record<R: crate::wmf::Read>(
++        buf: &mut R,
++        color_usage: crate::wmf::parser::ColorUsage,
++        record_bytes: usize,
+     ) -> Result<(Self, usize), crate::wmf::parser::ParseError> {
+         let (dib_header_info, mut consumed_bytes) =
+             crate::wmf::parser::BitmapInfoHeader::parse(buf)?;
++        let color_usage = if record_bytes <= consumed_bytes.saturating_add(dib_header_info.size()) {
++            crate::wmf::parser::ColorUsage::DIB_PAL_INDICES
++        } else {
++            color_usage
++        };
+         let (colors, c) = Colors::parse(buf, color_usage, &dib_header_info)?;
+         consumed_bytes += c;
+ 
+diff --git a/src/wmf/parser/records/bitmap/dib_bit_blt.rs b/src/wmf/parser/records/bitmap/dib_bit_blt.rs
+index fa7838ebf..2554a5dfb 100644
+--- a/src/wmf/parser/records/bitmap/dib_bit_blt.rs
++++ b/src/wmf/parser/records/bitmap/dib_bit_blt.rs
+@@ -154,9 +154,10 @@ impl META_DIBBITBLT {
+         record_size.consume(height_bytes + width_bytes + y_dest_bytes + x_dest_bytes);
+ 
+         let record = if bitmap_specified {
+-            let (target, c) = crate::wmf::parser::DeviceIndependentBitmap::parse_with_color_usage(
++            let (target, c) = crate::wmf::parser::DeviceIndependentBitmap::parse_in_record(
+                 buf,
+-                crate::wmf::parser::ColorUsage::DIB_PAL_INDICES,
++                crate::wmf::parser::ColorUsage::DIB_RGB_COLORS,
++                record_size.remaining_bytes(),
+             )?;
+             record_size.consume(c);
+ 
+diff --git a/src/wmf/parser/records/bitmap/dib_stretch_blt.rs b/src/wmf/parser/records/bitmap/dib_stretch_blt.rs
+index 7135dac9c..83db179db 100644
+--- a/src/wmf/parser/records/bitmap/dib_stretch_blt.rs
++++ b/src/wmf/parser/records/bitmap/dib_stretch_blt.rs
+@@ -177,9 +177,10 @@ impl META_DIBSTRETCHBLT {
+         record_size.consume(dest_height_bytes + dest_width_bytes + y_dest_bytes + x_dest_bytes);
+ 
+         let record = if bitmap_specified {
+-            let (target, c) = crate::wmf::parser::DeviceIndependentBitmap::parse_with_color_usage(
++            let (target, c) = crate::wmf::parser::DeviceIndependentBitmap::parse_in_record(
+                 buf,
+-                crate::wmf::parser::ColorUsage::DIB_PAL_INDICES,
++                crate::wmf::parser::ColorUsage::DIB_RGB_COLORS,
++                record_size.remaining_bytes(),
+             )?;
+             record_size.consume(c);
+ 
+diff --git a/tests/cases/issue_5637_emfplus_preview.rs b/tests/cases/issue_5637_emfplus_preview.rs
+index 5c2b8cf4b..59f73bee6 100644
+--- a/tests/cases/issue_5637_emfplus_preview.rs
++++ b/tests/cases/issue_5637_emfplus_preview.rs
+@@ -9,9 +9,8 @@
+ //! 연쇄로 재동기한다. 그런 스트림 뒤쪽에는 온전한 GDI 폴백(EMR_STRETCHDIBITS)이
+ //! 이어지므로 실제 미리보기 비트맵이 표준 경로로 그려진다.
+ //!
+-//! 계약: `samples/issue5637/2817919_emfplus_ole_preview.hwpx`(관세청, HWPX 코퍼스
+-//! 실물)의 BinData OLE 미리보기가 EMR_STRETCHDIBITS 를 포함해 파싱되고, standalone
+-//! SVG 로 `<image>` 가 방출되어야 한다.
++//! 실물 `samples/issue5637/2817919_emfplus_ole_preview.hwpx` 의 미리보기는 EMF 를 조각내 담은
++//! WMF 라서, 그 견본은 바깥 WMF 로 그린다(`chunked_emf_inside_wmf_is_drawn_from_the_outer_wmf`).
+ #![cfg(not(target_arch = "wasm32"))]
+ 
+ use std::io::Read;
+@@ -19,7 +18,7 @@ use std::path::Path;
+ 
+ const SAMPLE: &str = "samples/issue5637/2817919_emfplus_ole_preview.hwpx";
+ 
+-fn load_preview_emf() -> Vec<u8> {
++fn load_preview_container() -> rhwp::parser::ole_container::OleContainer {
+     let repo_root = env!("CARGO_MANIFEST_DIR");
+     let file = std::fs::File::open(Path::new(repo_root).join(SAMPLE))
+         .unwrap_or_else(|e| panic!("open {SAMPLE}: {e}"));
+@@ -31,9 +30,7 @@ fn load_preview_emf() -> Vec<u8> {
+         .expect("read ole stream");
+     // HWPX BinData .ole 는 u32 LE 길이 접두사 + CFB (#2263)
+     assert_eq!(&bytes[4..8], &[0xD0, 0xCF, 0x11, 0xE0], "CFB magic");
+-    let container =
+-        rhwp::parser::ole_container::parse_ole_container(&bytes[4..]).expect("ole container");
+-    container.preview_emf.expect("preview_emf")
++    rhwp::parser::ole_container::parse_ole_container(&bytes[4..]).expect("ole container")
+ }
+ 
+ fn header_prefix() -> Vec<u8> {
+@@ -227,33 +224,23 @@ fn issue_5637_rejects_an_unpaintable_emfplus_prefix() {
+     );
+ }
+ 
++/// 실물의 미리보기는 EMF 가 아니라 WMF 다. WMF 가 EMF 를 약 8KB 조각으로 나눠 `META_ESCAPE` 에
++/// 함께 담고 있어, 첫 조각부터 이어 읽으면 조각 머리말이 섞여 비트맵이 찢어진다.
++/// 한/글은 온전한 그림을 보여 주므로 바깥 WMF 를 써야 한다.
+ #[test]
+-fn emfplus_dual_stream_preview_parses_with_bitmap() {
+-    let emf = load_preview_emf();
+-    let records = rhwp::emf::parse_emf(&emf)
+-        .unwrap_or_else(|e| panic!("EMF+ 이중 스트림 재동기 파싱이 실패했다 (#5637 회귀): {e}"));
++fn chunked_emf_inside_wmf_is_drawn_from_the_outer_wmf() {
++    let container = load_preview_container();
+     assert!(
+-        records
+-            .iter()
+-            .any(|r| matches!(r, rhwp::emf::Record::StretchDIBits(_))),
+-        "GDI 폴백 비트맵(EMR_STRETCHDIBITS)을 회수해야 한다: {}개 레코드",
+-        records.len()
+-    );
+-    assert!(
+-        records.iter().any(|r| matches!(r, rhwp::emf::Record::Eof)),
+-        "재동기 후 EOF 레코드까지 도달해야 한다"
++        container.preview_emf.is_none(),
++        "조각난 EMF 를 온전한 EMF 로 내보내면 안 된다"
+     );
+-}
+-
+-#[test]
+-fn emfplus_dual_stream_preview_converts_to_svg_image() {
+-    let emf = load_preview_emf();
+-    let svg = rhwp::emf::convert_to_standalone_svg(&emf)
+-        .expect("standalone SVG 변환이 성공해야 한다 (#5637)");
+-    let svg = String::from_utf8(svg).expect("svg utf-8");
++    let wmf = container.preview_wmf.expect("preview_wmf");
++    let player = rhwp::wmf::converter::SVGPlayer::new();
++    let svg = rhwp::wmf::converter::WMFConverter::new(&wmf[..], player)
++        .run()
++        .expect("WMF → SVG");
+     assert!(
+-        svg.contains("<image "),
+-        "미리보기 비트맵 <image> 가 방출되어야 한다: {}",
+-        &svg[..svg.len().min(200)]
++        String::from_utf8_lossy(&svg).contains("<image "),
++        "미리보기 비트맵 <image> 가 방출되어야 한다"
+     );
+ }
