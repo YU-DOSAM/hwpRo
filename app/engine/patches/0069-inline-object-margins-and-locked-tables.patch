@@ -1,0 +1,897 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 글자처럼 놓인 개체의 바깥 여백과 크기 고정 표를 한/글에 맞춘다
+
+- 글자처럼 놓인 그림·도형·표는 바깥 여백까지를 글자 하나로 보고, 그 높이의 85% 를 기준선 위에 둔다. 줄 나눔에서도 왼쪽·오른쪽 여백을 폭에 넣는다.
+- 도형 옆 글자는 저장된 줄의 기준선에 앉는다. 안의 글만큼 자란 글상자는 자란 높이로 놓는다.
+- 한 줄에 나란히 놓인 표가 여럿이면 칸 높이는 합이 아니라 가장 높은 표를 따른다.
+- '크기 고정' 표는 안의 글이 넘쳐도 줄 높이를 저장된 그대로 둔다.
+- 공백만 있는 줄에 붙은 표는 그 줄 뒤가 아니라 문단 시작에서 거리를 잰다.
+- 여러 쪽에 나뉜 표의 칸에도 대각선을 조각마다 긋는다.
+---
+diff --git a/src/model/table.rs b/src/model/table.rs
+index 864a52d3b..0c3078758 100644
+--- a/src/model/table.rs
++++ b/src/model/table.rs
+@@ -551,6 +551,38 @@ impl Cell {
+ }
+ 
+ impl Table {
++    /// [hwpRo] '크기 고정' 표의 행 높이(HWPUNIT). 한/글은 이 표의 행을 안의 글에 맞춰
++    /// 늘리지 않고 저장된 칸 높이 그대로 두며, 넘친 글은 칸에서 자른다(한/글 2024 실측).
++    /// 고정이 아니거나 칸 높이로 행을 다 정할 수 없으면 `None`.
++    pub fn locked_row_heights(&self) -> Option<Vec<i32>> {
++        if !self.common.size_protect {
++            return None;
++        }
++        let mut rows = vec![0i32; self.row_count as usize];
++        let mut cells: Vec<&Cell> = self
++            .cells
++            .iter()
++            .filter(|c| c.height < 0x8000_0000)
++            .collect();
++        cells.sort_by_key(|c| c.row_span);
++        for cell in cells {
++            let start = cell.row as usize;
++            let end = start + cell.row_span.max(1) as usize;
++            let Some(span) = rows.get_mut(start..end) else {
++                continue;
++            };
++            let missing = cell.height as i32 - span.iter().sum::<i32>();
++            // 이미 정한 행은 두고, 아직 모르는 행이 하나일 때만 나머지를 준다.
++            let mut unknown = span.iter_mut().filter(|h| **h == 0);
++            if let (Some(h), None) = (unknown.next(), unknown.next()) {
++                *h = missing.max(0);
++            } else if cell.row_span <= 1 {
++                span[0] = span[0].max(cell.height as i32);
++            }
++        }
++        rows.iter().all(|h| *h > 0).then_some(rows)
++    }
++
+     #[cfg(test)]
+     pub(crate) fn reset_paragraph_frame_owner_widths_calls_for_test() {
+         PARAGRAPH_FRAME_OWNER_WIDTHS_CALLS.with(|calls| calls.set(0));
+diff --git a/src/model/table/tests.rs b/src/model/table/tests.rs
+index 0e0400e35..1d006beb3 100644
+--- a/src/model/table/tests.rs
++++ b/src/model/table/tests.rs
+@@ -1453,3 +1453,31 @@ fn insert_column_inherits_shape_when_row_has_only_merged_cells() {
+         assert_inherited(cell, "insert_column");
+     }
+ }
++
++/// [hwpRo] '크기 고정' 표의 행은 저장된 칸 높이 그대로다(한/글 2024 실측).
++#[test]
++fn locked_table_rows_follow_declared_cell_heights() {
++    let cell = |row: u16, row_span: u16, height: u32| Cell {
++        row,
++        row_span,
++        col_span: 1,
++        height,
++        ..Default::default()
++    };
++    let mut table = Table {
++        row_count: 2,
++        col_count: 1,
++        cells: vec![cell(0, 1, 400), cell(1, 1, 3000)],
++        ..Default::default()
++    };
++    assert_eq!(table.locked_row_heights(), None);
++    table.common.size_protect = true;
++    assert_eq!(table.locked_row_heights(), Some(vec![400, 3000]));
++
++    // 한 행의 높이를 병합 칸에서만 알 수 있으면 나머지로 채운다.
++    table.cells = vec![cell(0, 2, 3400), cell(0, 1, 400)];
++    assert_eq!(table.locked_row_heights(), Some(vec![400, 3000]));
++    // 둘 다 모르면 정하지 않는다.
++    table.cells = vec![cell(0, 2, 3400)];
++    assert_eq!(table.locked_row_heights(), None);
++}
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index fade24ee8..94fc06865 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -2285,6 +2285,16 @@ fn inline_object_outer_margin_hwp(ctrl: &Control) -> i32 {
+     }
+ }
+ 
++/// 개체 왼쪽·오른쪽 바깥 여백. 한/글은 줄 나눔에서도 여백까지를 개체 폭으로 센다.
++fn inline_object_side_margin_hwp(ctrl: &Control) -> i32 {
++    match ctrl {
++        Control::Table(t) => i32::from(t.outer_margin_left) + i32::from(t.outer_margin_right),
++        Control::Picture(p) => i32::from(p.common.margin.left) + i32::from(p.common.margin.right),
++        Control::Shape(s) => i32::from(s.common().margin.left) + i32::from(s.common().margin.right),
++        _ => 0,
++    }
++}
++
+ fn inline_control_line_height_hwp(para: &Paragraph) -> Option<i32> {
+     para.controls
+         .iter()
+@@ -2329,7 +2339,10 @@ fn inline_control_size_hwp(ctrl: &Control) -> Option<(i32, i32)> {
+     };
+ 
+     if width > 0 && height > 0 {
+-        Some((width, height + inline_object_outer_margin_hwp(ctrl)))
++        Some((
++            width + inline_object_side_margin_hwp(ctrl),
++            height + inline_object_outer_margin_hwp(ctrl),
++        ))
+     } else {
+         None
+     }
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+index 93a0b9d67..bab2d5a9b 100644
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -191,12 +191,17 @@ pub(crate) fn is_para_topbottom_float(common: &CommonObjAttr) -> bool {
+ /// (한컴). 참이면 한컴은 host 글을 문단 자리(표 위)에 두고 표를 그 아래에 둔다. 거짓인
+ /// 저장 형상(#2439: 첫 표 offset 0 이 글 줄을 덮음)은 host 글이 표들 뒤에서 이어진다.
+ pub(crate) fn coanchored_floats_clear_host_text(para: &Paragraph) -> bool {
++    floats_clearing_host_text(para) >= 2
++}
++
++/// [hwpRo] host 글 줄 아래에 놓이는 자리차지 표의 수. 하나라도 글 줄을 가리면 0 이다.
++pub(crate) fn floats_clearing_host_text(para: &Paragraph) -> usize {
+     let (Some(first), Some(last)) = (para.line_segs.first(), para.line_segs.last()) else {
+-        return false;
++        return 0;
+     };
+     let text_bottom = last.vertical_pos + last.line_height - first.vertical_pos;
+     if text_bottom <= 0 {
+-        return false;
++        return 0;
+     }
+     let mut bands: Vec<(i32, i32)> = Vec::new();
+     for control in &para.controls {
+@@ -215,7 +220,11 @@ pub(crate) fn coanchored_floats_clear_host_text(para: &Paragraph) -> bool {
+         }
+         bands.push((top, top + h + t.outer_margin_bottom as i32));
+     }
+-    bands.len() >= 2 && bands.iter().all(|&(top, _)| top >= text_bottom)
++    if bands.iter().all(|&(top, _)| top >= text_bottom) {
++        bands.len()
++    } else {
++        0
++    }
+ }
+ 
+ /// A positive-offset empty host float whose next, generated body paragraph has
+diff --git a/src/renderer/height_measurer.rs b/src/renderer/height_measurer.rs
+index cd97cd31e..b87611098 100644
+--- a/src/renderer/height_measurer.rs
++++ b/src/renderer/height_measurer.rs
+@@ -96,6 +96,29 @@ pub fn is_tac_table_inline(
+     false
+ }
+ 
++/// 한 문단이 품은 표들이 차지하는 높이. 글자처럼 놓인 표 여럿이 저장된 한 줄에 나란히
++/// 있으면 가장 높은 표만큼이고, 아니면 위아래로 쌓인 합이다.
++pub(crate) fn host_tables_extent(para: &Paragraph, heights: impl Iterator<Item = f64>) -> f64 {
++    let mut tables = 0;
++    let mut tallest = 0;
++    let mut inline = true;
++    for ctrl in &para.controls {
++        if let Control::Table(t) = ctrl {
++            tables += 1;
++            inline &= t.common.treat_as_char && t.common.height <= i32::MAX as u32;
++            tallest = tallest.max(t.common.height as i32);
++        }
++    }
++    let one_stored_line = matches!(para.line_segs.as_slice(), [seg]
++        if seg.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
++            && seg.line_height >= tallest);
++    if tables >= 2 && inline && one_stored_line {
++        heights.fold(0.0, f64::max)
++    } else {
++        heights.sum()
++    }
++}
++
+ /// treat_as_char 표가 문단 문맥에서 인라인인지 판별
+ ///
+ /// 앵커 양쪽에 실제 텍스트(Letter/Number 가시 글자)가 있으면 텍스트 순서를
+@@ -1406,20 +1429,16 @@ impl HeightMeasurer {
+         paragraphs
+             .iter()
+             .map(|p| {
+-                p.controls
+-                    .iter()
+-                    .filter_map(|ctrl| {
+-                        if let Control::Table(nested) = ctrl {
+-                            let stretch =
+-                                self.render_normalization.nested_table_width_scale(nested);
+-                            let mt =
+-                                self.measure_table_impl(nested, 0, 0, styles, depth + 1, stretch);
+-                            Some(mt.total_height)
+-                        } else {
+-                            None
+-                        }
+-                    })
+-                    .sum::<f64>()
++                let heights = p.controls.iter().filter_map(|ctrl| {
++                    if let Control::Table(nested) = ctrl {
++                        let stretch = self.render_normalization.nested_table_width_scale(nested);
++                        let mt = self.measure_table_impl(nested, 0, 0, styles, depth + 1, stretch);
++                        Some(mt.total_height)
++                    } else {
++                        None
++                    }
++                });
++                host_tables_extent(p, heights)
+             })
+             .sum()
+     }
+@@ -1586,26 +1605,21 @@ impl HeightMeasurer {
+             .iter()
+             .enumerate()
+             .map(|(pidx, p)| {
+-                let nested_h: f64 = p
+-                    .controls
+-                    .iter()
+-                    .filter_map(|ctrl| {
+-                        if let Control::Table(nested) = ctrl {
+-                            let stretch =
+-                                self.render_normalization.nested_table_width_scale(nested);
+-                            let mt =
+-                                self.measure_table_impl(nested, 0, 0, styles, depth + 1, stretch);
+-                            // [#2148 실험] NO_LS 중첩 표 선언 신뢰 — 성장 전용 max.
+-                            let declared = hwpunit_to_px(nested.common.height as i32, self.dpi);
+-                            // [#2169] om 가산은 additive 경로(cell_controls_height)
+-                            // 전담 — vpos 기반 max 경로는 저장 vpos 가 배치를 이미
+-                            // 반영하므로 미가산 (자기-export HWPX 왕복 이중가산 방지).
+-                            Some(mt.total_height.max(declared))
+-                        } else {
+-                            None
+-                        }
+-                    })
+-                    .sum();
++                let nested_heights = p.controls.iter().filter_map(|ctrl| {
++                    if let Control::Table(nested) = ctrl {
++                        let stretch = self.render_normalization.nested_table_width_scale(nested);
++                        let mt = self.measure_table_impl(nested, 0, 0, styles, depth + 1, stretch);
++                        // [#2148 실험] NO_LS 중첩 표 선언 신뢰 — 성장 전용 max.
++                        let declared = hwpunit_to_px(nested.common.height as i32, self.dpi);
++                        // [#2169] om 가산은 additive 경로(cell_controls_height)
++                        // 전담 — vpos 기반 max 경로는 저장 vpos 가 배치를 이미
++                        // 반영하므로 미가산 (자기-export HWPX 왕복 이중가산 방지).
++                        Some(mt.total_height.max(declared))
++                    } else {
++                        None
++                    }
++                });
++                let nested_h = host_tables_extent(p, nested_heights);
+                 if nested_h <= 0.0 {
+                     0.0
+                 } else {
+@@ -3215,6 +3229,15 @@ impl HeightMeasurer {
+         } else {
+             raw_table_height
+         };
++        // [hwpRo] '크기 고정' 표는 안의 글과 상관없이 저장된 칸 높이를 지킨다.
++        let table_height = if let Some(locked) = table.locked_row_heights() {
++            for (h, hu) in row_heights.iter_mut().zip(locked) {
++                *h = hwpunit_to_px(hu, self.dpi);
++            }
++            row_heights.iter().sum::<f64>() + cell_spacing * row_count.saturating_sub(1) as f64
++        } else {
++            table_height
++        };
+ 
+         // 누적 행 높이 계산 (이진 탐색용)
+         let mut cumulative_heights = vec![0.0f64; row_count + 1];
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 4025fd702..96926de4e 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -9218,10 +9218,10 @@ impl LayoutEngine {
+                     } else {
+                         y_offset
+                     };
+-                    // [hwpRo] 여러 자리차지 표가 가리지 않아 표 앞에 먼저 낸 host 글 줄이면
++                    // [hwpRo] 자리차지 표가 가리지 않아 표 앞에 먼저 낸 host 글 줄이면
+                     // 표의 문단 기준점은 글 줄 뒤가 아니라 이 글 줄의 시작(문단 자리)이다.
+                     if *start_line == 0
+-                        && crate::renderer::float_placement::coanchored_floats_clear_host_text(para)
++                        && crate::renderer::float_placement::floats_clearing_host_text(para) > 0
+                     {
+                         para_start_y.entry(*para_index).or_insert(pp_y_in);
+                     }
+@@ -9281,6 +9281,13 @@ impl LayoutEngine {
+             } => {
+                 self.start_block_min_height.set(*start_block_min_height);
+                 *self.rowspan_slack.borrow_mut() = rowspan_slack.clone();
++                // [hwpRo] 쪽에 나뉘는 표는 host 글 줄 아래에서 이어 놓는다. 글 줄의 시작을
++                // 기준점으로 남기는 것은 통째로 놓이는 표에만 쓴다.
++                if paragraphs.get(*para_index).is_some_and(|para| {
++                    crate::renderer::float_placement::floats_clearing_host_text(para) == 1
++                }) {
++                    para_start_y.remove(para_index);
++                }
+                 y_offset = self.layout_partial_table_item(
+                     tree,
+                     col_node,
+@@ -12600,7 +12607,15 @@ impl LayoutEngine {
+                                 .first()
+                                 .map(|ls| hwpunit_to_px(ls.baseline_distance, self.dpi))
+                                 .unwrap_or(effective_pic_h);
+-                            let image_bottom = effective_pic_y + baseline_px.max(effective_pic_h);
++                            // 줄 안에 이미 놓인 그림은 등록된 자리가 실제 윗변이다. 바깥 여백은
++                            // 캡션과 그림 사이에 들어가지 않는다(한/글 2024 실측).
++                            let image_bottom = effective_pic_y
++                                + if already_registered {
++                                    effective_pic_h
++                                } else {
++                                    baseline_px.max(effective_pic_h)
++                                };
++                            let caption_x = registered_inline_pos.map_or(pic_x, |(x, _)| x);
+                             let cap_y = match caption.direction {
+                                 CaptionDirection::Bottom => image_bottom + caption_spacing,
+                                 CaptionDirection::Top => effective_pic_y,
+@@ -12631,7 +12646,7 @@ impl LayoutEngine {
+                                 caption,
+                                 styles,
+                                 col_area,
+-                                pic_x,
++                                caption_x,
+                                 pic_w,
+                                 cap_y,
+                                 &mut self.auto_counter.borrow_mut(),
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index 0a15fd294..a626ca71c 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -968,6 +968,16 @@ fn tac_offsets_for_line(
+     let Some(line) = comp.lines.get(line_idx) else {
+         return Vec::new();
+     };
++    // 글 없이 개체만 여럿인 문단은 한 줄이 개체를 모두 품는다(폭이 줄 안에 들 때).
++    if let ([only], true) = (comp.lines.as_slice(), line.runs.is_empty()) {
++        let total: f64 = tac_offsets_px.iter().map(|(_, w, _)| w).sum();
++        if tac_offsets_px.len() > 1
++            && only.segment_width > 0
++            && total <= hwpunit_to_px(only.segment_width, crate::renderer::DEFAULT_DPI) + 1.0
++        {
++            return tac_offsets_px.to_vec();
++        }
++    }
+     let start = line.char_start;
+     let end = composed_line_char_end(comp, line_idx);
+     tac_offsets_px
+@@ -1352,6 +1362,70 @@ fn tac_object_box_height_px(object_h: f64, caption: &Option<Caption>, dpi: f64)
+     object_h + hwpunit_to_px(i32::from(cap.spacing), dpi) + caption_h
+ }
+ 
++/// 글자처럼 놓인 개체의 바깥 여백(왼쪽, 오른쪽, 위, 아래 px). 한/글은 이 여백까지를
++/// 글자 하나로 보고 줄에 앉힌다.
++pub(crate) fn tac_object_margins_px(ctrl: &Control, dpi: f64) -> (f64, f64, f64, f64) {
++    let px = |v: i16| hwpunit_to_px(i32::from(v), dpi);
++    let of = |m: &crate::model::Padding| (px(m.left), px(m.right), px(m.top), px(m.bottom));
++    match ctrl {
++        Control::Picture(pic) => of(&pic.common.margin),
++        Control::Shape(shape) => of(&shape.common().margin),
++        Control::Table(t) => (
++            px(t.outer_margin_left),
++            px(t.outer_margin_right),
++            px(t.outer_margin_top),
++            px(t.outer_margin_bottom),
++        ),
++        _ => (0.0, 0.0, 0.0, 0.0),
++    }
++}
++
++/// 저장된 줄이 글자와 그 줄의 모든 개체보다 높으면 글상자가 안의 글만큼 자란 것이다.
++/// 이때 글상자는 줄을 꽉 채우므로 자란 높이(여백 제외)를 준다.
++fn grown_textbox_height_px(
++    para: &Paragraph,
++    shape: &crate::model::shape::ShapeObject,
++    shape_h: f64,
++    raw_lh: f64,
++    max_font_size: f64,
++    dpi: f64,
++) -> f64 {
++    let band = |ctrl: &Control| -> Option<f64> {
++        let h = match ctrl {
++            Control::Picture(p) if p.common.treat_as_char => p.common.height as i32,
++            Control::Shape(s) if s.common().treat_as_char => s.flow_height_hu(),
++            Control::Table(t) if t.common.treat_as_char => t.common.height as i32,
++            _ => return None,
++        };
++        let (_, _, top, bottom) = tac_object_margins_px(ctrl, dpi);
++        Some(hwpunit_to_px(h, dpi) + top + bottom)
++    };
++    let margin = &shape.common().margin;
++    let own_margins = hwpunit_to_px(i32::from(margin.top) + i32::from(margin.bottom), dpi);
++    let tallest = para.controls.iter().filter_map(band).fold(0.0, f64::max);
++    let has_text = shape.drawing().is_some_and(|d| d.text_box.is_some());
++    if has_text
++        && shape_h + own_margins >= tallest - 0.5
++        && raw_lh > tallest.max(max_font_size) + 0.5
++    {
++        raw_lh - own_margins
++    } else {
++        shape_h
++    }
++}
++
++/// 글자처럼 놓인 개체의 윗변. 한/글 2024 는 바깥 여백까지 더한 높이를 글자 크기로 보아
++/// 그 85% 를 기준선 위에 둔다(그림·사각형·표 48곳 실측).
++pub(crate) fn tac_object_top_px(
++    line_top: f64,
++    baseline: f64,
++    box_h: f64,
++    (margin_top, margin_bottom): (f64, f64),
++) -> f64 {
++    let band = box_h + margin_top + margin_bottom;
++    (line_top + baseline - band * 0.85).max(line_top) + margin_top
++}
++
+ fn tac_picture_label_extra_for_line(
+     _cell_ctx: Option<&CellContext>,
+     runs_all_whitespace: bool,
+@@ -2080,7 +2154,7 @@ impl LayoutEngine {
+     ) -> bool {
+         let om_top_hu = i64::from(tbl.outer_margin_top);
+         let om_bottom_hu = i64::from(tbl.outer_margin_bottom);
+-        if om_top_hu <= 0 || om_bottom_hu <= 0 {
++        if om_top_hu < 0 || om_bottom_hu < 0 || om_top_hu + om_bottom_hu == 0 {
+             return false;
+         }
+         let declared = i64::from(tbl.common.height.min(i32::MAX as u32));
+@@ -2778,11 +2852,14 @@ impl LayoutEngine {
+                     inline_x = line_start_x;
+                 }
+                 let (om_left, om_right) = table_om_px[table_idx];
+-                let om_bottom = hwpunit_to_px(tbl.outer_margin_bottom as i32, self.dpi);
++                let om_vertical = (
++                    hwpunit_to_px(tbl.outer_margin_top as i32, self.dpi),
++                    hwpunit_to_px(tbl.outer_margin_bottom as i32, self.dpi),
++                );
+                 let tbl_y = self
+                     .tac_table_stored_outer_band_top(para, tbl, current_y)
+                     .unwrap_or_else(|| {
+-                        (current_y + baseline_dist + om_bottom - tbl_h).max(current_y)
++                        tac_object_top_px(current_y, baseline_dist, tbl_h, om_vertical)
+                     });
+ 
+                 let table_bottom = self.layout_table(
+@@ -2836,10 +2913,13 @@ impl LayoutEngine {
+             let tbl_h = mt
+                 .map(|m| m.total_height)
+                 .unwrap_or_else(|| hwpunit_to_px(tbl.common.height as i32, self.dpi));
+-            let om_bottom = hwpunit_to_px(tbl.outer_margin_bottom as i32, self.dpi);
++            let om_vertical = (
++                hwpunit_to_px(tbl.outer_margin_top as i32, self.dpi),
++                hwpunit_to_px(tbl.outer_margin_bottom as i32, self.dpi),
++            );
+             let tbl_y = self
+                 .tac_table_stored_outer_band_top(para, tbl, current_y)
+-                .unwrap_or_else(|| (current_y + baseline_dist + om_bottom - tbl_h).max(current_y));
++                .unwrap_or_else(|| tac_object_top_px(current_y, baseline_dist, tbl_h, om_vertical));
+ 
+             let table_bottom = self.layout_table(
+                 tree,
+@@ -3106,7 +3186,8 @@ impl LayoutEngine {
+                                 *reserved_tac_picture_height = Some(pic_h);
+                             }
+                             let box_h = tac_object_box_height_px(pic_h, &pic.caption, self.dpi);
+-                            let img_y = (y + baseline - box_h).max(y);
++                            let (om_l, om_r, om_t, om_b) = tac_object_margins_px(ctrl, self.dpi);
++                            let img_y = tac_object_top_px(y, baseline, box_h, (om_t, om_b));
+                             let bin_data_id = pic.image_attr.bin_data_id;
+                             let image_data = find_bin_data_bytes(bdc, bin_data_id);
+                             let crop = {
+@@ -3133,7 +3214,7 @@ impl LayoutEngine {
+                                 original_size_hu,
+                                 bin_data_id,
+                                 image_data,
+-                                BoundingBox::new(x, img_y, tac_w, pic_h),
++                                BoundingBox::new(x + om_l, img_y, tac_w - om_l - om_r, pic_h),
+                             );
+                             line_node.children.push(img_node);
+                             x += tac_w;
+@@ -3607,7 +3688,10 @@ impl LayoutEngine {
+                             _ => None,
+                         })
+                         .unwrap_or_else(|| hwpunit_to_px(*w_hu, self.dpi));
+-                    (*pos, width, *ci)
++                    let (left, right, _, _) = para
++                        .and_then(|p| p.controls.get(*ci))
++                        .map_or((0.0, 0.0, 0.0, 0.0), |c| tac_object_margins_px(c, self.dpi));
++                    (*pos, width + left + right, *ci)
+                 })
+                 .collect();
+             v.sort_by_key(|(p, _, _)| *p);
+@@ -4199,8 +4283,10 @@ impl LayoutEngine {
+                 // 이 자리의 옛 주석이 "reserved/skip-advance 보상 기계"를 지목해 앞선
+                 // 조사를 `vpos_adjust` 로 잘못 보냈다 (#4333).
+                 let font_lh = max_fs * 1.2; // 폰트 크기의 120%
+-                let font_bl = max_fs * 0.85;
+-                (font_lh, ensure_min_baseline(font_bl, max_fs))
++                                            // 글자와 도형이 함께 앉는 기준선은 저장된 줄의 것이다(한/글 2024 실측: 3000HU
++                                            // 도형 옆 10pt 글자의 기준선 = 줄 위 + 2550HU).
++                let stored_bl = hwpunit_to_px(comp_line.baseline_distance, self.dpi);
++                (font_lh, ensure_min_baseline(stored_bl, max_fs))
+             } else {
+                 // [#5825] 퇴화 저장 baseline 클램프 — 기계생성 통계표는 lineseg 에
+                 // baseline == textheight(하강부 0)를 저장한다(156673604 34쪽 표 두 개:
+@@ -6568,14 +6654,15 @@ impl LayoutEngine {
+                 // 글상자(TextBox) 자체와 그 내부 텍스트("개화" 같은)는
+                 // shape_layout 이 inline_shape_position 을 보고 별도 패스에서 렌더하므로 중복되지 않는다.
+ 
+-                for &(tac_rel, tac_w, tac_ci) in &run_tacs {
++                for &(tac_rel, tac_advance, tac_ci) in &run_tacs {
++                    let (om_l, om_r, om_t, om_b) = para
++                        .and_then(|p| p.controls.get(tac_ci))
++                        .map_or((0.0, 0.0, 0.0, 0.0), |c| tac_object_margins_px(c, self.dpi));
++                    let tac_w = tac_advance - om_l - om_r;
+                     // [Issue #3396] 한글은 TAC 표를 "outMargin 포함 폭의 문자"로
+                     // 배치한다 — 괘선(테두리)은 pen + outMargin.left 에 그려지고,
+                     // 다음 문자는 outMargin.right 뒤에서 시작한다 (오라클 실측:
+-                    // 156678235 JUSTIFY 표 좌측 괘선 = 흐름 x + om_l). tac_w
+-                    // (composer 열폭 합)는 측정 경로 공유값이라 여기 렌더 전진에서만
+-                    // 보정한다. 아래 표 분기에서 채워진다.
+-                    let mut tac_table_om = (0.0f64, 0.0f64);
++                    // 156678235 JUSTIFY 표 좌측 괘선 = 흐름 x + om_l). 그림·도형도 같다.
+                     // tac 앞 텍스트 세그먼트 렌더링
+                     if seg_start < tac_rel {
+                         let seg_text: String = run_chars[seg_start..tac_rel].iter().collect();
+@@ -6650,6 +6737,7 @@ impl LayoutEngine {
+                         x += seg_w;
+                         sub_char_offset += seg_char_count;
+                     }
++                    x += om_l;
+                     // 인라인 이미지 렌더링: 텍스트 흐름 순서에 맞게 이 위치에서 직접 렌더링
+                     if let (Some(p), Some(bdc)) = (para, bin_data_content) {
+                         if let Some(ctrl) = p.controls.get(tac_ci) {
+@@ -6694,7 +6782,7 @@ impl LayoutEngine {
+                                     // [#6575] 같은 계약의 형제 경로 — 상자 전체로 맞춘다.
+                                     let box_h =
+                                         tac_object_box_height_px(pic_h, &pic.caption, self.dpi);
+-                                    (y + baseline - box_h).max(y)
++                                    tac_object_top_px(y, baseline, box_h, (om_t, om_b))
+                                 };
+                                 let img_y = base_img_y + sibling_reserved_px;
+                                 let bin_data_id = pic.image_attr.bin_data_id;
+@@ -6768,7 +6856,15 @@ impl LayoutEngine {
+                             let shape_y = if label_extra > 0.0 {
+                                 y + label_extra
+                             } else {
+-                                (y + baseline - shape_h).max(y)
++                                let caption = super::shape_layout::shape_caption_for_layout(shape);
++                                let box_h = if caption.is_some() {
++                                    tac_object_box_height_px(shape_h, &caption, self.dpi)
++                                } else {
++                                    grown_textbox_height_px(
++                                        p, shape, shape_h, raw_lh, max_fs, self.dpi,
++                                    )
++                                };
++                                tac_object_top_px(y, baseline, box_h, (om_t, om_b))
+                             };
+                             // 인라인 좌표 등록 → shape_layout.rs에서 이 Shape를 스킵
+                             tree.set_inline_shape_position(
+@@ -6878,7 +6974,6 @@ impl LayoutEngine {
+                         }
+                     }
+                     // 인라인 TAC 표: 텍스트 흐름 위치에 직접 렌더링
+-                    // 표 하단 = 베이스라인 + outer_margin_bottom
+                     if let (Some(p), Some(bdc)) = (para, bin_data_content) {
+                         if let Some(Control::Table(t)) = p.controls.get(tac_ci) {
+                             let raw_seg_width =
+@@ -6900,32 +6995,9 @@ impl LayoutEngine {
+                                     cell_ctx.as_ref(),
+                                 )
+                                 .is_some();
+-                            if t.common.treat_as_char && should_render_inline {
+-                                // [Issue #3396] 렌더 여부와 무관하게 이 줄에서 표가
+-                                // 문자로 취급되면 전진 폭에 outMargin 좌/우를 포함.
+-                                tac_table_om = (
+-                                    hwpunit_to_px(t.outer_margin_left as i32, self.dpi),
+-                                    hwpunit_to_px(t.outer_margin_right as i32, self.dpi),
+-                                );
+-                            }
+                             if t.common.treat_as_char && should_render_inline && !already_rendered {
+                                 let table_h = hwpunit_to_px(t.common.height as i32, self.dpi);
+-                                let om_top = hwpunit_to_px(t.outer_margin_top as i32, self.dpi);
+-                                let om_bottom =
+-                                    hwpunit_to_px(t.outer_margin_bottom as i32, self.dpi);
+-                                // [#3386] 저장 lh 가 표+상하 외곽여백을 수용하는 줄
+-                                // (한글이 lh = h + om 으로 저장한 표 전용 줄)은 표
+-                                // 상단 = 줄 상단 + om_top 이 한글 실좌표다 (156678235
+-                                // p5: 저장 vpos+om_top == 한글 PDF 상단, 종전 baseline
+-                                // 하단정렬식은 om_top 을 소실해 3.8px 상향). #2220 의
+-                                // stored_lh_covers_om 과 동일 술어의 px 판.
+-                                let stored_lh_covers_om = (om_top > 0.0 || om_bottom > 0.0)
+-                                    && raw_lh >= table_h + om_top + om_bottom - 0.2;
+-                                let table_y = if stored_lh_covers_om {
+-                                    y + om_top
+-                                } else {
+-                                    (y + baseline + om_bottom - table_h).max(y)
+-                                };
++                                let table_y = tac_object_top_px(y, baseline, table_h, (om_t, om_b));
+                                 // [Task #2212] 셀 안 인라인 TAC 표는 외곽 셀 경로를
+                                 // 확장한 2단 cell_context 로 렌더해야 경로 기반 조회
+                                 // (get_table_cell_bboxes_by_path 등)가 내부 셀을 찾는다.
+@@ -6959,7 +7031,7 @@ impl LayoutEngine {
+                                     nested_ctx,
+                                     0.0,
+                                     0.0,
+-                                    Some(x + tac_table_om.0),
++                                    Some(x),
+                                     None,
+                                     None,
+                                     None,
+@@ -6973,7 +7045,7 @@ impl LayoutEngine {
+                                     para_index,
+                                     tac_ci,
+                                     cell_ctx.as_ref(),
+-                                    x + tac_table_om.0,
++                                    x,
+                                     table_y,
+                                 );
+                             }
+@@ -7016,8 +7088,8 @@ impl LayoutEngine {
+                             line_node.children.push(form_node);
+                         }
+                     }
+-                    // tac 폭만큼 x 전진 (+ TAC 표 outMargin 좌/우 — Issue #3396)
+-                    x += tac_w + tac_table_om.0 + tac_table_om.1;
++                    // 개체 폭과 오른쪽 여백만큼 x 전진 (Issue #3396)
++                    x += tac_w + om_r;
+                     sub_char_offset += 1;
+                     seg_start = tac_rel;
+                 }
+@@ -7908,6 +7980,7 @@ impl LayoutEngine {
+                 let mut img_x = vars.effective_col_x + vars.effective_margin_left + align_offset;
+                 for &(_, tac_w, tac_ci) in line_tac_offsets {
+                     if let Some(ctrl) = p.controls.get(tac_ci) {
++                        let (om_l, om_r, om_t, om_b) = tac_object_margins_px(ctrl, self.dpi);
+                         // [Issue #476] 빈 문단 + 인라인 Shape: inline_pos 등록 후 shape_layout 이 그리도록 위임.
+                         // 등록하지 않으면 layout_shape 가 inline_pos=None 으로 받아 fallback 위치에 그리거나,
+                         // #476 의 fallback 차단 분기로 박스가 누락된다.
+@@ -7923,13 +7996,26 @@ impl LayoutEngine {
+                             } else {
+                                 hwpunit_to_px(comp_line.baseline_distance, self.dpi)
+                             };
+-                            let shape_y = (vars.y + baseline - shape_h).max(vars.y);
++                            let caption = super::shape_layout::shape_caption_for_layout(shape);
++                            let box_h = if caption.is_some() {
++                                tac_object_box_height_px(shape_h, &caption, self.dpi)
++                            } else {
++                                grown_textbox_height_px(
++                                    p,
++                                    shape,
++                                    shape_h,
++                                    vars.raw_lh,
++                                    vars.max_fs,
++                                    self.dpi,
++                                )
++                            };
++                            let shape_y = tac_object_top_px(vars.y, baseline, box_h, (om_t, om_b));
+                             tree.set_inline_shape_position(
+                                 vars.section_index,
+                                 vars.para_index,
+                                 tac_ci,
+                                 cell_ctx.as_ref(),
+-                                img_x,
++                                img_x + om_l,
+                                 shape_y,
+                             );
+                             img_x += tac_w;
+@@ -7982,7 +8068,12 @@ impl LayoutEngine {
+                             } else {
+                                 // [#6575] baseline 정렬 대상은 그림이 아니라 개체 상자 전체다.
+                                 let box_h = tac_object_box_height_px(pic_h, &pic.caption, self.dpi);
+-                                (vars.y + vars.baseline - box_h).max(vars.y)
++                                let baseline = if vars.baseline > 0.01 {
++                                    vars.baseline
++                                } else {
++                                    hwpunit_to_px(comp_line.baseline_distance, self.dpi)
++                                };
++                                tac_object_top_px(vars.y, baseline, box_h, (om_t, om_b))
+                             };
+                             let img_y = base_img_y + sibling_reserved_px;
+                             let bin_data_id = pic.image_attr.bin_data_id;
+@@ -8011,7 +8102,7 @@ impl LayoutEngine {
+                                 original_size_hu,
+                                 bin_data_id,
+                                 image_data,
+-                                BoundingBox::new(img_x, img_y, tac_w, pic_h),
++                                BoundingBox::new(img_x + om_l, img_y, tac_w - om_l - om_r, pic_h),
+                             );
+                             line_node.children.push(img_node);
+                             // [Task #418/#376] layout_shape_item 의 Task #347 분기 (빈 문단 +
+@@ -8022,7 +8113,7 @@ impl LayoutEngine {
+                                 vars.para_index,
+                                 tac_ci,
+                                 cell_ctx.as_ref(),
+-                                img_x,
++                                img_x + om_l,
+                                 img_y,
+                             );
+                             img_x += tac_w;
+@@ -9391,3 +9482,22 @@ mod pua_mapping_tests {
+         assert_eq!(map_pua_bullet_char('\u{F00CF}'), '\u{F00CF}');
+     }
+ }
++
++#[cfg(test)]
++mod inline_object_top_tests {
++    use super::tac_object_top_px;
++
++    /// 한/글 2024 는 여백까지 더한 높이의 85% 를 기준선 위에 두고, 줄 위로는 넘기지 않는다.
++    #[test]
++    fn margins_count_as_part_of_the_glyph_box() {
++        let no_margin = (0.0, 0.0);
++        // 줄을 꽉 채운 개체는 줄 위에서 시작한다.
++        assert!((tac_object_top_px(100.0, 34.0, 40.0, no_margin) - 100.0).abs() < 1e-9);
++        // 낮은 개체는 기준선에 맞춰 내려온다.
++        assert!((tac_object_top_px(100.0, 34.0, 20.0, no_margin) - 117.0).abs() < 1e-9);
++        // 위 여백은 자리를 그만큼 내리고, 아래 여백은 올린다.
++        assert!((tac_object_top_px(100.0, 34.0, 20.0, (8.0, 0.0)) - 118.2).abs() < 1e-9);
++        assert!((tac_object_top_px(100.0, 34.0, 20.0, (0.0, 8.0)) - 110.2).abs() < 1e-9);
++        assert!((tac_object_top_px(100.0, 5.0, 40.0, (4.0, 4.0)) - 104.0).abs() < 1e-9);
++    }
++}
+diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
+index fe9f775d9..ef4a4df93 100644
+--- a/src/renderer/layout/shape_layout.rs
++++ b/src/renderer/layout/shape_layout.rs
+@@ -42,7 +42,7 @@ fn textbox_contains_non_tac_picture(text_box: &TextBox) -> bool {
+     })
+ }
+ 
+-fn shape_caption_for_layout(shape: &ShapeObject) -> Option<Caption> {
++pub(super) fn shape_caption_for_layout(shape: &ShapeObject) -> Option<Caption> {
+     match shape {
+         ShapeObject::Line(s) => s.drawing.caption.clone(),
+         ShapeObject::Rectangle(s) => s.drawing.caption.clone(),
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+index 4994763de..77fd5064d 100644
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -3723,6 +3723,12 @@ impl LayoutEngine {
+         relaxed_pad: bool,
+         suppress_unused_padding: bool,
+     ) -> Vec<f64> {
++        if let Some(locked) = table.locked_row_heights() {
++            return locked
++                .into_iter()
++                .map(|hu| hwpunit_to_px(hu, self.dpi))
++                .collect();
++        }
+         if let Some(mt) = measured_table {
+             // `TypesetEngine::format_table` uses this same narrow replacement for
+             // native HWP5 empty RowBreak hosts.  Layout must consume the identical
+@@ -5210,14 +5216,14 @@ impl LayoutEngine {
+                         // `non_flow_object_extent` 게이트를 통과시키므로, 배치 시점에
+                         // 문단 단위로 다시 본다. 앵커 아래에 담기는 셀(#5601 00451)은
+                         // 이 조건을 그대로 통과하므로 종전 동작이 유지된다.
+-                        let hosted_nested_h: f64 = para
+-                            .controls
+-                            .iter()
+-                            .map(|ctrl| match ctrl {
+-                                Control::Table(t) => self.calc_nested_table_height(t, styles),
+-                                _ => 0.0,
+-                            })
+-                            .sum();
++                        let hosted_heights = para.controls.iter().map(|ctrl| match ctrl {
++                            Control::Table(t) => self.calc_nested_table_height(t, styles),
++                            _ => 0.0,
++                        });
++                        let hosted_nested_h = crate::renderer::height_measurer::host_tables_extent(
++                            para,
++                            hosted_heights,
++                        );
+                         let anchored_hosted_content_fits = hosted_nested_h <= 0.0
+                             || anchored_y + hosted_nested_h
+                                 <= content_cell_y + pad_top + inner_height + 0.5;
+@@ -6631,27 +6637,31 @@ impl LayoutEngine {
+                                 // 은 표 상단 = 줄 상단 + om_top 이 한글 실좌표다
+                                 // (156678235 p5: 저장 vpos+om_top == 한글 PDF 상단
+                                 // 536.7px, 종전 anchor 는 om_top 소실로 3.8px 상향).
+-                                let host_seg_lh = if has_preceding_text && para.line_segs.len() > 1
+-                                {
+-                                    table_seg.map(|s| s.line_height).unwrap_or(0)
++                                let host_seg = if has_preceding_text && para.line_segs.len() > 1 {
++                                    table_seg
+                                 } else {
+-                                    para.line_segs.first().map(|s| s.line_height).unwrap_or(0)
++                                    para.line_segs.first()
+                                 };
++                                let (host_seg_lh, host_baseline) = host_seg
++                                    .map_or((0, 0), |s| (s.line_height, s.baseline_distance));
+                                 let om_top_hu = i64::from(nested_table.outer_margin_top);
+                                 let om_bottom_hu = i64::from(nested_table.outer_margin_bottom);
+                                 let table_anchor_y = if nested_table.common.height < 0x8000_0000
+-                                    && om_top_hu + om_bottom_hu > 0
+                                     && i64::from(host_seg_lh)
+                                         >= i64::from(nested_table.common.height)
+                                             + om_top_hu
+                                             + om_bottom_hu
+                                             - 10
+                                 {
+-                                    table_anchor_y
+-                                        + hwpunit_to_px(
+-                                            nested_table.outer_margin_top as i32,
+-                                            self.dpi,
+-                                        )
++                                    super::paragraph_layout::tac_object_top_px(
++                                        table_anchor_y,
++                                        hwpunit_to_px(host_baseline, self.dpi),
++                                        hwpunit_to_px(nested_table.common.height as i32, self.dpi),
++                                        (
++                                            hwpunit_to_px(om_top_hu as i32, self.dpi),
++                                            hwpunit_to_px(om_bottom_hu as i32, self.dpi),
++                                        ),
++                                    )
+                                 } else {
+                                     table_anchor_y
+                                 };
+@@ -7982,17 +7992,15 @@ impl LayoutEngine {
+             .iter()
+             .enumerate()
+             .map(|(pidx, p)| {
+-                let nested_h: f64 = p
+-                    .controls
+-                    .iter()
+-                    .map(|ctrl| {
+-                        if let Control::Table(t) = ctrl {
+-                            self.calc_nested_table_height(t, styles)
+-                        } else {
+-                            0.0
+-                        }
+-                    })
+-                    .sum();
++                let nested_heights = p.controls.iter().map(|ctrl| {
++                    if let Control::Table(t) = ctrl {
++                        self.calc_nested_table_height(t, styles)
++                    } else {
++                        0.0
++                    }
++                });
++                let nested_h =
++                    crate::renderer::height_measurer::host_tables_extent(p, nested_heights);
+                 if nested_h <= 0.0 {
+                     0.0
+                 } else {
+diff --git a/src/renderer/layout/table_partial.rs b/src/renderer/layout/table_partial.rs
+index 23fc37b40..679493ce2 100644
+--- a/src/renderer/layout/table_partial.rs
++++ b/src/renderer/layout/table_partial.rs
+@@ -8,8 +8,8 @@ use super::super::render_tree::*;
+ use super::super::style_resolver::ResolvedStyleSet;
+ use super::super::{hwpunit_to_px, px_to_hwpunit};
+ use super::border_rendering::{
+-    build_row_col_x, collect_cell_borders, mark_cell_span_interior_covered, render_edge_borders,
+-    render_transparent_borders,
++    build_row_col_x, collect_cell_borders, mark_cell_span_interior_covered, render_cell_diagonal,
++    render_edge_borders, render_transparent_borders,
+ };
+ use super::table_layout::{
+     calc_nested_split_rows, effective_margin_left_line, extend_completed_nested_table_border_clips,
+@@ -1573,6 +1573,11 @@ impl LayoutEngine {
+                     }
+                 }
+                 table_node.children.push(cell_node);
++                if let Some(bs) = border_style {
++                    table_node.children.extend(render_cell_diagonal(
++                        tree, bs, cell_x, cell_y, cell_w, cell_h,
++                    ));
++                }
+                 continue;
+             }
+ 
+@@ -3344,6 +3349,12 @@ impl LayoutEngine {
+             }
+ 
+             table_node.children.push(cell_node);
++            // [hwpRo] 한/글은 쪽에 나뉜 칸의 대각선을 조각마다 모서리에서 모서리로 긋는다.
++            if let Some(bs) = border_style {
++                table_node.children.extend(render_cell_diagonal(
++                    tree, bs, cell_x, cell_y, cell_w, cell_h,
++                ));
++            }
+         }
+     }
+ 
