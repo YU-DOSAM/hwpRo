@@ -1,0 +1,2789 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 그러데이션과 밑줄·취소선·따옴표를 한/글에 맞춘다
+
+- 그러데이션은 한/글에서 잰 규칙대로 네 가지(줄·원·원뿔·사각)를 가운데에서 바깥으로 칠하고 단계와 가운데 자리를 따른다.
+- 밑줄·윗줄·취소선 13가지를 글자 크기에 비례한 굵기와 자리로 그린다. 물결선 이름은 한/글이 아는 DOUBLEWAVE 로 적는다.
+- 취소선 색 0 은 검정이다. 색이 없는 옛 파일과 HWP3 는 글자 색을 따른다.
+- 캔버스가 따옴표·줄임표·점을 절반 폭으로 누르던 것을 없애고, 전각 글꼴의 여는 따옴표는 칸 오른쪽에 맞춘다.
+---
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+index 6e5ff7006..613382f12 100644
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -2763,7 +2763,6 @@ impl DocumentCore {
+     pub fn get_page_info_native(&self, page_num: u32) -> Result<String, HwpError> {
+         use crate::model::page::PageBorderBasis;
+         use crate::renderer::hwpunit_to_px;
+-        use crate::renderer::layout::body_page_border_outset;
+         let (page_content, _, _) = self.find_page(page_num)?;
+         let sec_idx = page_content.section_index;
+         let section_def = &self.document.sections[sec_idx].section_def;
+@@ -2802,34 +2801,17 @@ impl DocumentCore {
+         let pbf_bottom = hwpunit_to_px(page_border_fill.spacing_bottom as i32, self.dpi);
+         let body_top = mt + mh;
+         let body_bottom_margin = mb + mf;
+-        let visual_outsets = if matches!(page_border_fill.basis, PageBorderBasis::BodyBased)
+-            && page_border_fill.border_fill_id > 0
+-        {
+-            self.document
+-                .doc_info
+-                .border_fills
+-                .get((page_border_fill.border_fill_id - 1) as usize)
+-                .map(|bf| {
+-                    (
+-                        body_page_border_outset(&bf.borders[0]),
+-                        body_page_border_outset(&bf.borders[1]),
+-                        body_page_border_outset(&bf.borders[2]),
+-                        body_page_border_outset(&bf.borders[3]),
+-                    )
+-                })
+-                .unwrap_or((0.0, 0.0, 0.0, 0.0))
+-        } else {
+-            (0.0, 0.0, 0.0, 0.0)
+-        };
+-        let (out_l, out_r, out_t, _out_b) = visual_outsets;
++        // 머리말·꼬리말 포함(attr bit 1·2)이면 그 영역까지 테두리 안에 둔다(layout.rs 와 같은 규칙).
++        let border_top = if page_border_fill.attr & 0x02 != 0 { mt } else { body_top };
++        let border_bottom = if page_border_fill.attr & 0x04 != 0 { mb } else { body_bottom_margin };
+         let (page_border_left, page_border_right, page_border_top, page_border_bottom) =
+             match page_border_fill.basis {
+                 PageBorderBasis::PaperBased => (pbf_left, pbf_right, pbf_top, pbf_bottom),
+                 PageBorderBasis::BodyBased => (
+-                    (ml - pbf_left - out_l).max(0.0),
+-                    (mr - pbf_right - out_r).max(0.0),
+-                    (body_top - pbf_top - out_t).max(0.0),
+-                    (body_bottom_margin - pbf_bottom).max(0.0),
++                    (ml - pbf_left).max(0.0),
++                    (mr - pbf_right).max(0.0),
++                    (border_top - pbf_top).max(0.0),
++                    (border_bottom - pbf_bottom).max(0.0),
+                 ),
+             };
+         // 단별 영역 정보
+@@ -9190,8 +9172,8 @@ mod tests {
+             "쪽 기준 border top should be inside paper 기준: paper={paper_hwp_top}, page={page_hwp_top}"
+         );
+         assert!(
+-            (sample16_top - 49.2).abs() < 0.2,
+-            "sample16 page-basis UI should use body top minus spacing and double-line outset: top={sample16_top}"
++            (sample16_top - 56.7).abs() < 0.2,
++            "쪽 기준 테두리는 본문 위 − 간격에 온다(한/글 2024 실측 56.6): top={sample16_top}"
+         );
+     }
+ 
+diff --git a/src/model/style.rs b/src/model/style.rs
+index 16f4780a2..2cd380c33 100644
+--- a/src/model/style.rs
++++ b/src/model/style.rs
+@@ -793,7 +793,7 @@ pub struct SolidFill {
+ }
+ 
+ /// 그러데이션 채우기
+-#[derive(Debug, Clone, Default, serde::Serialize)]
++#[derive(Debug, Clone, serde::Serialize)]
+ pub struct GradientFill {
+     /// 유형 (1: 줄무늬, 2: 원형, 3: 원뿔형, 4: 사각형)
+     pub gradient_type: i16,
+@@ -813,6 +813,22 @@ pub struct GradientFill {
+     pub positions: Vec<i32>,
+ }
+ 
++impl Default for GradientFill {
++    /// 적히지 않은 값은 OWPML 이 정한 기본값이다.
++    fn default() -> Self {
++        Self {
++            gradient_type: 0,
++            angle: 0,
++            center_x: 0,
++            center_y: 0,
++            blur: 255,
++            step_center: 50,
++            colors: Vec::new(),
++            positions: Vec::new(),
++        }
++    }
++}
++
+ /// 이미지 채우기
+ #[derive(Debug, Clone, Default, serde::Serialize)]
+ pub struct ImageFill {
+diff --git a/src/parser/doc_info.rs b/src/parser/doc_info.rs
+index 0c2527e13..a00ea6b95 100644
+--- a/src/parser/doc_info.rs
++++ b/src/parser/doc_info.rs
+@@ -457,7 +457,7 @@ pub(crate) fn parse_fill(r: &mut ByteReader) -> Fill {
+             center_x: cx,
+             center_y: cy,
+             blur,
+-            step_center: 0,
++            step_center: 50,
+             colors,
+             positions,
+         });
+@@ -501,7 +501,7 @@ pub(crate) fn parse_fill(r: &mut ByteReader) -> Fill {
+         if fill_type_val & 0x04 != 0 {
+             // 그라데이션 번짐 정도 중심 (blurring center)
+             if let Some(ref mut grad) = fill.gradient {
+-                grad.step_center = r.read_u8().unwrap_or(0);
++                grad.step_center = r.read_u8().unwrap_or(50);
+             } else {
+                 let _ = r.read_u8();
+             }
+@@ -599,7 +599,7 @@ fn parse_char_shape(data: &[u8]) -> Result<CharShape, DocInfoError> {
+     let strike_color = if r.remaining() >= 4 {
+         r.read_color_ref().unwrap_or(0)
+     } else {
+-        0
++        text_color
+     };
+ 
+     // 속성 비트 해석
+diff --git a/src/parser/hwp3/drawing.rs b/src/parser/hwp3/drawing.rs
+index 8a61aab50..47fd08e4f 100644
+--- a/src/parser/hwp3/drawing.rs
++++ b/src/parser/hwp3/drawing.rs
+@@ -1015,7 +1015,7 @@ fn map_to_shape_object(
+                 center_x: g.center_x as i16,
+                 center_y: g.center_y as i16,
+                 blur: g.step as i16,
+-                step_center: 0,
++                step_center: 50,
+                 colors: vec![g.start_color, g.end_color],
+                 positions: vec![],
+             };
+diff --git a/src/parser/hwp3/mod.rs b/src/parser/hwp3/mod.rs
+index 58d28a0f1..69b813939 100644
+--- a/src/parser/hwp3/mod.rs
++++ b/src/parser/hwp3/mod.rs
+@@ -649,6 +649,9 @@ pub(crate) fn convert_char_shape(
+     } else {
+         crate::model::style::UnderlineType::None
+     };
++    // HWP3 에는 선 색이 따로 없어 글자 색을 따른다(한/글 변환본도 같다).
++    cs.underline_color = cs.text_color;
++    cs.strike_color = cs.text_color;
+     cs.outline_type = if hwp3_cs.is_outline() { 1 } else { 0 };
+     cs.shadow_type = if hwp3_cs.is_shadow() { 1 } else { 0 };
+     // 위첨자(attr 0x20)/아래첨자(attr 0x40). 접근자는 있었으나 매핑이 빠져
+diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
+index d14e66700..ce303d680 100644
+--- a/src/parser/hwpx/header.rs
++++ b/src/parser/hwpx/header.rs
+@@ -80,6 +80,7 @@ pub(crate) fn is_real_strike_shape(shape: &str) -> bool {
+             | "SLIM_THICK_SLIM"
+             | "WAVE"
+             | "DOUBLE_WAVE"
++            | "DOUBLEWAVE"
+     )
+ }
+ 
+@@ -396,7 +397,7 @@ fn parse_memo_line_type(value: &str) -> u8 {
+         "THICK_SLIM" => 9,
+         "SLIM_THICK_SLIM" => 10,
+         "WAVE" => 11,
+-        "DOUBLE_WAVE" => 12,
++        "DOUBLEWAVE" | "DOUBLE_WAVE" => 12,
+         _ => 0,
+     }
+ }
+@@ -751,7 +752,7 @@ fn parse_char_shape(
+                                             "THICK_SLIM" => 9,
+                                             "SLIM_THICK_SLIM" => 10,
+                                             "WAVE" => 11,
+-                                            "DOUBLE_WAVE" => 12,
++                                            "DOUBLEWAVE" | "DOUBLE_WAVE" => 12,
+                                             _ => 0,
+                                         };
+                                     }
+@@ -783,7 +784,7 @@ fn parse_char_shape(
+                                             "THICK_SLIM" => 9,
+                                             "SLIM_THICK_SLIM" => 10,
+                                             "WAVE" => 11,
+-                                            "DOUBLE_WAVE" => 12,
++                                            "DOUBLEWAVE" | "DOUBLE_WAVE" => 12,
+                                             _ => 0,
+                                         };
+                                     }
+@@ -2326,7 +2327,7 @@ fn parse_border_line_type(attr: &quick_xml::events::attributes::Attribute) -> Bo
+         "THICK_SLIM" => BorderLineType::ThickThinDouble,
+         "SLIM_THICK_SLIM" => BorderLineType::ThinThickThinTriple,
+         "WAVE" => BorderLineType::Wave,
+-        "DOUBLE_WAVE" => BorderLineType::DoubleWave,
++        "DOUBLEWAVE" | "DOUBLE_WAVE" => BorderLineType::DoubleWave,
+         // 방출측 border_line_type_str 은 3D 계열을 이 문자열들로 낸다. 파서가 안 받으면
+         // (_ => Solid) 3D 테두리가 .hwpx 왕복 시 실선으로 유실된다. 변형은 이미 model 에 존재.
+         "THICK3D" => BorderLineType::Thick3D,
+diff --git a/src/render_backend/mod.rs b/src/render_backend/mod.rs
+index 4964c94c9..3992c7489 100644
+--- a/src/render_backend/mod.rs
++++ b/src/render_backend/mod.rs
+@@ -236,6 +236,8 @@ mod tests {
+             angle: 0,
+             center_x: 50,
+             center_y: 50,
++            step: 255,
++            step_center: 50,
+             colors: vec![0x00FF0000, 0x000000FF],
+             positions: vec![0.0, 1.0],
+         };
+diff --git a/src/render_backend/scenes.rs b/src/render_backend/scenes.rs
+index 4cc7371c6..07c257a44 100644
+--- a/src/render_backend/scenes.rs
++++ b/src/render_backend/scenes.rs
+@@ -308,6 +308,8 @@ fn sample_gradient() -> GradientFillInfo {
+         angle: 0,
+         center_x: 50,
+         center_y: 50,
++        step: 255,
++        step_center: 50,
+         colors: vec![0x00FF0000, 0x000000FF],
+         positions: vec![0.0, 1.0],
+     }
+diff --git a/src/renderer/canvaskit_policy.rs b/src/renderer/canvaskit_policy.rs
+index e5590abab..6c2f4d0f2 100644
+--- a/src/renderer/canvaskit_policy.rs
++++ b/src/renderer/canvaskit_policy.rs
+@@ -2730,6 +2730,8 @@ mod tests {
+                 angle: 0,
+                 center_x: 50,
+                 center_y: 50,
++                step: 255,
++                step_center: 50,
+                 colors: vec![0x0000_0000, 0x00FF_FFFF],
+                 positions: vec![0.0, 1.0],
+             })),
+diff --git a/src/renderer/gradients.rs b/src/renderer/gradients.rs
+new file mode 100644
+index 000000000..eeb0b2edc
+--- /dev/null
++++ b/src/renderer/gradients.rs
+@@ -0,0 +1,384 @@
++//! 그러데이션이 칠해지는 모양 — 한/글 2024 가 PDF 로 낸 좌표를 잰 값이다. SVG 와 캔버스가 함께 쓴다.
++//!
++//! 한/글은 중심에서 바깥으로 색을 칠한다. 줄무늬는 중심을 지나는 선의 양쪽으로 대칭이고,
++//! 원형은 가장 먼 모서리까지, 사각형은 가장 먼 변까지, 원뿔형은 시작 방향의 반대쪽까지 간다.
++
++use super::{GradientFillInfo, PathCommand};
++use crate::model::ColorRef;
++
++type Point = (f64, f64);
++
++/// 칠할 방법. 좌표는 도형과 같은 좌표계의 값이다.
++#[derive(Debug, Clone, PartialEq)]
++pub enum GradientPaint {
++    Linear {
++        from: Point,
++        to: Point,
++        stops: Vec<(f64, ColorRef)>,
++    },
++    Radial {
++        center: Point,
++        radius: f64,
++        stops: Vec<(f64, ColorRef)>,
++    },
++    /// 바탕을 칠하고 넓은 것부터 차례로 덮는다.
++    Layers {
++        base: ColorRef,
++        layers: Vec<(Vec<Point>, ColorRef)>,
++    },
++}
++
++/// 상자 (x, y, w, h) 를 칠할 방법을 구한다. 색이 하나도 없으면 None.
++pub fn gradient_paint(
++    grad: &GradientFillInfo,
++    x: f64,
++    y: f64,
++    w: f64,
++    h: f64,
++) -> Option<GradientPaint> {
++    let last = *grad.colors.last()?;
++    let (dx, dy) = (
++        w * grad.center_x as f64 / 100.0,
++        h * grad.center_y as f64 / 100.0,
++    );
++    let center = (x + dx, y + dy);
++    let reach_x = dx.abs().max((w - dx).abs());
++    let reach_y = dy.abs().max((h - dy).abs());
++    let (sin, cos) = (grad.angle as f64).to_radians().sin_cos();
++
++    Some(match grad.gradient_type {
++        2 => GradientPaint::Radial {
++            center,
++            radius: reach_x.hypot(reach_y).max(0.01),
++            stops: stops(grad),
++        },
++        3 => {
++            let far = reach_x.hypot(reach_y) * 2.0;
++            let at = |turn: f64| {
++                let (s, c) = turn.sin_cos();
++                (
++                    center.0 + far * (cos * c + sin * s),
++                    center.1 + far * (cos * s - sin * c),
++                )
++            };
++            layers(grad, last, |edge| {
++                let half = std::f64::consts::PI * edge;
++                let parts = (half / std::f64::consts::FRAC_PI_4).ceil().max(1.0) as i32;
++                let mut points = vec![center];
++                points.extend((-parts..=parts).map(|i| at(half * i as f64 / parts as f64)));
++                points
++            })
++        }
++        4 => {
++            let reach = reach_x.max(reach_y);
++            layers(grad, last, |edge| {
++                let r = reach * edge;
++                [(-r, -r), (r, -r), (r, r), (-r, r)]
++                    .map(|(px, py)| {
++                        (
++                            center.0 + px * cos - py * sin,
++                            center.1 + px * sin + py * cos,
++                        )
++                    })
++                    .to_vec()
++            })
++        }
++        _ => {
++            let reach = (reach_x * sin.abs() + reach_y * cos.abs()).max(0.01);
++            let one_side = stops(grad);
++            let mut both: Vec<_> = one_side
++                .iter()
++                .rev()
++                .map(|&(p, c)| (0.5 - p / 2.0, c))
++                .collect();
++            both.extend(one_side.iter().map(|&(p, c)| (0.5 + p / 2.0, c)));
++            GradientPaint::Linear {
++                from: (center.0 + sin * reach, center.1 - cos * reach),
++                to: (center.0 - sin * reach, center.1 + cos * reach),
++                stops: both,
++            }
++        }
++    })
++}
++
++/// 경로가 차지하는 상자 (x, y, w, h).
++pub fn path_bounds(commands: &[PathCommand]) -> (f64, f64, f64, f64) {
++    let mut current = (0.0, 0.0);
++    let mut points: Vec<Point> = Vec::new();
++    for command in commands {
++        match command {
++            PathCommand::MoveTo(x, y)
++            | PathCommand::LineTo(x, y)
++            | PathCommand::CurveTo(_, _, _, _, x, y) => current = (*x, *y),
++            PathCommand::ArcTo(rx, ry, rot, large, sweep, x, y) => {
++                for part in super::svg_arc_to_beziers(
++                    current.0, current.1, *rx, *ry, *rot, *large, *sweep, *x, *y,
++                ) {
++                    if let PathCommand::CurveTo(_, _, _, _, px, py) | PathCommand::LineTo(px, py) =
++                        part
++                    {
++                        points.push((px, py));
++                    }
++                }
++                current = (*x, *y);
++            }
++            PathCommand::ClosePath => continue,
++        }
++        points.push(current);
++    }
++    let Some(&(mut x0, mut y0)) = points.first() else {
++        return (0.0, 0.0, 0.0, 0.0);
++    };
++    let (mut x1, mut y1) = (x0, y0);
++    for (x, y) in points {
++        x0 = x0.min(x);
++        y0 = y0.min(y);
++        x1 = x1.max(x);
++        y1 = y1.max(y);
++    }
++    (x0, y0, x1 - x0, y1 - y0)
++}
++
++fn layers(
++    grad: &GradientFillInfo,
++    base: ColorRef,
++    shape: impl Fn(f64) -> Vec<Point>,
++) -> GradientPaint {
++    let count = (grad.step.max(0) as usize)
++        .min(color_span(grad) as usize + 1)
++        .min(128);
++    let layers = (0..count.saturating_sub(1))
++        .rev()
++        .map(|i| (shape(band_edge(grad, i, count)), band_color(grad, i, count)))
++        .collect();
++    GradientPaint::Layers { base, layers }
++}
++
++/// 중심(0)에서 끝(1)까지의 색. 띠가 눈에 띄지 않을 만큼 잘면 매끄럽게 잇는다.
++fn stops(grad: &GradientFillInfo) -> Vec<(f64, ColorRef)> {
++    let count = grad.step.max(0) as usize;
++    if count == 0 || grad.colors.len() < 2 {
++        let last = grad.colors[grad.colors.len() - 1];
++        return vec![(0.0, last), (1.0, last)];
++    }
++    if color_span(grad) as usize <= 3 * (count - 1) {
++        if grad.colors.len() > 2 {
++            return (0..grad.colors.len())
++                .map(|i| (position(grad, i), grad.colors[i]))
++                .collect();
++        }
++        let mut smooth = vec![(0.0, grad.colors[0]), (1.0, grad.colors[1])];
++        if grad.step_center != 50 {
++            smooth.insert(1, (middle(grad), color_at(grad, 0.5)));
++        }
++        return smooth;
++    }
++    let mut start = 0.0;
++    let mut hard = Vec::with_capacity(count * 2);
++    for i in 0..count {
++        let (edge, color) = (band_edge(grad, i, count), band_color(grad, i, count));
++        hard.push((start, color));
++        hard.push((edge, color));
++        start = edge;
++    }
++    hard
++}
++
++fn band_color(grad: &GradientFillInfo, index: usize, count: usize) -> ColorRef {
++    color_at(grad, index as f64 / (count.max(2) - 1) as f64)
++}
++
++/// 띠의 바깥쪽 끝. 띠의 앞쪽 반은 번짐 중심까지, 뒤쪽 반은 그 뒤를 고르게 나눠 갖는다.
++fn band_edge(grad: &GradientFillInfo, index: usize, count: usize) -> f64 {
++    let even = (index + 1) as f64 / count as f64;
++    if grad.colors.len() > 2 {
++        return even;
++    }
++    let middle = middle(grad);
++    if even <= 0.5 {
++        even * 2.0 * middle
++    } else {
++        middle + (even * 2.0 - 1.0) * (1.0 - middle)
++    }
++}
++
++fn middle(grad: &GradientFillInfo) -> f64 {
++    grad.step_center.min(100) as f64 / 100.0
++}
++
++fn position(grad: &GradientFillInfo, index: usize) -> f64 {
++    grad.positions
++        .get(index)
++        .copied()
++        .unwrap_or(index as f64 / (grad.colors.len().max(2) - 1) as f64)
++        .clamp(0.0, 1.0)
++}
++
++fn color_at(grad: &GradientFillInfo, at: f64) -> ColorRef {
++    let last = grad.colors.len() - 1;
++    if grad.colors.len() == 2 {
++        return mix(grad.colors[0], grad.colors[1], at);
++    }
++    for i in 0..last {
++        let (from, to) = (position(grad, i), position(grad, i + 1));
++        if at <= to {
++            let part = if to > from {
++                (at - from) / (to - from)
++            } else {
++                1.0
++            };
++            return mix(grad.colors[i], grad.colors[i + 1], part.clamp(0.0, 1.0));
++        }
++    }
++    grad.colors[last]
++}
++
++fn mix(from: ColorRef, to: ColorRef, part: f64) -> ColorRef {
++    [0, 8, 16].iter().fold(0, |color, shift| {
++        let (a, b) = ((from >> shift) & 0xFF, (to >> shift) & 0xFF);
++        color | (((a as f64 + (b as f64 - a as f64) * part) as ColorRef) << shift)
++    })
++}
++
++/// 이웃한 두 색 사이에서 가장 크게 벌어진 색 성분의 차이를 모두 더한 값.
++fn color_span(grad: &GradientFillInfo) -> u32 {
++    grad.colors
++        .windows(2)
++        .map(|pair| {
++            [0, 8, 16]
++                .iter()
++                .map(|s| ((pair[0] >> s) & 0xFF).abs_diff((pair[1] >> s) & 0xFF))
++                .max()
++                .unwrap_or(0)
++        })
++        .sum()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const BLACK: ColorRef = 0;
++    const WHITE: ColorRef = 0xFF_FFFF;
++
++    fn grad(
++        kind: i16,
++        angle: i16,
++        center: (i16, i16),
++        step: i16,
++        step_center: u8,
++    ) -> GradientFillInfo {
++        GradientFillInfo {
++            gradient_type: kind,
++            angle,
++            center_x: center.0,
++            center_y: center.1,
++            step,
++            step_center,
++            colors: vec![BLACK, WHITE],
++            positions: vec![0.0, 1.0],
++        }
++    }
++
++    fn near(a: Point, b: Point) -> bool {
++        (a.0 - b.0).abs() < 25.0 && (a.1 - b.1).abs() < 25.0
++    }
++
++    // 아래 좌표는 12000×8000 상자를 한/글 2024 가 그린 값이다(1/100pt, 오차 25 안).
++
++    #[test]
++    fn linear_reaches_the_farthest_side_on_both_sides_of_the_center() {
++        let line = |angle, center| match gradient_paint(
++            &grad(1, angle, center, 255, 50),
++            0.0,
++            0.0,
++            12000.0,
++            8000.0,
++        ) {
++            Some(GradientPaint::Linear { from, to, stops }) => {
++                assert_eq!(stops.first(), Some(&(0.0, WHITE)));
++                assert!(stops.iter().any(|s| *s == (0.5, BLACK)));
++                assert_eq!(stops.last(), Some(&(1.0, WHITE)));
++                (from, to)
++            }
++            other => panic!("{other:?}"),
++        };
++        let (from, to) = line(0, (0, 0));
++        assert!(near(from, (0.0, -8000.0)) && near(to, (0.0, 8000.0)));
++        let (from, to) = line(0, (30, 70));
++        assert!(near(from, (3600.0, 0.0)) && near(to, (3600.0, 11200.0)));
++        // 45도, 가운데: 흰 띠가 (5997,14012)–(-4030,3991) 을 지난다.
++        let (_, to) = line(45, (50, 50));
++        assert!((to.0 - to.1 - (5997.0 - 14012.0)).abs() < 25.0, "{to:?}");
++    }
++
++    #[test]
++    fn radial_reaches_the_farthest_corner() {
++        for (center, radius) in [((50, 50), 7214.0), ((0, 0), 14434.0), ((20, 80), 11555.0)] {
++            match gradient_paint(&grad(2, 0, center, 255, 50), 0.0, 0.0, 12000.0, 8000.0) {
++                Some(GradientPaint::Radial { radius: r, .. }) => {
++                    assert!((r - radius).abs() < 25.0, "{center:?} {r}")
++                }
++                other => panic!("{other:?}"),
++            }
++        }
++    }
++
++    #[test]
++    fn square_is_as_wide_as_the_longer_reach_and_turns_clockwise() {
++        match gradient_paint(&grad(4, 10, (10, 10), 255, 50), 0.0, 0.0, 12000.0, 8000.0) {
++            Some(GradientPaint::Layers { base, layers }) => {
++                assert_eq!(base, WHITE);
++                // 한/글의 가운데 띠: (-5085,5167) (-3202,-5489) (7460,-3608) (5577,7049)
++                let half = &layers[layers.len() / 2 - 1].0;
++                assert!(
++                    near(half[3], (-5085.0, 5167.0)) || (half[3].0 + 5085.0).abs() < 90.0,
++                    "{half:?}"
++                );
++                assert_eq!(layers.last().map(|l| l.1), Some(BLACK));
++            }
++            other => panic!("{other:?}"),
++        }
++    }
++
++    #[test]
++    fn conical_starts_counterclockwise_from_the_right() {
++        match gradient_paint(&grad(3, 90, (50, 50), 3, 50), 0.0, 0.0, 12000.0, 8000.0) {
++            Some(GradientPaint::Layers { base, layers }) => {
++                assert_eq!((base, layers.len()), (WHITE, 2));
++                // 첫 색은 위쪽 양옆 60도, 다음 색은 120도까지다.
++                let (points, color) = &layers[1];
++                assert_eq!(*color, BLACK);
++                assert!(points[1..].iter().all(|p| p.1 < 4000.0));
++                let edge = points[1];
++                let turn = (edge.0 - 6000.0).abs().atan2(4000.0 - edge.1).to_degrees();
++                assert!((turn - 60.0).abs() < 0.1, "{turn}");
++            }
++            other => panic!("{other:?}"),
++        }
++    }
++
++    #[test]
++    fn few_steps_make_hard_bands_and_the_middle_moves_with_the_step_center() {
++        let radial = |step, center| match gradient_paint(
++            &grad(2, 0, (50, 50), step, center),
++            0.0,
++            0.0,
++            10.0,
++            10.0,
++        ) {
++            Some(GradientPaint::Radial { stops, .. }) => stops,
++            other => panic!("{other:?}"),
++        };
++        assert_eq!(
++            radial(2, 50),
++            vec![(0.0, BLACK), (0.5, BLACK), (0.5, WHITE), (1.0, WHITE)]
++        );
++        assert_eq!(radial(10, 50).len(), 20);
++        assert_eq!(radial(10, 50)[2].1, 0x1C1C1C); // 한/글의 둘째 띠는 28
++        assert_eq!(radial(0, 50), vec![(0.0, WHITE), (1.0, WHITE)]);
++        assert_eq!(radial(255, 25)[1], (0.25, 0x7F7F7F));
++        // 번짐 중심 8%: 앞쪽 25띠가 8% 안에 든다.
++        assert!((radial(50, 8)[49].0 - 0.08).abs() < 1e-9);
++    }
++}
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 08c40ecf8..4025fd702 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -2751,7 +2751,7 @@ pub use text_measurement::forces_halfwidth_cjk_quote;
+ // [Task #826] map_pua_bullet_char 는 통합 테스트 (tests/issue_826.rs) 에서 직접 검증
+ // (PUA substitution 매핑 정합) — pub 노출.
+ pub(crate) use border_rendering::{
+-    body_page_border_outset, border_line_visual_span, border_width_to_px, create_border_line_nodes,
++    border_width_to_px, create_border_line_nodes,
+ };
+ pub use paragraph_layout::map_pua_bullet_char;
+ pub(crate) use utils::{
+@@ -4628,11 +4628,22 @@ impl LayoutEngine {
+                 let (base_x, base_y, base_w, base_h) = if paper_based {
+                     (0.0, 0.0, layout.page_width, layout.page_height)
+                 } else {
++                    // 머리말·꼬리말 포함(attr bit 1·2)이면 그 영역까지 테두리 안에 둔다.
++                    let top = if pbf.attr & 0x02 != 0 {
++                        layout.header_area.y
++                    } else {
++                        layout.body_area.y
++                    };
++                    let bottom = if pbf.attr & 0x04 != 0 {
++                        layout.footer_area.y + layout.footer_area.height
++                    } else {
++                        layout.body_area.y + layout.body_area.height
++                    };
+                     (
+                         layout.body_area.x,
+-                        layout.body_area.y,
++                        top,
+                         layout.body_area.width,
+-                        layout.body_area.height,
++                        bottom - top,
+                     )
+                 };
+ 
+@@ -4640,20 +4651,9 @@ impl LayoutEngine {
+                 let sp_r = hwpunit_to_px(pbf.spacing_right as i32, self.dpi);
+                 let sp_t = hwpunit_to_px(pbf.spacing_top as i32, self.dpi);
+                 let sp_b = hwpunit_to_px(pbf.spacing_bottom as i32, self.dpi);
+-                let (out_l, out_r, out_t, out_b) = if paper_based {
+-                    (0.0, 0.0, 0.0, 0.0)
+-                } else {
+-                    (
+-                        body_page_border_outset(&borders[0]),
+-                        body_page_border_outset(&borders[1]),
+-                        body_page_border_outset(&borders[2]),
+-                        0.0,
+-                    )
+-                };
+                 // 종이 기준: 종이 가장자리에서 안쪽(+)으로 spacing
+-                // 쪽 기준: 본문 영역에서 바깥쪽(-)으로 spacing + 선 묶음 폭만큼 확장
+-                // 단 하단은 footer/쪽번호 영역과 맞닿으므로 한컴처럼 spacing까지만
+-                // 반영한다. 상단/좌우 outset은 Stage 29 로고 정합을 유지한다.
++                // 쪽 기준: 본문 영역에서 바깥쪽(-)으로 spacing. 선 묶음의 가운데가 이 자리에 온다 —
++                // 한/글 2024 는 선 종류와 굵기에 상관없이 더 벌리지 않는다(24가지 실측).
+                 let (bx, by, bw, bh) = if paper_based {
+                     (
+                         base_x + sp_l,
+@@ -4663,10 +4663,10 @@ impl LayoutEngine {
+                     )
+                 } else {
+                     (
+-                        base_x - sp_l - out_l,
+-                        base_y - sp_t - out_t,
+-                        base_w + sp_l + sp_r + out_l + out_r,
+-                        base_h + sp_t + sp_b + out_t + out_b,
++                        base_x - sp_l,
++                        base_y - sp_t,
++                        base_w + sp_l + sp_r,
++                        base_h + sp_t + sp_b,
+                     )
+                 };
+ 
+diff --git a/src/renderer/layout/border_rendering.rs b/src/renderer/layout/border_rendering.rs
+index 8c99aacda..2b6040432 100644
+--- a/src/renderer/layout/border_rendering.rs
++++ b/src/renderer/layout/border_rendering.rs
+@@ -907,8 +907,9 @@ pub(crate) fn create_border_line_nodes(
+         // 이중선 (동일 굵기)
+         BorderLineType::Double => {
+             let total = base_width.max(3.0);
+-            let sub_w = (total * 0.3).max(0.4);
+-            let gap = (total * 0.4).max(1.0);
++            // 한/글 2024 실측: 선 1/4, 사이 1/2, 선 1/4.
++            let sub_w = total * 0.25;
++            let gap = total * 0.5;
+             let offset = (gap + sub_w) / 2.0;
+             create_parallel_lines(
+                 tree,
+@@ -925,11 +926,9 @@ pub(crate) fn create_border_line_nodes(
+         // 가는선-굵은선 이중선
+         BorderLineType::ThinThickDouble => {
+             let total = base_width.max(3.0);
+-            let thin_w = (total * 0.2).max(0.4);
+-            let thick_w = (total * 0.4).max(0.6);
+-            let gap = (total * 0.4).max(1.0);
+-            let thin_offset = -(gap + thin_w) / 2.0;
+-            let thick_offset = (gap + thick_w) / 2.0;
++            // 한/글 2024 실측: 가는 선 1/4, 사이 1/4, 굵은 선 1/2 이 폭을 꽉 채운다.
++            let (thin_w, thick_w) = (total * 0.25, total * 0.5);
++            let (thin_offset, thick_offset) = (-total * 0.375, total * 0.25);
+             create_parallel_lines(
+                 tree,
+                 border.color,
+@@ -945,11 +944,8 @@ pub(crate) fn create_border_line_nodes(
+         // 굵은선-가는선 이중선
+         BorderLineType::ThickThinDouble => {
+             let total = base_width.max(3.0);
+-            let thick_w = (total * 0.4).max(0.6);
+-            let thin_w = (total * 0.2).max(0.4);
+-            let gap = (total * 0.4).max(1.0);
+-            let thick_offset = -(gap + thick_w) / 2.0;
+-            let thin_offset = (gap + thin_w) / 2.0;
++            let (thick_w, thin_w) = (total * 0.5, total * 0.25);
++            let (thick_offset, thin_offset) = (-total * 0.25, total * 0.375);
+             create_parallel_lines(
+                 tree,
+                 border.color,
+@@ -965,10 +961,9 @@ pub(crate) fn create_border_line_nodes(
+         // 가는선-굵은선-가는선 삼중선
+         BorderLineType::ThinThickThinTriple => {
+             let total = base_width.max(4.0);
+-            let thin_w = (total * 0.15).max(0.4);
+-            let thick_w = (total * 0.3).max(0.6);
+-            let gap = (total * 0.15).max(0.8);
+-            let outer_offset = thick_w / 2.0 + gap + thin_w / 2.0;
++            // 한/글 2024 실측: 가는 선 0.15, 가운데 굵은 선 0.4 가 폭을 꽉 채운다.
++            let (thin_w, thick_w) = (total * 0.15, total * 0.4);
++            let outer_offset = (total - thin_w) / 2.0;
+             create_parallel_lines(
+                 tree,
+                 border.color,
+@@ -1172,8 +1167,9 @@ fn create_diagonal_line_nodes(
+         BorderLineType::None => vec![],
+         BorderLineType::Double => {
+             let total = base_width.max(3.0);
+-            let sub_w = (total * 0.3).max(0.4);
+-            let gap = (total * 0.4).max(1.0);
++            // 한/글 2024 실측: 선 1/4, 사이 1/2, 선 1/4.
++            let sub_w = total * 0.25;
++            let gap = total * 0.5;
+             let offset = (gap + sub_w) / 2.0;
+             create_parallel_lines_perpendicular(
+                 tree,
+@@ -1188,11 +1184,9 @@ fn create_diagonal_line_nodes(
+         }
+         BorderLineType::ThinThickDouble => {
+             let total = base_width.max(3.0);
+-            let thin_w = (total * 0.2).max(0.4);
+-            let thick_w = (total * 0.4).max(0.6);
+-            let gap = (total * 0.4).max(1.0);
+-            let thin_offset = -(gap + thin_w) / 2.0;
+-            let thick_offset = (gap + thick_w) / 2.0;
++            // 한/글 2024 실측: 가는 선 1/4, 사이 1/4, 굵은 선 1/2 이 폭을 꽉 채운다.
++            let (thin_w, thick_w) = (total * 0.25, total * 0.5);
++            let (thin_offset, thick_offset) = (-total * 0.375, total * 0.25);
+             create_parallel_lines_perpendicular(
+                 tree,
+                 color,
+@@ -1206,11 +1200,8 @@ fn create_diagonal_line_nodes(
+         }
+         BorderLineType::ThickThinDouble => {
+             let total = base_width.max(3.0);
+-            let thick_w = (total * 0.4).max(0.6);
+-            let thin_w = (total * 0.2).max(0.4);
+-            let gap = (total * 0.4).max(1.0);
+-            let thick_offset = -(gap + thick_w) / 2.0;
+-            let thin_offset = (gap + thin_w) / 2.0;
++            let (thick_w, thin_w) = (total * 0.5, total * 0.25);
++            let (thick_offset, thin_offset) = (-total * 0.25, total * 0.375);
+             create_parallel_lines_perpendicular(
+                 tree,
+                 color,
+@@ -1224,10 +1215,9 @@ fn create_diagonal_line_nodes(
+         }
+         BorderLineType::ThinThickThinTriple => {
+             let total = base_width.max(4.0);
+-            let thin_w = (total * 0.15).max(0.4);
+-            let thick_w = (total * 0.3).max(0.6);
+-            let gap = (total * 0.15).max(0.8);
+-            let outer_offset = thick_w / 2.0 + gap + thin_w / 2.0;
++            // 한/글 2024 실측: 가는 선 0.15, 가운데 굵은 선 0.4 가 폭을 꽉 채운다.
++            let (thin_w, thick_w) = (total * 0.15, total * 0.4);
++            let outer_offset = (total - thin_w) / 2.0;
+             create_parallel_lines_perpendicular(
+                 tree,
+                 color,
+@@ -1278,44 +1268,6 @@ fn create_crooked_diagonal_line_nodes(
+     nodes
+ }
+ 
+-/// BorderLine이 시각적으로 차지하는 전체 폭(px).
+-///
+-/// `create_border_line_nodes`의 이중선/삼중선 분해 규칙과 같은 값을 써서,
+-/// 쪽 기준 테두리 박스를 바깥쪽으로 확장할 때 렌더된 선 묶음이 본문 쪽으로
+-/// 파고들지 않게 한다.
+-pub(crate) fn border_line_visual_span(border: &BorderLine) -> f64 {
+-    if border.line_type == BorderLineType::None {
+-        return 0.0;
+-    }
+-
+-    let base_width = border_width_to_px(border.width);
+-    match border.line_type {
+-        BorderLineType::Double
+-        | BorderLineType::ThinThickDouble
+-        | BorderLineType::ThickThinDouble => base_width.max(3.0),
+-        BorderLineType::ThinThickThinTriple => base_width.max(4.0),
+-        _ => base_width,
+-    }
+-}
+-
+-/// 쪽 기준 페이지 테두리를 본문 영역 바깥쪽에 배치할 때 쓰는 보정 폭(px).
+-///
+-/// 한컴오피스는 `쪽 기준` 이중선 페이지 테두리에서 저장된 간격값에 선 묶음의
+-/// 시각 폭을 한 번 더 반영해, 테두리가 본문/객체 쪽으로 파고들지 않게 그린다.
+-/// 표/문단 테두리의 선 자체 분해 규칙은 그대로 두고, 페이지 테두리 위치 계산에만
+-/// 이 값을 사용한다.
+-pub(crate) fn body_page_border_outset(border: &BorderLine) -> f64 {
+-    const BODY_PAGE_DOUBLE_LINE_OUTSET_FACTOR: f64 = 2.5;
+-    let span = border_line_visual_span(border);
+-    match border.line_type {
+-        BorderLineType::Double
+-        | BorderLineType::ThinThickDouble
+-        | BorderLineType::ThickThinDouble
+-        | BorderLineType::ThinThickThinTriple => span * BODY_PAGE_DOUBLE_LINE_OUTSET_FACTOR,
+-        _ => span,
+-    }
+-}
+-
+ /// HWP 테두리 굵기 인덱스 → 픽셀 변환
+ /// HWP 스펙 (표 28): mm 값을 96dpi 기준 px로 변환
+ pub(crate) fn border_width_to_px(width: u8) -> f64 {
+@@ -1802,7 +1754,7 @@ mod tests {
+         assert!(
+             top_deltas
+                 .iter()
+-                .all(|delta| (*delta - common_delta).abs() <= f64::EPSILON),
++                .all(|delta| (*delta - common_delta).abs() < 1e-9),
+             "compound top-border lines must retain spacing with one common delta: {top_deltas:?}",
+         );
+     }
+diff --git a/src/renderer/layout/utils.rs b/src/renderer/layout/utils.rs
+index efdcbe47d..8de00d05a 100644
+--- a/src/renderer/layout/utils.rs
++++ b/src/renderer/layout/utils.rs
+@@ -477,6 +477,8 @@ pub(crate) fn drawing_to_shape_style(
+                 angle: g.angle,
+                 center_x: g.center_x,
+                 center_y: g.center_y,
++                step: g.blur,
++                step_center: g.step_center,
+                 colors: g.colors.clone(),
+                 positions,
+             })
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index 279701c9c..50a75e4e6 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -29,6 +29,7 @@ pub(crate) mod form_caption;
+ pub mod gpu;
+ pub(crate) mod font_file_widths;
+ pub(crate) mod font_symbol_widths;
++pub(crate) mod gradients;
+ pub(crate) mod hancom_latin_widths;
+ pub(crate) mod hancom_pua;
+ pub mod height_cursor;
+@@ -528,6 +529,10 @@ pub struct GradientFillInfo {
+     pub center_x: i16,
+     /// 세로 중심 (%)
+     pub center_y: i16,
++    /// 번짐 정도: 중심에서 끝까지 나누는 띠의 수
++    pub step: i16,
++    /// 번짐 중심 (%): 두 색의 가운데 색이 놓이는 자리
++    pub step_center: u8,
+     /// 색상 목록 (ColorRef)
+     pub colors: Vec<ColorRef>,
+     /// 색상 위치 (0.0~1.0 정규화)
+diff --git a/src/renderer/pdf.rs b/src/renderer/pdf.rs
+index 39899688a..4b27ea889 100644
+--- a/src/renderer/pdf.rs
++++ b/src/renderer/pdf.rs
+@@ -1524,6 +1524,8 @@ endbfchar <DB80DEB1>";
+             angle: 0,
+             center_x: 50,
+             center_y: 50,
++            step: 255,
++            step_center: 50,
+             colors: vec![0x000000ff, 0x00ff0000],
+             positions: vec![0.0, 1.0],
+         };
+diff --git a/src/renderer/skia/renderer.rs b/src/renderer/skia/renderer.rs
+index 8ef4b55e9..9e54b640c 100644
+--- a/src/renderer/skia/renderer.rs
++++ b/src/renderer/skia/renderer.rs
+@@ -2426,6 +2426,8 @@ mod tests {
+             angle: 0,
+             center_x: 0,
+             center_y: 0,
++            step: 255,
++            step_center: 50,
+             colors: vec![0x00ff0000, 0x000000ff],
+             positions: vec![0.0, 1.0],
+         };
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+index 67c726ca3..e176ffa18 100644
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -991,6 +991,8 @@ fn resolve_single_border_style(bf: &BorderFill) -> ResolvedBorderStyle {
+                 angle: g.angle,
+                 center_x: g.center_x,
+                 center_y: g.center_y,
++                step: g.blur,
++                step_center: g.step_center,
+                 colors: g.colors.clone(),
+                 positions,
+             }))
+diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
+index 2be144b80..ed385e80e 100644
+--- a/src/renderer/svg.rs
++++ b/src/renderer/svg.rs
+@@ -14,7 +14,9 @@ pub(crate) use super::image_resolver::{
+     real_picture_watermark_fill_bytes_to_hancom_tone_png_bytes, tiff_bytes_to_png_bytes,
+     watermark_jpeg_bytes_to_hancom_baked_png_bytes,
+ };
++use super::gradients::{gradient_paint, path_bounds, GradientPaint};
+ use super::pua_oldhangul::map_pua_old_hangul;
++use super::text_decoration::{decoration_strokes, wave_points, DecorationPlace};
+ use super::render_tree::{
+     BoundingBox, FormObjectNode, ImageNode, PageBackgroundImage, PageRenderTree, RenderNode,
+     RenderNodeType, ShapeTransform, LEGACY_IMAGE_WATERMARK_OPACITY,
+@@ -367,7 +369,8 @@ impl SvgRenderer {
+                 }
+                 // 그라데이션 (배경색 위에 덮음)
+                 if let Some(grad) = &bg.gradient {
+-                    let grad_id = self.create_gradient_def(grad);
++                    let bbox = (node.bbox.x, node.bbox.y, node.bbox.width, node.bbox.height);
++                    let grad_id = self.create_gradient_def(grad, bbox);
+                     self.output.push_str(&format!(
+                         "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"url(#{})\"/>\n",
+                         node.bbox.x, node.bbox.y, node.bbox.width, node.bbox.height, grad_id,
+@@ -1012,31 +1015,51 @@ impl SvgRenderer {
+         }
+     }
+ 
+-    /// 그라데이션 SVG 정의 생성, ID 반환
+-    fn create_gradient_def(&mut self, grad: &GradientFillInfo) -> String {
++    /// 그라데이션 SVG 정의 생성, ID 반환. (x, y, w, h) 는 칠할 상자다.
++    fn create_gradient_def(
++        &mut self,
++        grad: &GradientFillInfo,
++        (x, y, w, h): (f64, f64, f64, f64),
++    ) -> String {
+         self.gradient_counter += 1;
+         let id = format!("grad{}", self.gradient_counter);
+-
+-        let stops = Self::build_gradient_stops(grad);
+-
+-        let def = match grad.gradient_type {
+-            2 => {
+-                // 원형 (Radial)
+-                let cx = grad.center_x as f64;
+-                let cy = grad.center_y as f64;
+-                format!(
+-                    "<radialGradient id=\"{}\" cx=\"{}%\" cy=\"{}%\" r=\"50%\" fx=\"{}%\" fy=\"{}%\">\n{}</radialGradient>\n",
+-                    id, cx, cy, cx, cy, stops,
+-                )
+-            }
+-            _ => {
+-                // 선형 (Linear) — gradient_type 1(줄무늬), 3(원뿔), 4(사각) 모두 선형으로 근사
+-                let (x1, y1, x2, y2) = Self::angle_to_svg_coords(grad.angle);
++        let def = match gradient_paint(grad, x, y, w, h) {
++            Some(GradientPaint::Radial {
++                center: (cx, cy),
++                radius,
++                stops,
++            }) => format!(
++                "<radialGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" cx=\"{cx:.2}\" cy=\"{cy:.2}\" r=\"{radius:.2}\">\n{}</radialGradient>\n",
++                Self::build_gradient_stops(&stops),
++            ),
++            Some(GradientPaint::Linear {
++                from: (x1, y1),
++                to: (x2, y2),
++                stops,
++            }) => format!(
++                "<linearGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" x1=\"{x1:.2}\" y1=\"{y1:.2}\" x2=\"{x2:.2}\" y2=\"{y2:.2}\">\n{}</linearGradient>\n",
++                Self::build_gradient_stops(&stops),
++            ),
++            Some(GradientPaint::Layers { base, layers }) => {
++                // 가장자리가 비지 않도록 사방 1px 넓은 타일 하나에 겹쳐 그린다.
++                let (left, top) = (x - 1.0, y - 1.0);
++                let (width, height) = (w + 2.0, h + 2.0);
++                let mut body = format!(
++                    "<rect width=\"{width:.2}\" height=\"{height:.2}\" fill=\"{}\"/>",
++                    color_to_svg(base)
++                );
++                for (points, color) in &layers {
++                    body.push_str("<polygon points=\"");
++                    for (px, py) in points {
++                        body.push_str(&format!("{:.2},{:.2} ", px - left, py - top));
++                    }
++                    body.push_str(&format!("\" fill=\"{}\"/>", color_to_svg(*color)));
++                }
+                 format!(
+-                    "<linearGradient id=\"{}\" x1=\"{}%\" y1=\"{}%\" x2=\"{}%\" y2=\"{}%\">\n{}</linearGradient>\n",
+-                    id, x1, y1, x2, y2, stops,
++                    "<pattern id=\"{id}\" patternUnits=\"userSpaceOnUse\" width=\"{width:.2}\" height=\"{height:.2}\" patternTransform=\"translate({left:.2} {top:.2})\">{body}</pattern>\n",
+                 )
+             }
++            None => String::new(),
+         };
+ 
+         self.defs.push(def);
+@@ -1090,9 +1113,10 @@ impl SvgRenderer {
+         &mut self,
+         style: &ShapeStyle,
+         gradient: Option<&GradientFillInfo>,
++        bbox: (f64, f64, f64, f64),
+     ) -> String {
+         if let Some(grad) = gradient {
+-            let grad_id = self.create_gradient_def(grad);
++            let grad_id = self.create_gradient_def(grad, bbox);
+             format!(" fill=\"url(#{})\"", grad_id)
+         } else if let Some(ref pat) = style.pattern {
+             let pat_id = self.create_pattern_def(pat);
+@@ -1127,26 +1151,17 @@ impl SvgRenderer {
+     }
+ 
+     /// 그라데이션 색상 stop 목록 생성
+-    fn build_gradient_stops(grad: &GradientFillInfo) -> String {
+-        let mut stops = String::new();
+-        for (i, &color) in grad.colors.iter().enumerate() {
+-            let offset = if i < grad.positions.len() {
+-                grad.positions[i] * 100.0
+-            } else {
+-                let n = grad.colors.len();
+-                if n <= 1 {
+-                    0.0
+-                } else {
+-                    i as f64 / (n - 1) as f64 * 100.0
+-                }
+-            };
+-            stops.push_str(&format!(
+-                "<stop offset=\"{:.1}%\" stop-color=\"{}\"/>\n",
+-                offset,
+-                color_to_svg(color),
+-            ));
+-        }
++    fn build_gradient_stops(stops: &[(f64, u32)]) -> String {
+         stops
++            .iter()
++            .map(|(offset, color)| {
++                format!(
++                    "<stop offset=\"{:.2}%\" stop-color=\"{}\"/>\n",
++                    offset * 100.0,
++                    color_to_svg(*color),
++                )
++            })
++            .collect()
+     }
+ 
+     /// 그라데이션을 포함한 사각형 그리기 (렌더 트리 전용)
+@@ -1169,7 +1184,7 @@ impl SvgRenderer {
+             ));
+         }
+ 
+-        attrs.push_str(&self.build_fill_attr(style, gradient));
++        attrs.push_str(&self.build_fill_attr(style, gradient, (x, y, w, h)));
+ 
+         if let Some(stroke) = style.stroke_color {
+             attrs.push_str(&format!(
+@@ -1199,7 +1214,7 @@ impl SvgRenderer {
+     ) {
+         let mut attrs = format!("cx=\"{}\" cy=\"{}\" rx=\"{}\" ry=\"{}\"", cx, cy, rx, ry);
+ 
+-        attrs.push_str(&self.build_fill_attr(style, gradient));
++        attrs.push_str(&self.build_fill_attr(style, gradient, (cx - rx, cy - ry, rx * 2.0, ry * 2.0)));
+ 
+         if let Some(stroke) = style.stroke_color {
+             attrs.push_str(&format!(
+@@ -1249,7 +1264,7 @@ impl SvgRenderer {
+ 
+         let mut attrs = format!("d=\"{}\"", d.trim());
+ 
+-        attrs.push_str(&self.build_fill_attr(style, gradient));
++        attrs.push_str(&self.build_fill_attr(style, gradient, path_bounds(commands)));
+ 
+         if let Some(stroke) = style.stroke_color {
+             attrs.push_str(&format!(
+@@ -1263,31 +1278,6 @@ impl SvgRenderer {
+         self.output.push_str(&format!("<path {}/>\n", attrs));
+     }
+ 
+-    /// HWP 각도(도) → SVG linearGradient 좌표 (x1%, y1%, x2%, y2%) 변환
+-    fn angle_to_svg_coords(angle: i16) -> (f64, f64, f64, f64) {
+-        let a = ((angle % 360 + 360) % 360) as f64;
+-        match a as i32 {
+-            0 => (0.0, 0.0, 0.0, 100.0),
+-            45 => (0.0, 0.0, 100.0, 100.0),
+-            90 => (0.0, 0.0, 100.0, 0.0),
+-            135 => (0.0, 100.0, 100.0, 0.0),
+-            180 => (0.0, 100.0, 0.0, 0.0),
+-            225 => (100.0, 100.0, 0.0, 0.0),
+-            270 => (100.0, 0.0, 0.0, 0.0),
+-            315 => (100.0, 0.0, 0.0, 100.0),
+-            _ => {
+-                let rad = a.to_radians();
+-                let sin = rad.sin();
+-                let cos = rad.cos();
+-                let x1 = 50.0 - sin * 50.0;
+-                let y1 = 50.0 - cos * 50.0;
+-                let x2 = 50.0 + sin * 50.0;
+-                let y2 = 50.0 + cos * 50.0;
+-                (x1, y1, x2, y2)
+-            }
+-        }
+-    }
+-
+     /// 이중선/삼중선 렌더링: 원래 선에 수직 방향으로 평행선들을 그림
+     fn draw_multi_line(
+         &mut self,
+@@ -2228,119 +2218,41 @@ impl SvgRenderer {
+         ));
+     }
+ 
+-    /// 선 모양(shape)에 따라 SVG line/group을 출력한다.
+-    /// shape: 0=실선, 1=긴점선, 2=점선, 3=일점쇄선, 4=이점쇄선, 5=긴파선,
+-    ///        6=원형점, 7=이중선, 8=가는+굵은, 9=굵은+가는, 10=삼중선
+-    fn draw_line_shape(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, color: &str, shape: u8) {
+-        match shape {
+-            7 => {
+-                // 이중선
+-                self.output.push_str(&format!(
+-                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"0.7\"/>\n",
+-                    x1, y1 - 1.0, x2, y2 - 1.0, color));
+-                self.output.push_str(&format!(
+-                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"0.7\"/>\n",
+-                    x1, y1 + 1.0, x2, y2 + 1.0, color));
+-            }
+-            8 => {
+-                // 가는+굵은 이중선
+-                self.output.push_str(&format!(
+-                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"0.5\"/>\n",
+-                    x1, y1 - 1.2, x2, y2 - 1.2, color));
+-                self.output.push_str(&format!(
+-                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"1.2\"/>\n",
+-                    x1, y1 + 0.8, x2, y2 + 0.8, color));
+-            }
+-            9 => {
+-                // 굵은+가는 이중선
+-                self.output.push_str(&format!(
+-                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"1.2\"/>\n",
+-                    x1, y1 - 0.8, x2, y2 - 0.8, color));
+-                self.output.push_str(&format!(
+-                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"0.5\"/>\n",
+-                    x1, y1 + 1.2, x2, y2 + 1.2, color));
+-            }
+-            10 => {
+-                // 삼중선
+-                self.output.push_str(&format!(
+-                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"0.5\"/>\n",
+-                    x1, y1 - 1.5, x2, y2 - 1.5, color));
+-                self.output.push_str(&format!(
+-                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"0.5\"/>\n",
+-                    x1, y1, x2, y2, color));
+-                self.output.push_str(&format!(
+-                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"0.5\"/>\n",
+-                    x1, y1 + 1.5, x2, y2 + 1.5, color));
+-            }
+-            11 => {
+-                // 물결선
+-                let wave_h = 1.5;
+-                let wave_w = 6.0;
+-                let mut d = format!("M{:.2},{:.2}", x1, y1);
+-                let mut cx = x1;
+-                let mut up = true;
+-                while cx < x2 {
+-                    let next = (cx + wave_w).min(x2);
+-                    let cy = if up { y1 - wave_h } else { y1 + wave_h };
+-                    d.push_str(&format!(
+-                        " Q{:.2},{:.2} {:.2},{:.2}",
+-                        (cx + next) / 2.0,
+-                        cy,
+-                        next,
+-                        y1
+-                    ));
+-                    cx = next;
+-                    up = !up;
+-                }
++    /// 밑줄·윗줄·취소선을 긋는다. `y` 는 글자 기준선이다.
++    fn draw_decoration(
++        &mut self,
++        (x1, x2): (f64, f64),
++        y: f64,
++        font_size: f64,
++        color: &str,
++        place: DecorationPlace,
++        shape: u8,
++    ) {
++        for stroke in decoration_strokes(place, shape, font_size) {
++            let y = y + stroke.dy;
++            let width = stroke.width.max(0.3);
++            if stroke.wave {
++                let points: Vec<String> = wave_points(x1, x2, y, font_size)
++                    .iter()
++                    .map(|(px, py)| format!("{px:.2},{py:.2}"))
++                    .collect();
+                 self.output.push_str(&format!(
+-                    "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"0.7\"/>\n",
+-                    d, color
++                    "<polyline points=\"{}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{width:.2}\"/>\n",
++                    points.join(" "),
+                 ));
++                continue;
+             }
+-            12 => {
+-                // 이중물결선
+-                for offset in [-1.0f64, 1.0] {
+-                    let wy = y1 + offset;
+-                    let wave_h = 1.2;
+-                    let wave_w = 6.0;
+-                    let mut d = format!("M{:.2},{:.2}", x1, wy);
+-                    let mut cx = x1;
+-                    let mut up = true;
+-                    while cx < x2 {
+-                        let next = (cx + wave_w).min(x2);
+-                        let cy = if up { wy - wave_h } else { wy + wave_h };
+-                        d.push_str(&format!(
+-                            " Q{:.2},{:.2} {:.2},{:.2}",
+-                            (cx + next) / 2.0,
+-                            cy,
+-                            next,
+-                            wy
+-                        ));
+-                        cx = next;
+-                        up = !up;
+-                    }
+-                    self.output.push_str(&format!(
+-                        "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"0.5\"/>\n",
+-                        d, color
+-                    ));
+-                }
++            let dash: Vec<String> = stroke.dash.iter().map(|d| format!("{d:.2}")).collect();
++            let mut style = String::new();
++            if !dash.is_empty() {
++                style.push_str(&format!(" stroke-dasharray=\"{}\"", dash.join(" ")));
+             }
+-            _ => {
+-                // 단선 (dasharray로 모양 표현)
+-                // 0=실선, 1=파선, 2=점선, 3=일점쇄선, 4=이점쇄선, 5=긴파선, 6=원형점선
+-                let dasharray = match shape {
+-                    1 => " stroke-dasharray=\"3 3\"",
+-                    2 => " stroke-dasharray=\"1 2\"",
+-                    3 => " stroke-dasharray=\"6 2 1 2\"",
+-                    4 => " stroke-dasharray=\"6 2 1 2 1 2\"",
+-                    5 => " stroke-dasharray=\"8 4\"",
+-                    6 => " stroke-dasharray=\"0.1 2.5\" stroke-linecap=\"round\"",
+-                    _ => "", // 0=실선
+-                };
+-                self.output.push_str(&format!(
+-                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"1\"{}/>\n",
+-                    x1, y1, x2, y2, color, dasharray));
++            if stroke.round {
++                style.push_str(" stroke-linecap=\"round\"");
+             }
++            self.output.push_str(&format!(
++                "<line x1=\"{x1}\" y1=\"{y}\" x2=\"{x2}\" y2=\"{y}\" stroke=\"{color}\" stroke-width=\"{width:.2}\"{style}/>\n",
++            ));
+         }
+     }
+ 
+@@ -3107,55 +3019,28 @@ impl Renderer for SvgRenderer {
+             // 글자색으로 바꿔 그렸다(hwpx_sample2 12쪽: 정답지 검정 25개 vs
+             // rhwp 글자색 #082108 24개). 저장값을 그대로 쓴다.
+             let ul_color = color_to_svg(style.underline_color);
+-            let multi = if matches!(style.underline, UnderlineType::Top) {
+-                None
+-            } else {
+-                crate::renderer::text_decoration::underline_multi_lines(style.underline_shape)
++            let place = match style.underline {
++                UnderlineType::Top => DecorationPlace::Above,
++                _ => DecorationPlace::Below,
+             };
+-            if let Some(lines) = multi {
+-                for (dy_em, width_em) in lines {
+-                    let ly = y + font_size * dy_em;
+-                    self.output.push_str(&format!(
+-                        "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"{:.2}\"/>\n",
+-                        x,
+-                        ly,
+-                        x + text_width,
+-                        ly,
+-                        ul_color,
+-                        (font_size * width_em).max(0.3),
+-                    ));
+-                }
+-            } else {
+-                let ul_y = match style.underline {
+-                    UnderlineType::Top => y - font_size + 1.0,
+-                    _ => y + font_size * crate::renderer::text_decoration::UNDERLINE_BASELINE_RATIO,
+-                };
+-                self.draw_line_shape(
+-                    x,
+-                    ul_y,
+-                    x + text_width,
+-                    ul_y,
+-                    &ul_color,
+-                    style.underline_shape,
+-                );
+-            }
++            self.draw_decoration(
++                (x, x + text_width),
++                y,
++                font_size,
++                &ul_color,
++                place,
++                style.underline_shape,
++            );
+         }
+ 
+-        // 취소선 처리
++        // 취소선 처리 — 밑줄처럼 제 줄 기준선에 두고, 색 0 은 검정이다.
+         if style.strikethrough {
+-            let text_width = decoration_width;
+-            let strike_y = y - font_size * 0.3;
+-            let st_color = if style.strike_color != 0 {
+-                color_to_svg(style.strike_color)
+-            } else {
+-                color.to_string()
+-            };
+-            self.draw_line_shape(
+-                x,
+-                strike_y,
+-                x + text_width,
+-                strike_y,
+-                &st_color,
++            self.draw_decoration(
++                (x, x + decoration_width),
++                y - style.baseline_shift,
++                font_size,
++                &color_to_svg(style.strike_color),
++                DecorationPlace::Through,
+                 style.strike_shape,
+             );
+         }
+diff --git a/src/renderer/svg/tests.rs b/src/renderer/svg/tests.rs
+index 2501e7679..9952070f8 100644
+--- a/src/renderer/svg/tests.rs
++++ b/src/renderer/svg/tests.rs
+@@ -655,9 +655,11 @@ fn test_svg_text_decoration() {
+     let underline_count = output.matches("y1=\"22.72").count();
+     assert!(underline_count > 0, "밑줄 <line> 요소가 있어야 함");
+     // 취소선: <line> 요소로 출력
++    // 굵기 0.04em, 취소선은 기준선 위 0.37em(한/글 2024 실측) — 16px 이면 0.64, 40 − 5.92 = 34.08.
+     let strike_count = output
+-        .matches("stroke=\"#000000\" stroke-width=\"1\"")
++        .matches("stroke=\"#000000\" stroke-width=\"0.64\"")
+         .count();
++    assert!(output.contains("y1=\"34.08"), "취소선 자리");
+     assert!(strike_count >= 2, "취소선과 밑줄 <line> 요소가 있어야 함");
+ }
+ 
+diff --git a/src/renderer/text_decoration.rs b/src/renderer/text_decoration.rs
+index f6a6c227b..1c0605177 100644
+--- a/src/renderer/text_decoration.rs
++++ b/src/renderer/text_decoration.rs
+@@ -10,6 +10,12 @@
+ //! 이중/삼중선(shape 7~10)도 같은 프로브(15pt·24pt)로 선별 위치·굵기가 전부
+ //! em 비례임을 실측했다. 이 모듈이 그 계약의 단일 출처다 — SVG/Skia 백엔드가
+ //! 같은 표를 소비한다.
++//!
++//! 윗줄·취소선과 나머지 모양은 한/글 2024 를 다섯 크기(7~40pt)로 잰 값이다. SVG 와 캔버스는
++//! [`decoration_strokes`] 하나로 그린다.
++
++use super::line_shapes::dash_pattern;
++use super::StrokeDash;
+ 
+ /// 단일선(및 파선 등 shape 0~6, 11)의 기준선 아래 오프셋 비율 (em).
+ pub(crate) const UNDERLINE_BASELINE_RATIO: f64 = 0.17;
+@@ -32,3 +38,166 @@ pub(crate) fn underline_multi_lines(shape: u8) -> Option<&'static [(f64, f64)]>
+         _ => None,
+     }
+ }
++
++/// 장식선이 놓이는 자리.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) enum DecorationPlace {
++    Below,
++    Above,
++    Through,
++}
++
++/// 그을 선 하나. 길이는 모두 px 이다.
++#[derive(Debug, Clone, PartialEq)]
++pub(crate) struct DecorationStroke {
++    /// 기준선에서 선 가운데까지. 아래가 양수다.
++    pub dy: f64,
++    pub width: f64,
++    pub dash: Vec<f64>,
++    /// 길이 0 인 칠에 둥근 끝을 달아 점을 찍는다.
++    pub round: bool,
++    /// 곧은 선이 아니라 [`wave_points`] 로 긋는다.
++    pub wave: bool,
++}
++
++/// 선 종류 `shape`(0 실선 ~ 12 이중 물결)를 그을 선들로 푼다.
++pub(crate) fn decoration_strokes(
++    place: DecorationPlace,
++    shape: u8,
++    font_size: f64,
++) -> Vec<DecorationStroke> {
++    use DecorationPlace::*;
++    let stroke = |dy: f64, width: f64| DecorationStroke {
++        dy: dy * font_size,
++        width: width * font_size,
++        dash: Vec::new(),
++        round: false,
++        wave: false,
++    };
++    let multi = match place {
++        Below => underline_multi_lines(shape),
++        Above => match shape {
++            7 => Some(&[(-0.970, 0.030), (-0.880, 0.030)][..]),
++            8 => Some(&[(-1.045, 0.050), (-0.925, 0.100)][..]),
++            9 => Some(&[(-1.000, 0.100), (-0.880, 0.050)][..]),
++            10 => Some(&[(-1.045, 0.032), (-0.960, 0.070), (-0.875, 0.032)][..]),
++            _ => None,
++        },
++        Through => match shape {
++            7 => Some(&[(-0.400, 0.030), (-0.310, 0.030)][..]),
++            8 => Some(&[(-0.435, 0.050), (-0.310, 0.100)][..]),
++            9 => Some(&[(-0.415, 0.100), (-0.285, 0.050)][..]),
++            10 => Some(&[(-0.455, 0.032), (-0.365, 0.070), (-0.285, 0.032)][..]),
++            _ => None,
++        },
++    };
++    if let Some(lines) = multi {
++        return lines.iter().map(|&(dy, width)| stroke(dy, width)).collect();
++    }
++    if matches!(shape, 11 | 12) {
++        let first = match place {
++            Below => 0.155,
++            Above => -0.960,
++            Through => -0.410,
++        };
++        return (0..shape - 10)
++            .map(|i| DecorationStroke {
++                wave: true,
++                ..stroke(first + 0.09 * i as f64, 0.030)
++            })
++            .collect();
++    }
++    let middle = match place {
++        Below => UNDERLINE_BASELINE_RATIO,
++        Above => -0.880,
++        Through => -0.370,
++    };
++    if shape == 6 {
++        return vec![DecorationStroke {
++            dash: vec![0.001 * font_size, 0.142 * font_size],
++            round: true,
++            ..stroke(middle, 0.057)
++        }];
++    }
++    let kind = match shape {
++        1 => StrokeDash::Dash,
++        2 => StrokeDash::Dot,
++        3 => StrokeDash::DashDot,
++        4 => StrokeDash::DashDotDot,
++        5 => StrokeDash::LongDash,
++        _ => StrokeDash::Solid,
++    };
++    vec![DecorationStroke {
++        dash: dash_pattern(kind, 0.04 * font_size),
++        ..stroke(middle, 0.04)
++    }]
++}
++
++/// 물결선이 지나는 점. 한/글은 꼭대기에서 시작해 톱니처럼 오르내린다.
++pub(crate) fn wave_points(x1: f64, x2: f64, y: f64, font_size: f64) -> Vec<(f64, f64)> {
++    let (slope, flat, half) = (0.108 * font_size, 0.0095 * font_size, 0.0575 * font_size);
++    let mut points = vec![(x1, y - half)];
++    if font_size <= 0.0 {
++        return points;
++    }
++    let (mut x, mut top) = (x1, true);
++    while x < x2 {
++        let (from, to) = if top {
++            (y - half, y + half)
++        } else {
++            (y + half, y - half)
++        };
++        let part = ((x2 - x) / slope).min(1.0);
++        points.push((x + slope * part, from + (to - from) * part));
++        x += slope;
++        if x < x2 {
++            points.push(((x + flat).min(x2), to));
++        }
++        x += flat;
++        top = !top;
++    }
++    points
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn every_shape_scales_with_the_font_and_sits_where_hangul_draws_it() {
++        for shape in 0..=12 {
++            for (place, near) in [
++                (DecorationPlace::Below, 0.2),
++                (DecorationPlace::Above, -0.95),
++                (DecorationPlace::Through, -0.37),
++            ] {
++                let small = decoration_strokes(place, shape, 10.0);
++                let large = decoration_strokes(place, shape, 40.0);
++                assert_eq!(small.len(), large.len());
++                for (a, b) in small.iter().zip(&large) {
++                    assert!(
++                        (a.dy * 4.0 - b.dy).abs() < 1e-9 && (a.width * 4.0 - b.width).abs() < 1e-9
++                    );
++                    assert!(
++                        (a.dy / 10.0 - near).abs() < 0.14,
++                        "{place:?} {shape} {}",
++                        a.dy
++                    );
++                }
++            }
++        }
++        // 10pt 실선 취소선: 굵기 0.04em, 기준선 위 0.37em.
++        let strike = &decoration_strokes(DecorationPlace::Through, 0, 10.0)[0];
++        assert!((strike.dy + 3.7).abs() < 1e-9 && (strike.width - 0.4).abs() < 1e-9);
++    }
++
++    #[test]
++    fn wave_stays_inside_the_text() {
++        let points = wave_points(5.0, 105.0, 0.0, 10.0);
++        assert!(points[0].0 == 5.0 && (points[0].1 + 0.575).abs() < 1e-9);
++        assert!(points.windows(2).all(|p| p[0].0 <= p[1].0));
++        assert!((points.last().unwrap().0 - 105.0).abs() < 1e-9);
++        // 한 주기 0.235em
++        assert!((points[4].0 - 5.0 - 2.35).abs() < 1e-9 && (points[4].1 + 0.575).abs() < 1e-9);
++    }
++}
+diff --git a/src/renderer/web_canvas.rs b/src/renderer/web_canvas.rs
+index 3a0d99252..1cb61f810 100644
+--- a/src/renderer/web_canvas.rs
++++ b/src/renderer/web_canvas.rs
+@@ -12,9 +12,11 @@ use wasm_bindgen::JsCast;
+ #[cfg(target_arch = "wasm32")]
+ use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement};
+ 
++use super::gradients::{gradient_paint, GradientPaint};
+ use super::layer_renderer::{LayerRenderResult, LayerRenderer};
+ use super::partial_replay::{expanded_plain_text_replay_bounds, expanded_text_replay_bounds};
+ use super::pua_oldhangul::map_pua_old_hangul;
++use super::text_decoration::{decoration_strokes, wave_points, DecorationPlace};
+ use super::render_tree::{
+     BoundingBox, EllipseNode, EquationNode, FootnoteMarkerNode, FormObjectNode, ImageNode,
+     LineNode, PageBackgroundNode, PageRenderTree, PathNode, PlaceholderNode, RawSvgNode,
+@@ -1537,35 +1539,6 @@ impl WebCanvasRenderer {
+         }
+     }
+ 
+-    /// HWP 각도(도) → Canvas linearGradient 좌표 변환
+-    /// 사각형 (x, y, w, h) 기준으로 (x0, y0, x1, y1) 반환
+-    fn angle_to_canvas_coords(angle: i16, x: f64, y: f64, w: f64, h: f64) -> (f64, f64, f64, f64) {
+-        let a = ((angle % 360 + 360) % 360) as f64;
+-        match a as i32 {
+-            0 => (x, y, x, y + h),
+-            45 => (x, y, x + w, y + h),
+-            90 => (x, y, x + w, y),
+-            135 => (x, y + h, x + w, y),
+-            180 => (x, y + h, x, y),
+-            225 => (x + w, y + h, x, y),
+-            270 => (x + w, y, x, y),
+-            315 => (x + w, y, x, y + h),
+-            _ => {
+-                let rad = a.to_radians();
+-                let sin_a = rad.sin();
+-                let cos_a = rad.cos();
+-                let cx = x + w / 2.0;
+-                let cy = y + h / 2.0;
+-                (
+-                    cx - sin_a * w / 2.0,
+-                    cy - cos_a * h / 2.0,
+-                    cx + sin_a * w / 2.0,
+-                    cy + cos_a * h / 2.0,
+-                )
+-            }
+-        }
+-    }
+-
+     /// PatternFillInfo → Canvas createPattern으로 패턴 채우기 적용
+     /// 오프스크린 캔버스에 6×6 타일 생성 후 반복 패턴으로 설정
+     /// 반환값: true이면 패턴이 적용됨
+@@ -1680,45 +1653,96 @@ impl WebCanvasRenderer {
+         }
+     }
+ 
+-    /// GradientFillInfo → Canvas CanvasGradient 생성 및 fillStyle 설정
++    /// GradientFillInfo → Canvas 채우기 설정. (x, y, w, h) 는 칠할 상자다.
+     /// 반환값: true이면 gradient가 적용됨
+     fn apply_gradient_fill(&self, grad: &GradientFillInfo, x: f64, y: f64, w: f64, h: f64) -> bool {
+         if grad.colors.len() < 2 {
+             return false;
+         }
+-
+-        let canvas_grad = match grad.gradient_type {
+-            2..=4 => {
+-                // Radial / Conical / Square → radialGradient
+-                let cx = x + w * (grad.center_x as f64 / 100.0);
+-                let cy = y + h * (grad.center_y as f64 / 100.0);
+-                let r = w.max(h) / 2.0;
+-                match self.ctx.create_radial_gradient(cx, cy, 0.0, cx, cy, r) {
+-                    Ok(g) => g,
+-                    Err(_) => return false,
+-                }
+-            }
+-            _ => {
+-                // Linear (1 또는 기본값)
+-                let (x0, y0, x1, y1) = Self::angle_to_canvas_coords(grad.angle, x, y, w, h);
+-                self.ctx.create_linear_gradient(x0, y0, x1, y1)
++        let (canvas_grad, stops) = match gradient_paint(grad, x, y, w, h) {
++            Some(GradientPaint::Radial {
++                center: (cx, cy),
++                radius,
++                stops,
++            }) => match self.ctx.create_radial_gradient(cx, cy, 0.0, cx, cy, radius) {
++                Ok(g) => (g, stops),
++                Err(_) => return false,
++            },
++            Some(GradientPaint::Linear {
++                from: (x0, y0),
++                to: (x1, y1),
++                stops,
++            }) => (self.ctx.create_linear_gradient(x0, y0, x1, y1), stops),
++            Some(GradientPaint::Layers { base, layers }) => {
++                return self
++                    .apply_gradient_layers(base, &layers, x, y, w, h)
++                    .is_some()
+             }
++            None => return false,
+         };
+-
+-        // 색상 스톱 추가 (positions는 이미 0.0~1.0으로 정규화됨)
+-        for (i, &color) in grad.colors.iter().enumerate() {
+-            let offset = if i < grad.positions.len() {
+-                grad.positions[i] as f32
+-            } else {
+-                i as f32 / (grad.colors.len().max(2) - 1).max(1) as f32
+-            };
+-            let _ = canvas_grad.add_color_stop(offset, &color_to_css(color));
++        for (offset, color) in stops {
++            let _ = canvas_grad.add_color_stop(offset as f32, &color_to_css(color));
+         }
+-
+         self.ctx.set_fill_style_canvas_gradient(&canvas_grad);
+         true
+     }
+ 
++    /// 원뿔형·사각형 그러데이션: 도형 크기의 타일에 겹쳐 그려 채우기 무늬로 쓴다.
++    fn apply_gradient_layers(
++        &self,
++        base: u32,
++        layers: &[(Vec<(f64, f64)>, u32)],
++        x: f64,
++        y: f64,
++        w: f64,
++        h: f64,
++    ) -> Option<()> {
++        // 가장자리가 비지 않도록 사방 1px 넓게 잡는다.
++        let (left, top, width, height) = (x - 1.0, y - 1.0, w + 2.0, h + 2.0);
++        let scale = self.scale.max(1.0).min(2048.0 / width.max(height));
++        let tile = web_sys::window()?
++            .document()?
++            .create_element("canvas")
++            .ok()?
++            .dyn_into::<HtmlCanvasElement>()
++            .ok()?;
++        tile.set_width((width * scale).ceil() as u32);
++        tile.set_height((height * scale).ceil() as u32);
++        let ctx = tile
++            .get_context("2d")
++            .ok()??
++            .dyn_into::<CanvasRenderingContext2d>()
++            .ok()?;
++        ctx.scale(scale, scale).ok()?;
++        ctx.set_fill_style_str(&color_to_css(base));
++        ctx.fill_rect(0.0, 0.0, width + 1.0, height + 1.0);
++        for (points, color) in layers {
++            ctx.begin_path();
++            for (px, py) in points {
++                ctx.line_to(px - left, py - top);
++            }
++            ctx.set_fill_style_str(&color_to_css(*color));
++            ctx.fill();
++        }
++
++        let pattern = self
++            .ctx
++            .create_pattern_with_html_canvas_element(&tile, "repeat")
++            .ok()??;
++        let matrix = js_sys::Object::new();
++        for (key, value) in [("a", 1.0 / scale), ("d", 1.0 / scale), ("e", left), ("f", top)] {
++            js_sys::Reflect::set(&matrix, &key.into(), &value.into()).ok()?;
++        }
++        js_sys::Reflect::get(&pattern, &"setTransform".into())
++            .ok()?
++            .dyn_into::<js_sys::Function>()
++            .ok()?
++            .call1(&pattern, &matrix)
++            .ok()?;
++        self.ctx.set_fill_style_canvas_pattern(&pattern);
++        Some(())
++    }
++
+     /// 그라데이션을 포함한 사각형 그리기
+     fn draw_rect_with_gradient(
+         &mut self,
+@@ -2366,43 +2390,40 @@ impl Renderer for WebCanvasRenderer {
+                     continue;
+                 }
+ 
+-                // 온칸으로 잰 가운뎃점·따옴표는 대체 글꼴의 글리프가 좁아도 한/글처럼 칸 안에
+-                // 놓는다(가운뎃점은 가운데, 여는 따옴표는 오른쪽, 닫는 따옴표는 왼쪽).
+-                if matches!(ch, '·' | '‘' | '’' | '“' | '”') && cluster_str.chars().count() == 1 {
++                // 가운뎃점·따옴표는 글리프와 칸의 폭이 달라도 누르지 않고 한/글처럼 칸 안에
++                // 놓는다(가운뎃점은 가운데, 여는 따옴표는 오른쪽, 닫는 따옴표는 왼쪽). 전각
++                // 글꼴의 여는 따옴표는 글리프 오른쪽 끝에 있어, 왼쪽에 맞추면 뒷글자와 겹친다.
++                if matches!(ch, '·' | '•' | '‘' | '’' | '“' | '”') && cluster_str.chars().count() == 1 {
+                     let cell = char_positions
+                         .get(*char_idx + 1)
+                         .map_or(0.0, |end| end - char_positions[*char_idx])
+                         - style.letter_spacing;
+-                    if cell >= font_size * ratio * 0.9 {
+-                        let glyph = self
+-                            .ctx
+-                            .measure_text(cluster_str)
+-                            .map_or(cell, |metrics| metrics.width() * ratio);
+-                        let slack = (cell - glyph).max(0.0);
+-                        let shift = match ch {
+-                            '·' => slack / 2.0,
+-                            '‘' | '“' => slack,
+-                            _ => 0.0,
+-                        };
+-                        self.ctx.save();
+-                        self.ctx.translate(char_x + shift, y).unwrap_or(());
+-                        self.ctx.scale(ratio, 1.0).unwrap_or(());
+-                        let _ = self.ctx.fill_text(cluster_str, 0.0, 0.0);
+-                        self.ctx.restore();
+-                        continue;
+-                    }
++                    let glyph = self
++                        .ctx
++                        .measure_text(cluster_str)
++                        .map_or(cell, |metrics| metrics.width() * ratio);
++                    let wide_cell = cell >= font_size * ratio * 0.9;
++                    let shift = match ch {
++                        '·' | '•' => (cell - glyph) / 2.0,
++                        '‘' | '“' if wide_cell || glyph > cell => cell - glyph,
++                        _ => 0.0,
++                    };
++                    self.ctx.save();
++                    self.ctx.translate(char_x + shift, y).unwrap_or(());
++                    self.ctx.scale(ratio, 1.0).unwrap_or(());
++                    let _ = self.ctx.fill_text(cluster_str, 0.0, 0.0);
++                    self.ctx.restore();
++                    continue;
+                 }
+ 
+                 // 반각 강제 구두점: 폰트 글리프가 전각이지만 반각 공간에 배치
+-                let needs_halfwidth_scale = (matches!(ch, '\u{2018}'..='\u{2027}' | '\u{00B7}')
+-                    || forces_halfwidth_cjk_quote(
+-                        &style.font_family,
+-                        style.bold,
+-                        style.italic,
+-                        ch,
+-                        style.font_size,
+-                    ))
+-                    && !has_ratio;
++                let needs_halfwidth_scale = forces_halfwidth_cjk_quote(
++                    &style.font_family,
++                    style.bold,
++                    style.italic,
++                    ch,
++                    style.font_size,
++                ) && !has_ratio;
+ 
+                 if needs_halfwidth_scale {
+                     self.ctx.save();
+@@ -2461,44 +2482,28 @@ impl Renderer for WebCanvasRenderer {
+         };
+         // 밑줄 처리
+         if !matches!(style.underline, UnderlineType::None) {
+-            let text_width = decoration_width;
+-            let ul_color = if style.underline_color != 0 {
+-                color_to_css(style.underline_color)
+-            } else {
+-                color_to_css(style.color)
+-            };
+-            // [#5730] 아래 밑줄은 기준선 + 0.17em (한글 2022 프로브 실측, 고정
+-            // 2.0px 은 큰 글꼴에서 디센더 관통). 선 모양 내부 기하는 캔버스 경로
+-            // 현행 유지 — 오프셋만 SVG/Skia 와 같은 계약을 쓴다.
+-            let ul_y = match style.underline {
+-                UnderlineType::Top => y - font_size + 1.0,
+-                _ => y + font_size * crate::renderer::text_decoration::UNDERLINE_BASELINE_RATIO,
++            let place = match style.underline {
++                UnderlineType::Top => DecorationPlace::Above,
++                _ => DecorationPlace::Below,
+             };
+-            self.draw_line_shape_canvas(
+-                x,
+-                ul_y,
+-                x + text_width,
+-                ul_y,
+-                &ul_color,
++            self.draw_decoration(
++                (x, x + decoration_width),
++                y - style.baseline_shift,
++                font_size,
++                &color_to_css(style.underline_color),
++                place,
+                 style.underline_shape,
+             );
+         }
+ 
+         // 취소선 처리
+         if style.strikethrough {
+-            let text_width = decoration_width;
+-            let strike_y = y - font_size * 0.3;
+-            let st_color = if style.strike_color != 0 {
+-                color_to_css(style.strike_color)
+-            } else {
+-                color_to_css(style.color)
+-            };
+-            self.draw_line_shape_canvas(
+-                x,
+-                strike_y,
+-                x + text_width,
+-                strike_y,
+-                &st_color,
++            self.draw_decoration(
++                (x, x + decoration_width),
++                y - style.baseline_shift,
++                font_size,
++                &color_to_css(style.strike_color),
++                DecorationPlace::Through,
+                 style.strike_shape,
+             );
+         }
+@@ -3347,113 +3352,38 @@ impl WebCanvasRenderer {
+         self.ctx.restore();
+     }
+ 
+-    /// 선 모양(shape)에 따라 Canvas 라인을 그린다.
+-    fn draw_line_shape_canvas(&self, x1: f64, y1: f64, x2: f64, y2: f64, color: &str, shape: u8) {
+-        match shape {
+-            7 => {
+-                // 이중선
+-                self.draw_single_canvas_line(x1, y1 - 1.0, x2, y2 - 1.0, color, 0.7, &[]);
+-                self.draw_single_canvas_line(x1, y1 + 1.0, x2, y2 + 1.0, color, 0.7, &[]);
+-            }
+-            8 => {
+-                // 가는+굵은 이중선
+-                self.draw_single_canvas_line(x1, y1 - 1.2, x2, y2 - 1.2, color, 0.5, &[]);
+-                self.draw_single_canvas_line(x1, y1 + 0.8, x2, y2 + 0.8, color, 1.2, &[]);
+-            }
+-            9 => {
+-                // 굵은+가는 이중선
+-                self.draw_single_canvas_line(x1, y1 - 0.8, x2, y2 - 0.8, color, 1.2, &[]);
+-                self.draw_single_canvas_line(x1, y1 + 1.2, x2, y2 + 1.2, color, 0.5, &[]);
+-            }
+-            10 => {
+-                // 삼중선
+-                self.draw_single_canvas_line(x1, y1 - 1.5, x2, y2 - 1.5, color, 0.5, &[]);
+-                self.draw_single_canvas_line(x1, y1, x2, y2, color, 0.5, &[]);
+-                self.draw_single_canvas_line(x1, y1 + 1.5, x2, y2 + 1.5, color, 0.5, &[]);
+-            }
+-            11 => {
+-                // 물결선
+-                self.draw_wave_canvas(x1, y1, x2, color, 0.7, 1.5, 6.0);
+-            }
+-            12 => {
+-                // 이중물결선
+-                self.draw_wave_canvas(x1, y1 - 1.0, x2, color, 0.5, 1.2, 6.0);
+-                self.draw_wave_canvas(x1, y1 + 1.0, x2, color, 0.5, 1.2, 6.0);
+-            }
+-            _ => {
+-                // 0=실선, 1=파선, 2=점선, 3=일점쇄선, 4=이점쇄선, 5=긴파선, 6=원형점선
+-                let dash: &[f64] = match shape {
+-                    1 => &[3.0, 3.0],
+-                    2 => &[1.0, 2.0],
+-                    3 => &[6.0, 2.0, 1.0, 2.0],
+-                    4 => &[6.0, 2.0, 1.0, 2.0, 1.0, 2.0],
+-                    5 => &[8.0, 4.0],
+-                    6 => &[0.1, 2.5],
+-                    _ => &[],
+-                };
+-                if shape == 6 {
+-                    self.ctx.set_line_cap("round");
+-                }
+-                self.draw_single_canvas_line(x1, y1, x2, y2, color, 1.0, dash);
+-                if shape == 6 {
+-                    self.ctx.set_line_cap("butt");
+-                }
+-            }
+-        }
+-    }
+-
+-    fn draw_wave_canvas(
++    /// 밑줄·윗줄·취소선을 긋는다. `y` 는 글자 기준선이다.
++    fn draw_decoration(
+         &self,
+-        x1: f64,
+-        y1: f64,
+-        x2: f64,
+-        color: &str,
+-        width: f64,
+-        wave_h: f64,
+-        wave_w: f64,
+-    ) {
+-        self.ctx.save();
+-        self.ctx.begin_path();
+-        self.ctx.move_to(x1, y1);
+-        let mut cx = x1;
+-        let mut up = true;
+-        while cx < x2 {
+-            let next = (cx + wave_w).min(x2);
+-            let cy = if up { y1 - wave_h } else { y1 + wave_h };
+-            self.ctx.quadratic_curve_to((cx + next) / 2.0, cy, next, y1);
+-            cx = next;
+-            up = !up;
+-        }
+-        self.ctx.set_stroke_style_str(color);
+-        self.ctx.set_line_width(width);
+-        self.ctx.stroke();
+-        self.ctx.restore();
+-    }
+-
+-    fn draw_single_canvas_line(
+-        &self,
+-        x1: f64,
+-        y1: f64,
+-        x2: f64,
+-        y2: f64,
++        (x1, x2): (f64, f64),
++        y: f64,
++        font_size: f64,
+         color: &str,
+-        width: f64,
+-        dash: &[f64],
++        place: DecorationPlace,
++        shape: u8,
+     ) {
++        // 화면 한 점보다 가늘면 흐려지므로 한 점으로 긋는다.
++        let thinnest = if self.scale > 0.0 { 1.0 / self.scale } else { 1.0 };
+         self.ctx.save();
+-        self.ctx.begin_path();
+-        self.ctx.move_to(x1, y1);
+-        self.ctx.line_to(x2, y2);
+         self.ctx.set_stroke_style_str(color);
+-        self.ctx.set_line_width(width);
+-        if !dash.is_empty() {
+-            let arr = js_sys::Array::new();
+-            for &d in dash {
+-                arr.push(&JsValue::from(d));
++        for stroke in decoration_strokes(place, shape, font_size) {
++            let y = y + stroke.dy;
++            self.ctx.set_line_width(stroke.width.max(thinnest));
++            self.ctx
++                .set_line_cap(if stroke.round { "round" } else { "butt" });
++            let dash: js_sys::Array = stroke.dash.iter().map(|&d| JsValue::from(d)).collect();
++            self.ctx.set_line_dash(&dash).ok();
++            self.ctx.begin_path();
++            if stroke.wave {
++                for (px, py) in wave_points(x1, x2, y, font_size) {
++                    self.ctx.line_to(px, py);
++                }
++            } else {
++                self.ctx.move_to(x1, y);
++                self.ctx.line_to(x2, y);
+             }
+-            self.ctx.set_line_dash(&arr).ok();
++            self.ctx.stroke();
+         }
+-        self.ctx.stroke();
+         self.ctx.restore();
+     }
+ }
+diff --git a/src/serializer/hwpx/char_shape_tables/encoding_matrix.rs b/src/serializer/hwpx/char_shape_tables/encoding_matrix.rs
+index 2dd9fa613..f3c8d277c 100644
+--- a/src/serializer/hwpx/char_shape_tables/encoding_matrix.rs
++++ b/src/serializer/hwpx/char_shape_tables/encoding_matrix.rs
+@@ -2319,7 +2319,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "NONE",
+@@ -2327,7 +2327,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "NONE",
+@@ -2335,7 +2335,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "NONE",
+@@ -2343,7 +2343,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "SOLID",
+@@ -2351,7 +2351,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "SOLID",
+@@ -2359,7 +2359,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "SOLID",
+@@ -2367,7 +2367,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "DASH",
+@@ -2375,7 +2375,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "DASH",
+@@ -2383,7 +2383,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "DASH",
+@@ -2391,7 +2391,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "DOT",
+@@ -2399,7 +2399,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "DOT",
+@@ -2407,7 +2407,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "DOT",
+@@ -2415,7 +2415,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "DASH_DOT",
+@@ -2423,7 +2423,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "DASH_DOT",
+@@ -2431,7 +2431,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "DASH_DOT",
+@@ -2439,7 +2439,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "DASH_DOT_DOT",
+@@ -2447,7 +2447,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "DASH_DOT_DOT",
+@@ -2455,7 +2455,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "DASH_DOT_DOT",
+@@ -2463,7 +2463,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "LONG_DASH",
+@@ -2471,7 +2471,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "LONG_DASH",
+@@ -2479,7 +2479,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "LONG_DASH",
+@@ -2487,7 +2487,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "CIRCLE",
+@@ -2495,7 +2495,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "CIRCLE",
+@@ -2503,7 +2503,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "CIRCLE",
+@@ -4815,193 +4815,193 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "NONE",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "NONE",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "NONE",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "SOLID",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "SOLID",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "SOLID",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DOT",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DOT",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DOT",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH_DOT",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH_DOT",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH_DOT",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH_DOT_DOT",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH_DOT_DOT",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH_DOT_DOT",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "LONG_DASH",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "LONG_DASH",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "LONG_DASH",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "CIRCLE",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "CIRCLE",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "CIRCLE",
+         shadow: "CONTINUOUS",
+     },
+@@ -7311,193 +7311,193 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "NONE",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "NONE",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "NONE",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "SOLID",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "SOLID",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "SOLID",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DOT",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DOT",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DOT",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH_DOT",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH_DOT",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH_DOT",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH_DOT_DOT",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH_DOT_DOT",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "DASH_DOT_DOT",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "LONG_DASH",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "LONG_DASH",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "LONG_DASH",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "CIRCLE",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "CIRCLE",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "CIRCLE",
+         shadow: "CONTINUOUS",
+     },
+diff --git a/src/serializer/hwpx/char_shape_tables/line_shape.rs b/src/serializer/hwpx/char_shape_tables/line_shape.rs
+index debd7b712..5538e92a0 100644
+--- a/src/serializer/hwpx/char_shape_tables/line_shape.rs
++++ b/src/serializer/hwpx/char_shape_tables/line_shape.rs
+@@ -15,7 +15,8 @@ pub const LINE_SHAPE_HWPX: [&str; 13] = [
+     "THICK_SLIM",
+     "SLIM_THICK_SLIM",
+     "WAVE",
+-    "DOUBLE_WAVE",
++    // 한/글 2024 는 이 이름만 알아본다. DOUBLE_WAVE 로 적으면 선이 사라진다.
++    "DOUBLEWAVE",
+ ];
+ 
+ /// 선 종류 설명.
+diff --git a/src/serializer/hwpx/header.rs b/src/serializer/hwpx/header.rs
+index af93203f9..8aabb967c 100644
+--- a/src/serializer/hwpx/header.rs
++++ b/src/serializer/hwpx/header.rs
+@@ -573,7 +573,7 @@ fn border_line_type_str(t: BorderLineType) -> &'static str {
+         ThickThinDouble => "THICK_SLIM",
+         ThinThickThinTriple => "SLIM_THICK_SLIM",
+         Wave => "WAVE",
+-        DoubleWave => "DOUBLE_WAVE",
++        DoubleWave => "DOUBLEWAVE",
+         Thick3D => "THICK3D",
+         Thick3DReverse => "THICKREV3D",
+         Thin3D => "3D",
+diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
+index 250913ba7..6b232b836 100644
+--- a/src/serializer/hwpx/shape.rs
++++ b/src/serializer/hwpx/shape.rs
+@@ -959,6 +959,7 @@ pub(crate) fn write_fill_brush<W: Write>(
+             let cx = grad.center_x.to_string();
+             let cy = grad.center_y.to_string();
+             let step = grad.blur.to_string();
++            let color_num = grad.colors.len().to_string();
+             let step_center = grad.step_center.to_string();
+             let alpha = fill_alpha_str(fill.alpha);
+             start_tag(w, "hc:fillBrush")?;
+@@ -971,6 +972,7 @@ pub(crate) fn write_fill_brush<W: Write>(
+                     ("centerX", &cx),
+                     ("centerY", &cy),
+                     ("step", &step),
++                    ("colorNum", &color_num),
+                     ("stepCenter", &step_center),
+                     ("alpha", &alpha),
+                 ],
