@@ -187,7 +187,8 @@ describe.skipIf(!existsSync(POST))('다른 편집 경로의 내어쓰기 유지 
       return [...byLine.entries()].sort((a, b) => a[0] - b[0]).map(([, x]) => Math.round(x * 10) / 10);
     };
     // 첫 줄 폭 567px 은 한/글 2024 PDF 실측과 같다(엔진 패치 0054, 그 전에는 가운뎃점을 넓게 재 572px)
-    const CELL_LINES = [111.5, 205.8];
+    // 두 줄의 시작 차이 95.3px 도 같은 PDF 실측이다(엔진 패치 0065, 그 전에는 가운뎃점 ‧ 를 넓게 재 94.3px)
+    const CELL_LINES = [111.5, 206.8];
 
     it('원본 줄 시작 위치', () => {
       expect(cellStarts(open())).toEqual(CELL_LINES);
