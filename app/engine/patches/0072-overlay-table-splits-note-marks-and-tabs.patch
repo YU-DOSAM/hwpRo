@@ -1,0 +1,2122 @@
+From: hwpRo <305296057+YU-DOSAM@users.noreply.github.com>
+Subject: [PATCH] 글 앞 표의 쪽 나눔, 나뉜 칸의 빈 줄, 각주·미주 번호, 탭 자리를 한/글에 맞춘다
+
+- 글 앞·뒤에 놓은 표가 쪽 아래에서 줄 단위로 나뉜다. 첫 조각은 호스트 문단의 위 간격과 상관없이 문단 윗변에서 시작하고, 표가 붙은 빈 문단은 제 줄 하나를 그대로 둔다.
+- 나뉜 조각은 바깥 위 여백 아래에서 시작하고, 가운데·아래 맞춤은 조각 안에서 한다.
+- 한 문단의 줄 사이에서 쪽이 넘어간 칸에서도 저장된 자리의 빈 줄을 남긴다.
+- 단을 꽉 채운 어울림 표는 제 글자가 든 줄 자리에 놓고 그 줄을 표 아래로 민다. 글 없는 문단에 옆 흐름 표가 여럿이면 뒤 글은 한 번만 내려간다.
+- 앞줄이 표 옆에 놓인 문단의 뒷줄은 표 상자 아래이기만 하면 저장된 자리에서 이어진다.
+- 각주·미주 번호는 본문의 3/4 크기이고 0.21em 올라간다. 굵기를 따르고, 한글은 한글 글꼴로 나머지는 영문 글꼴로 그린다. 글자처럼 놓인 개체와 한 런에 있어도 빠지지 않는다.
+- 줄을 나눌 때 각주·미주 번호의 폭을 센다. 번호는 앞 글자에 붙어 함께 넘어간다.
+- HWP3 파일의 휴먼명조·휴먼고딕·휴먼옛체 굵은 한글을 줄 나눔에서만 0.05em 넓게 센다. HWP5·HWPX 는 그대로다.
+- 저장된 탭 폭을 문단 전체의 탭 차례로 나눠 쓴다. 종전에는 글꼴이 바뀐 런마다 첫 탭 폭부터 다시 썼다.
+- 개요 번호는 구역이 정한 번호 모양을 쓴다.
+---
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+index b5683c80d..972e927bf 100644
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -1146,7 +1146,8 @@ impl DocumentCore {
+     /// 호출자가 하고, 이 헬퍼는 파생 상태 정리만 소유한다.
+     pub(crate) fn rebuild_section_deferred_in_batch(&mut self, sec_idx: usize) {
+         if self.batch_mode {
+-            self.styles = resolve_styles(&self.document.doc_info, self.dpi);
++            self.styles =
++                crate::renderer::style_resolver::resolve_styles_for_document(&self.document, self.dpi);
+             self.mark_section_dirty(sec_idx);
+         } else {
+             self.rebuild_section(sec_idx);
+diff --git a/src/paint/builder.rs b/src/paint/builder.rs
+index d7755bd82..64f7512c0 100644
+--- a/src/paint/builder.rs
++++ b/src/paint/builder.rs
+@@ -610,6 +610,7 @@ mod tests {
+                     base_font_size: 12.0,
+                     font_family: "serif".to_string(),
+                     color: 0x00000000,
++                    bold: false,
+                     section_index: 0,
+                     para_index: 0,
+                     control_index: 0,
+diff --git a/src/paint/json.rs b/src/paint/json.rs
+index 2ab40ee85..b4924d77c 100644
+--- a/src/paint/json.rs
++++ b/src/paint/json.rs
+@@ -802,7 +802,7 @@ impl PaintOp {
+                     ",\"text\":{},\"fontFamily\":{},\"fontSize\":{:.3},\"color\":{}",
+                     json_escape(&marker.text),
+                     json_escape(&marker.font_family),
+-                    (marker.base_font_size * 0.55).max(7.0),
++                    marker.text_style().font_size,
+                     json_escape(&color_ref_to_css(marker.color)),
+                 );
+                 buf.push('}');
+diff --git a/src/render_backend/scenes.rs b/src/render_backend/scenes.rs
+index 07c257a44..c0fdae58b 100644
+--- a/src/render_backend/scenes.rs
++++ b/src/render_backend/scenes.rs
+@@ -296,6 +296,7 @@ fn footnote_marker_node() -> FootnoteMarkerNode {
+         base_font_size: 10.0,
+         font_family: "sans-serif".into(),
+         color: 0,
++        bold: false,
+         section_index: 0,
+         para_index: 0,
+         control_index: 0,
+diff --git a/src/renderer/canvaskit_m07_pack_contract.rs b/src/renderer/canvaskit_m07_pack_contract.rs
+index 3abd75e0f..340828e61 100644
+--- a/src/renderer/canvaskit_m07_pack_contract.rs
++++ b/src/renderer/canvaskit_m07_pack_contract.rs
+@@ -163,6 +163,7 @@ fn op_from_matrix_row(row: &serde_json::Value) -> PaintOp {
+                 base_font_size: row["fontSize"].as_f64().unwrap_or(7.0),
+                 font_family: row["fontFamily"].as_str().unwrap_or("Test").to_string(),
+                 color: 0x0000_0000,
++                bold: false,
+                 section_index: 0,
+                 para_index: 0,
+                 control_index: 0,
+@@ -388,6 +389,7 @@ fn m07_pack_footnote_marker_stays_direct_with_declared_detail() {
+             base_font_size: 8.0,
+             font_family: "Batang".to_string(),
+             color: 0x0000_00ff,
++            bold: false,
+             section_index: 1,
+             para_index: 2,
+             control_index: 3,
+diff --git a/src/renderer/canvaskit_policy.rs b/src/renderer/canvaskit_policy.rs
+index 6c2f4d0f2..1d70108d2 100644
+--- a/src/renderer/canvaskit_policy.rs
++++ b/src/renderer/canvaskit_policy.rs
+@@ -3255,6 +3255,7 @@ mod tests {
+                 base_font_size: 12.0,
+                 font_family: "Test".to_string(),
+                 color: 0x0000_0000,
++                bold: false,
+                 section_index: 0,
+                 para_index: 0,
+                 control_index: 0,
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index a5629a98b..9d56ab084 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -9,7 +9,7 @@ use crate::model::paragraph::{CharShapeRef, ColumnBreakType, LineSeg, Paragraph}
+ use crate::model::style::LineSpacingType;
+ use crate::renderer::layout::{
+     continues_jamo_cluster, estimate_text_width, estimate_text_width_unrounded, hancom_regenerated_space_width,
+-    is_cjk_char, line_font_size, resolved_letter_spacing, resolved_to_text_style, trailing_letter_spacing,
++    is_cjk_char, line_font_size, resolved_letter_spacing, trailing_letter_spacing,
+ };
+ use crate::renderer::layout_frame::{
+     FrameExclusion, FrameRowMetrics, LayoutFrame, ParagraphBox, RowSegment,
+@@ -18,6 +18,23 @@ use crate::renderer::style_resolver::{detect_lang_category, script_font_slot, Re
+ use crate::renderer::{hwpunit_to_px, px_to_hwpunit};
+ use std::ops::Range;
+ 
++/// [hwpRo] 줄을 나눌 때 쓰는 글자 모양. 그릴 때와 폭이 다른 굵은 글은 글꼴 목록 끝에 표시를 붙인다.
++fn resolved_to_text_style(
++    styles: &ResolvedStyleSet,
++    char_style_id: u32,
++    lang_index: usize,
++) -> crate::renderer::TextStyle {
++    let mut style =
++        crate::renderer::layout::resolved_to_text_style(styles, char_style_id, lang_index);
++    if lang_index == 0
++        && styles.char_styles.get(char_style_id as usize).is_some_and(|shape| shape.wraps_wider)
++    {
++        style.font_family.push(',');
++        style.font_family.push_str(crate::renderer::hancom_latin_widths::OLD_HUMAN_FACE);
++    }
++    style
++}
++
+ struct PreparedParagraphKerning {
+     context: std::sync::Arc<crate::renderer::kerning::KerningMeasurementContext>,
+     scalar_styles: Vec<crate::renderer::kerning::KerningParagraphScalarStyle>,
+@@ -1022,7 +1039,7 @@ pub(super) fn compose_horizontal_shaping_handoff(
+     }
+ 
+     let text_chars = para.text.chars().collect::<Vec<_>>();
+-    let inline_controls = flow_inline_controls(para);
++    let inline_controls = flow_inline_controls(para, styles);
+     let projection = prepare_paragraph_projection(
+         para,
+         &text_chars,
+@@ -2411,7 +2428,7 @@ fn reserve_paragraph_head_width(
+     }
+ }
+ 
+-fn flow_inline_controls(para: &Paragraph) -> Vec<FlowInlineControl> {
++fn flow_inline_controls(para: &Paragraph, styles: &ResolvedStyleSet) -> Vec<FlowInlineControl> {
+     let text_len = para.text.chars().count();
+     para.controls
+         .iter()
+@@ -2425,6 +2442,24 @@ fn flow_inline_controls(para: &Paragraph) -> Vec<FlowInlineControl> {
+             if matches!(control, Control::Table(_)) {
+                 return None;
+             }
++            // [hwpRo] 각주·미주 번호도 줄 폭을 쓴다. 앞 글자에 붙어 함께 넘어가고 줄 높이는 바꾸지 않는다.
++            if matches!(control, Control::Footnote(_) | Control::Endnote(_)) {
++                let char_position = char_position.saturating_sub(1);
++                let offset = char_index_to_utf16_offset(para, char_position);
++                let style = para
++                    .char_shapes
++                    .iter()
++                    .rfind(|shape| shape.start_pos <= offset)
++                    .or(para.char_shapes.first())
++                    .map_or(0, |shape| shape.char_shape_id);
++                let width = crate::renderer::layout::note_mark_width(control, styles, style);
++                return (char_position < text_len).then_some(FlowInlineControl {
++                    char_position,
++                    width_hwp: to_hwp(width),
++                    height_hwp: 0,
++                    baseline_distance_hwp: None,
++                });
++            }
+             let (width_hwp, height_hwp) = inline_control_size_hwp(control)?;
+             let baseline_distance_hwp = match control {
+                 Control::Equation(equation) if equation.baseline > 0 => Some(
+@@ -2770,7 +2805,7 @@ fn layout_paragraph_in_frame_impl(
+     // Keep Equation width and height ownership with the current scalar
+     // `FlowInlineControl` path. A non-TAC Picture deliberately contributes no
+     // inline token: it is represented by the caller's exclusion instead.
+-    let inline_controls = flow_inline_controls(para);
++    let inline_controls = flow_inline_controls(para, styles);
+     // [#3128] 프레임이 들여쓰기 추적을 잃던 자리. 종전에는 여기서 `false` 를 박아
+     // 두어, 저장 `LINE_SEG` 가 없는 들여쓴 셀 문단도 글꼴 고유 공백 폭으로 쟀다.
+     // 실측: `76076_regulatory_analysis.hwp` 에서 이 술어를 만족하는 문단이 74 개고,
+@@ -2829,7 +2864,8 @@ fn layout_paragraph_in_frame_impl(
+     // character enlarge the first line box without inventing a second width
+     // accounting path.
+     let terminal_inline_metrics = inline_controls
+-        .is_empty()
++        .iter()
++        .all(|control| control.height_hwp == 0)
+         .then(|| {
+             let height_hwp = inline_control_line_height_hwp(para)?;
+             let baseline_distance_hwp = para
+@@ -3905,7 +3941,7 @@ fn reflow_line_segs_impl(
+ 
+     let text_chars: Vec<char> = para.text.chars().collect();
+     let text_len = text_chars.len();
+-    let inline_controls = flow_inline_controls(para);
++    let inline_controls = flow_inline_controls(para, styles);
+ 
+     // 문단 스타일에서 들여쓰기 및 줄 나눔 설정 조회
+     let para_style = styles.para_styles.get(para.para_shape_id as usize);
+diff --git a/src/renderer/composer/tests.rs b/src/renderer/composer/tests.rs
+index 175a36d9a..b8878755d 100644
+--- a/src/renderer/composer/tests.rs
++++ b/src/renderer/composer/tests.rs
+@@ -991,6 +991,7 @@ fn make_styles_with_font_size(font_size: f64) -> ResolvedStyleSet {
+     use crate::renderer::style_resolver::{ResolvedCharStyle, ResolvedParaStyle, ResolvedStyleSet};
+     ResolvedStyleSet {
+         hwp3_variant: false,
++        outline_numbering_id: 1,
+         char_styles: vec![ResolvedCharStyle {
+             font_size,
+             ratio: 1.0,
+@@ -1525,6 +1526,7 @@ fn test_reflow_lang_aware_mixed() {
+ 
+     let styles = ResolvedStyleSet {
+         hwp3_variant: false,
++        outline_numbering_id: 1,
+         char_styles: vec![ResolvedCharStyle {
+             font_family: "함초롬돋움".to_string(),
+             font_families: vec![
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+index 8e9a4c6f2..161764d4d 100644
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -264,6 +264,26 @@ pub(crate) fn blank_host_square_box_advance_hu(
+         .then_some(height)
+ }
+ 
++/// [hwpRo] 글 앞·뒤에 놓은 표만 붙은 빈 문단이 흐름에서 차지하는 높이(HU).
++/// 표는 자리를 차지하지 않지만 한/글은 그 문단의 빈 줄 하나를 그대로 둔다(2024 실측).
++/// 표가 여럿이면 마지막 표에서 한 번만 준다.
++pub(crate) fn overlay_table_host_line_advance_hu(
++    para: &Paragraph,
++    control_index: usize,
++) -> Option<i32> {
++    let overlay = |control: &Control| {
++        matches!(control, Control::Table(t) if !t.common.treat_as_char
++            && matches!(t.common.text_wrap, TextWrap::BehindText | TextWrap::InFrontOfText))
++    };
++    let [line] = para.line_segs.as_slice() else {
++        return None;
++    };
++    (control_index + 1 == para.controls.len()
++        && para.controls.iter().all(overlay)
++        && para.text.chars().all(|c| c <= '\u{001F}' || c == '\u{FFFC}'))
++    .then_some(line.line_height + line.line_spacing)
++}
++
+ /// [hwpRo] 보이는 글이 없는 문단에 자리차지 표가 둘 이상(또는 글자처럼 놓인 표와 함께) 붙어 있는가.
+ /// 한/글은 표들을 쌓은 뒤 그 아래에 문단의 줄을 두고, 저장된 줄 자리도 그 아래를 가리킨다
+ /// (표가 하나면 문단 시작이다).
+@@ -1243,6 +1263,21 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn blank_host_of_overlay_tables_keeps_its_own_line_once() {
++        let front = || CommonObjAttr {
++            text_wrap: TextWrap::InFrontOfText,
++            ..base_common()
++        };
++        let mut para = host(vec![front(), front()], "", 0);
++        para.line_segs[0].line_height = 1600;
++        para.line_segs[0].line_spacing = 960;
++        assert_eq!(overlay_table_host_line_advance_hu(&para, 0), None);
++        assert_eq!(overlay_table_host_line_advance_hu(&para, 1), Some(2560));
++        let flow = host(vec![front(), base_common()], "", 0);
++        assert_eq!(overlay_table_host_line_advance_hu(&flow, 1), None);
++    }
++
+     #[test]
+     fn blank_host_stack_needs_two_boxes_and_no_visible_text() {
+         let inline = || CommonObjAttr {
+diff --git a/src/renderer/hancom_latin_widths.rs b/src/renderer/hancom_latin_widths.rs
+index c939a1c9b..1328ee3f0 100644
+--- a/src/renderer/hancom_latin_widths.rs
++++ b/src/renderer/hancom_latin_widths.rs
+@@ -74,6 +74,15 @@ pub(crate) fn widens_when_bold(face: &str) -> bool {
+     has_hancom_latin_widths(face) && !face.starts_with("HCI ") && !face.ends_with(" BT")
+ }
+ 
++/// 줄을 나눌 때만 글꼴 목록 끝에 붙여, 굵은 한글을 0.05em 씩 넓게 세게 하는 이름.
++/// 한/글 2024 는 HWP3 문서의 굵은 휴먼명조·휴먼고딕·휴먼옛체를 그렇게 나누고, 그릴 때는 본래 폭으로 그린다.
++/// HWP5·HWPX 는 기록이 옛 글꼴이어도 TTF 로 바꿔 나눌 때도 넓히지 않는다(문서 11개 실측).
++pub(crate) const OLD_HUMAN_FACE: &str = "옛 휴먼 글꼴";
++
++pub(crate) fn is_old_human_face(face: &str) -> bool {
++    matches!(face, "휴먼명조" | "휴먼고딕" | "휴먼옛체")
++}
++
+ /// 옛 글꼴의 '글꼴에 어울리는 빈칸' 폭(1/1000em). 표에 없는 글꼴이면 `None`(한/글 2024 에서 40종 실측).
+ pub(crate) fn hancom_font_space_width(face: &str) -> Option<u16> {
+     hancom_latin_widths(face)?;
+diff --git a/src/renderer/height_cursor.rs b/src/renderer/height_cursor.rs
+index 6f6430d36..c30c97565 100644
+--- a/src/renderer/height_cursor.rs
++++ b/src/renderer/height_cursor.rs
+@@ -1559,6 +1559,7 @@ mod tests {
+     fn styles(spacing_before: f64) -> ResolvedStyleSet {
+         ResolvedStyleSet {
+             hwp3_variant: false,
++            outline_numbering_id: 1,
+             para_styles: vec![ResolvedParaStyle {
+                 spacing_before,
+                 ..Default::default()
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index bf4512cb4..6ca2566df 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -1946,12 +1946,20 @@ fn square_table_control_line_y(
+     para_y: f64,
+     dpi: f64,
+ ) -> Option<f64> {
+-    if !crate::renderer::float_placement::is_para_square_float(&table.common)
++    use crate::renderer::float_placement::is_para_square_float;
++    if !is_para_square_float(&table.common)
+         || !matches!(table.common.vert_align, VertAlign::Top | VertAlign::Inside)
+-        || !para_has_visible_text(para)
+     {
+         return None;
+     }
++    if !para_has_visible_text(para) {
++        // 글 없는 문단에 옆 흐름 표가 여럿이면 둘째부터도 저마다 문단 윗변에서 잰다
++        let follows = para.controls[..control_index]
++            .iter()
++            .any(|c| matches!(c, Control::Table(t) if is_para_square_float(&t.common)));
++        let offset = signed_hwpunit(table.common.vertical_offset).max(0);
++        return follows.then(|| para_y + hwpunit_to_px(offset, dpi));
++    }
+     let line = control_line_seg_index(para, control_index).filter(|line| *line > 0)?;
+     let (first, own) = (para.line_segs.first()?, para.line_segs.get(line)?);
+     // 표를 그 줄 아래로 내려 놓았으면 그 줄은 좁아지지 않고 다음 문단부터 좁아진다
+@@ -1970,6 +1978,78 @@ fn square_table_control_line_y(
+     })
+ }
+ 
++/// [hwpRo] 옆에 글이 들어갈 자리를 남기지 않는 옆 흐름 표가 밀어낸 줄.
++struct PushedLine {
++    /// 표가 붙은 글자가 있어 표 상자 아래로 밀려난 줄
++    line: usize,
++    /// 문단 첫 줄의 윗변
++    text_top: f64,
++    /// 밀려난 줄이 원래 있던 자리. 표 상자의 윗변이다.
++    box_top: f64,
++}
++
++/// 한/글은 단을 꽉 채운 옆 흐름 표를 제 글자가 든 줄의 자리에 놓고 그 줄을 표 상자(바깥 여백 포함)
++/// 아래로 민다(2024 실측). 표를 그 줄 아래로 내려 놓았으면 밀지 않는다. 저장된 줄이 상자 높이만큼
++/// 벌어져 있을 때만 쓴다.
++fn square_table_pushed_line(
++    para: &Paragraph,
++    previous: Option<&Paragraph>,
++    table: &crate::model::table::Table,
++    control_index: usize,
++    para_y: f64,
++    col_area: &LayoutRect,
++    dpi: f64,
++) -> Option<PushedLine> {
++    use crate::renderer::layout_frame::MINIMUM_USABLE_INTERVAL_HWP;
++    let common = &table.common;
++    if !crate::renderer::float_placement::is_para_square_float(common)
++        || !matches!(common.vert_align, VertAlign::Top | VertAlign::Inside)
++        || !para_has_visible_text(para)
++    {
++        return None;
++    }
++    let width = signed_hwpunit(common.width)
++        + i32::from(table.outer_margin_left)
++        + i32::from(table.outer_margin_right);
++    let height = signed_hwpunit(common.height)
++        + i32::from(table.outer_margin_top)
++        + i32::from(table.outer_margin_bottom);
++    let offset = signed_hwpunit(common.vertical_offset).max(0);
++    let line = control_line_seg_index(para, control_index)?;
++    let (first, own) = (para.line_segs.first()?, para.line_segs.get(line)?);
++    let end = |seg: &crate::model::paragraph::LineSeg| {
++        seg.vertical_pos + seg.line_height + seg.line_spacing
++    };
++    // 밀리기 전 자리: 앞줄의 끝, 첫 줄이면 앞 문단의 끝이나 쪽의 위끝
++    let before = match line.checked_sub(1) {
++        Some(above) => end(&para.line_segs[above]),
++        None => previous
++            .and_then(|p| p.line_segs.last())
++            .map(end)
++            .filter(|end| *end <= own.vertical_pos)
++            .unwrap_or(0),
++    };
++    if width <= px_to_hwpunit(col_area.width, dpi) - MINIMUM_USABLE_INTERVAL_HWP
++        || offset >= own.line_height.max(1)
++        || (own.vertical_pos - before - height - offset).abs() > 8
++    {
++        return None;
++    }
++    let pushed = hwpunit_to_px(own.vertical_pos - before, dpi);
++    // 흐름이 이 문단을 저장된 첫 줄 자리에 이미 맞췄는지 본다
++    let stored_top = col_area.y + hwpunit_to_px(first.vertical_pos, dpi);
++    let text_top = if line == 0 && (para_y - stored_top).abs() > (para_y + pushed - stored_top).abs() {
++        para_y + pushed
++    } else {
++        para_y
++    };
++    Some(PushedLine {
++        line,
++        text_top,
++        box_top: text_top + hwpunit_to_px(before - first.vertical_pos + offset, dpi),
++    })
++}
++
+ pub(crate) const ENDNOTE_COLUMN_BOTTOM_BLEED_TOLERANCE_PX: f64 = 24.0;
+ /// [#4318] 마지막 단 split/tail 여유. 24px bleed 는 한 줄(≈12px)을 본문
+ /// 프레임 아래(+14px)에 통째 남긴다. 저장 vpos 수 px 보정만 허용한다.
+@@ -2768,6 +2848,7 @@ mod text_measurement;
+ mod utils;
+ 
+ pub(crate) use paragraph_layout::ensure_min_baseline;
++pub(crate) use paragraph_layout::note_mark_width;
+ pub(crate) use table_layout::border_style_has_diagonal;
+ // [#4149] 셀 커서 fast path 프로브 (document_core::queries::cursor_rect 전용)
+ pub(crate) use table_partial::{PartialTableCellProbe, ProbeCutPlan};
+@@ -8421,10 +8502,13 @@ impl LayoutEngine {
+                         .iter()
+                         .find(|m| m.para_index == cont.para_index);
+                     for r in cont.start_row..row_count {
+-                        let rh = mt
+-                            .and_then(|m| m.row_heights.get(r))
+-                            .copied()
+-                            .unwrap_or(0.0);
++                        let rh = if r == cont.start_row && !cont.start_cut.is_empty() {
++                            self.row_cut_content_height(table, r, &cont.start_cut, &[], styles)
++                        } else {
++                            mt.and_then(|m| m.row_heights.get(r))
++                                .copied()
++                                .unwrap_or(0.0)
++                        };
+                         if cum + rh > room {
+                             break;
+                         }
+@@ -8444,7 +8528,7 @@ impl LayoutEngine {
+                     cont.start_row,
+                     end_row,
+                     true,
+-                    &[],
++                    &cont.start_cut,
+                     &[],
+                     false,
+                     false,
+@@ -9365,6 +9449,15 @@ impl LayoutEngine {
+                     &ctx,
+                     y_offset,
+                 );
++                // [hwpRo] 글 앞·뒤 표가 붙은 빈 문단도 제 줄만큼은 내려간다(typeset 과 같은 판정)
++                if let Some(line) = ctx.paragraphs.get(*para_index).and_then(|para| {
++                    crate::renderer::float_placement::overlay_table_host_line_advance_hu(
++                        para,
++                        *control_index,
++                    )
++                }) {
++                    y_offset += hwpunit_to_px(line, self.dpi);
++                }
+                 // [#5929] 어울림 그림은 흐름 y 를 되돌리므로, 후속 T&B 표가
+                 // 그림 페인트 bbox 를 피할 수 있게 exclusion 을 남긴다.
+                 if let Some(para) = ctx.paragraphs.get(*para_index) {
+@@ -9568,6 +9661,15 @@ impl LayoutEngine {
+             }
+             let table_y_before = y_offset;
+             let tbl_is_square = matches!(t.common.text_wrap, crate::model::shape::TextWrap::Square);
++            let pushed_line = square_table_pushed_line(
++                para,
++                para_index.checked_sub(1).and_then(|i| paragraphs.get(i)),
++                t,
++                control_index,
++                para_y_for_table,
++                col_area,
++                self.dpi,
++            );
+             // [#4533 ⑥] '위 예약' Square float — 저장 사다리가 표 공간을
+             // 앵커 **위**에 예약(직전 문단 저장 끝→호스트 vpos 갭 ≈ 표높이)한
+             // 문서는 한글이 표를 그 공간에, 앵커 줄을 아래에 둔다(아세안
+@@ -9970,7 +10072,9 @@ impl LayoutEngine {
+                 let layer = Self::render_layer_from_common(&t.common, para_index, control_index);
+                 Self::push_layered_paper_children(paper_images, &mut tmp_node, layer);
+             } else {
+-                let square_anchor_y = if !is_tac && tbl_is_square {
++                let square_anchor_y = if let Some(pushed) = &pushed_line {
++                    Some(pushed.box_top)
++                } else if !is_tac && tbl_is_square {
+                     square_wrap_table_line_anchor_y(para, t, para_y_for_table, self.dpi).or_else(
+                         || {
+                             square_table_control_line_y(
+@@ -10051,8 +10155,6 @@ impl LayoutEngine {
+                 } else if !is_tac
+                     && tbl_is_square
+                     && matches!(t.common.vert_rel_to, VertRelTo::Para)
+-                    && (para_has_visible_text(para)
+-                        || crate::renderer::text_anchor_square_table_strip(para).is_some())
+                     && signed_hwpunit(t.common.vertical_offset) > 0
+                 {
+                     // [#5566] 가시 텍스트 host 에 앵커된 어울림(Square) 표의 문단 기준
+@@ -10834,12 +10936,13 @@ impl LayoutEngine {
+                     0.0,
+                     bin_data_content,
+                     Some(tbl_x_right),
++                    pushed_line.as_ref(),
+                 );
+                 // [#1218] 어울림(Square) 호스트 본문이 표보다 길면 커서를 본문 하단까지
+                 // 전진시킨다. 그렇지 않으면 다음 단락이 표 하단(=현재 y_offset)에서 시작해
+                 // 표보다 아래로 내려온 본문 줄과 겹친다(3-09월_교육_통합_2023 4쪽 문26).
+                 // 본문 ≤ 표 인 기존 다수 케이스는 host_text_bottom ≤ y_offset 이라 불변.
+-                if let Some(comp) = composed.get(para_index) {
++                if let Some(comp) = composed.get(para_index).filter(|_| first_square) {
+                     let mut text_h = 0.0;
+                     let mut last_ls = 0.0;
+                     for line in &comp.lines {
+@@ -10866,12 +10969,20 @@ impl LayoutEngine {
+                     wrap_around_paras,
+                     para_index,
+                     self.dpi,
+-                ) {
++                )
++                .filter(|_| first_square)
++                {
+                     let wrap_text_bottom = table_y_before + wrap_bottom;
+                     if wrap_text_bottom > y_offset {
+                         y_offset = wrap_text_bottom;
+                     }
+                 }
++                if let (Some(pushed), Some(last)) = (&pushed_line, para.line_segs.last()) {
++                    // 마지막 줄의 줄 간격은 부른 쪽이 더한다
++                    let height =
++                        last.vertical_pos + last.line_height - para.line_segs[0].vertical_pos;
++                    y_offset = pushed.text_top + hwpunit_to_px(height, self.dpi);
++                }
+             }
+         }
+         // [#5701] 자리차지(TopAndBottom) 표 host 의 저장 사다리가 문단 **내부**
+@@ -11490,9 +11601,16 @@ impl LayoutEngine {
+                         .line_segs
+                         .last()
+                         .map_or(0, |seg| seg.line_spacing.max(0));
++                    // 앞줄이 표 옆에 놓인 문단의 뒷줄은 표 상자 아래이기만 하면 저장된 자리에서 이어진다
++                    let box_end = signed_hwpunit(t.common.vertical_offset).max(0)
++                        + signed_hwpunit(t.common.height)
++                        + i32::from(t.outer_margin_top)
++                        + i32::from(t.outer_margin_bottom);
++                    let below_box = tail.is_some() && following - own >= box_end;
+                     if following > own
+                         && target < y_offset
+-                        && y_offset - target <= hwpunit_to_px(gap, self.dpi) + 0.5
++                        && (below_box
++                            || y_offset - target <= hwpunit_to_px(gap, self.dpi) + 0.5)
+                     {
+                         y_offset = target;
+                     }
+@@ -12343,6 +12461,7 @@ impl LayoutEngine {
+                         content_offset,
+                         bin_data_content,
+                         Some(tbl_x_right),
++                        None,
+                     );
+                 }
+             }
+@@ -13443,6 +13562,7 @@ impl LayoutEngine {
+         // wrap host paragraph 의 외곽선이 이 표 위치까지 둘러싸도록 box 너비를
+         // 확장하기 위해 caller 에서 계산하여 전달한다. None 이면 box 미확장.
+         tbl_x_right: Option<f64>,
++        pushed_line: Option<&PushedLine>,
+     ) {
+         // 이 표에 연관된 어울림 문단만 필터링
+         let related: Vec<_> = wrap_around_paras
+@@ -13538,28 +13658,44 @@ impl LayoutEngine {
+                                 anchor_sw: table_seg.segment_width,
+                                 anchor_image_margin_right: 0,
+                             });
+-                        self.layout_partial_paragraph(
+-                            tree,
+-                            col_node,
+-                            table_para,
+-                            Some(comp),
+-                            styles,
+-                            styles.hwp3_variant
+-                                && self.endnote_para_source_for(table_para_index).is_none(),
+-                            if own_line_starts.is_some() {
+-                                col_area
+-                            } else {
+-                                &wrap_area
+-                            },
+-                            table_y_start,
+-                            start_line,
+-                            text_end_line,
+-                            section_index,
+-                            table_para_index,
+-                            None,
+-                            Some(bin_data_content),
+-                            own_line_starts.as_ref(),
+-                        );
++                        // [hwpRo] 표에 밀려난 줄부터는 표 상자 아래에서 이어진다
++                        let parts = match pushed_line {
++                            Some(pushed) => {
++                                let line = pushed.line.clamp(start_line, text_end_line);
++                                let drop = table_para.line_segs[pushed.line].vertical_pos
++                                    - table_para.line_segs[0].vertical_pos;
++                                let top = pushed.text_top;
++                                vec![
++                                    (top, start_line, line),
++                                    (top + hwpunit_to_px(drop, self.dpi), line, text_end_line),
++                                ]
++                            }
++                            None => vec![(table_y_start, start_line, text_end_line)],
++                        };
++                        for (top, from, to) in parts.into_iter().filter(|part| part.1 < part.2) {
++                            self.layout_partial_paragraph(
++                                tree,
++                                col_node,
++                                table_para,
++                                Some(comp),
++                                styles,
++                                styles.hwp3_variant
++                                    && self.endnote_para_source_for(table_para_index).is_none(),
++                                if own_line_starts.is_some() {
++                                    col_area
++                                } else {
++                                    &wrap_area
++                                },
++                                top,
++                                from,
++                                to,
++                                section_index,
++                                table_para_index,
++                                None,
++                                Some(bin_data_content),
++                                own_line_starts.as_ref(),
++                            );
++                        }
+                         self.border_box_override.set(prev_override);
+                         // 어울림 문단은 항상 ↵ 표시 필요 — 부분 렌더링 시 is_para_end 강제 설정
+                         force_para_end_on_last_run(col_node);
+@@ -13882,11 +14018,50 @@ impl LayoutEngine {
+                     let overlay_cut = col_content
+                         .overlay_cuts
+                         .iter()
+-                        .find(|(pi, ci, _)| *pi == para_index && *ci == control_index)
+-                        .map(
+-                            |(_, _, end_row)| super::layout::table_layout::NestedTableSplit {
++                        .find(|c| c.para_index == para_index && c.control_index == control_index);
++                    if let Some((cut, height)) =
++                        overlay_cut.and_then(|cut| cut.end_row_height.map(|h| (cut, h)))
++                    {
++                        self.layout_partial_table(
++                            tree,
++                            &mut temp_parent,
++                            paragraphs,
++                            para_index,
++                            control_index,
++                            page_content.section_index,
++                            styles,
++                            0,
++                            col_area,
++                            para_y,
++                            bin_data_content,
++                            0,
++                            cut.end_row,
++                            false,
++                            &[],
++                            &cut.end_cut,
++                            false,
++                            false,
++                            Some(height),
++                            None,
++                            0.0,
++                            0.0,
++                            None,
++                            None,
++                            false,
++                            None,
++                        );
++                        let layer = Self::render_layer_from_common(
++                            &table.common,
++                            para_index,
++                            control_index,
++                        );
++                        Self::push_layered_paper_children(paper_images, &mut temp_parent, layer);
++                        continue;
++                    }
++                    let overlay_cut = overlay_cut.map(
++                            |cut| super::layout::table_layout::NestedTableSplit {
+                                 start_row: 0,
+-                                end_row: *end_row,
++                                end_row: cut.end_row,
+                                 visible_height: 0.0,
+                                 flow_height: 0.0,
+                                 offset_within_start: 0.0,
+diff --git a/src/renderer/layout/integration_tests.rs b/src/renderer/layout/integration_tests.rs
+index d372cfa5f..cb415de2f 100644
+--- a/src/renderer/layout/integration_tests.rs
++++ b/src/renderer/layout/integration_tests.rs
+@@ -79,6 +79,7 @@ mod tests {
+ 
+         let styles = ResolvedStyleSet {
+             hwp3_variant: false,
++            outline_numbering_id: 1,
+             char_styles: vec![ResolvedCharStyle::default()],
+             para_styles: vec![ResolvedParaStyle {
+                 border_fill_id: 1,
+@@ -3116,4 +3117,113 @@ mod tests {
+              수 있음, 재검토할 것"
+         );
+     }
++
++    /// 쪽에서 `text` 가 든 줄의 글자 기준선. 빈칸은 세지 않는다.
++    fn baseline_of(nodes: &[&RenderNode], text: &str) -> f64 {
++        let mut lines: std::collections::BTreeMap<i64, String> = Default::default();
++        for node in nodes {
++            if let RenderNodeType::TextRun(run) = &node.node_type {
++                let at = ((node.bbox.y + run.baseline) * 10.0).round() as i64;
++                let line = lines.entry(at).or_default();
++                line.extend(run.text.chars().filter(|c| !c.is_whitespace()));
++            }
++        }
++        let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
++        lines
++            .iter()
++            .find(|(_, line)| line.contains(&text))
++            .map(|(at, _)| *at as f64 / 10.0)
++            .unwrap_or_else(|| panic!("'{text}' 줄이 쪽에 없음"))
++    }
++
++    /// [hwpRo] 글 앞 표가 쪽 아래에서 줄 단위로 나뉘고, 나뉜 칸의 빈 줄과 여백이 남는다.
++    /// 기준선은 한/글 2024 가 같은 문서에서 뽑은 PDF 값이다.
++    #[test]
++    fn split_cells_continue_where_hangul_puts_them() {
++        let Some(core) = load_document("samples/issue4514/sample1-repro.hwp") else {
++            return;
++        };
++        for (page, lines) in [
++            (20, vec![("를 성실히 이행", 95.7)]),
++            (41, vec![("제3조(자료", 839.0), ("제4조(취약", 995.8)]),
++            (42, vec![("제6조(물리", 305.1), ("제10조(반", 775.5)]),
++        ] {
++            let tree = core.build_page_render_tree(page).expect("render tree");
++            let mut nodes = Vec::new();
++            collect_render_nodes(&tree.root, &mut nodes);
++            for (text, hangul) in lines {
++                let ours = baseline_of(&nodes, text);
++                assert!(
++                    (ours - hangul).abs() < 3.0,
++                    "쪽 {page} '{text}': {ours} != {hangul}"
++                );
++            }
++        }
++    }
++
++    /// [hwpRo] 앞줄이 표 옆에 놓인 문단의 뒷줄은 줄 간격을 지키며 이어진다.
++    #[test]
++    fn text_resumes_below_a_side_table_at_its_own_pitch() {
++        let Some(core) = load_document("samples/issue4090/156492236_규제샌드박스_min.hwpx") else {
++            return;
++        };
++        let tree = core.build_page_render_tree(13).expect("render tree");
++        let mut nodes = Vec::new();
++        collect_render_nodes(&tree.root, &mut nodes);
++        let pitch = baseline_of(&nodes, "검 서비스를") - baseline_of(&nodes, "활용한 도심내");
++        assert!((pitch - 29.0).abs() < 0.5, "줄 사이 {pitch}");
++    }
++
++    /// [hwpRo] 미주 번호가 붙은 문단을 고쳐도 번호 폭만큼 줄이 좁다.
++    #[test]
++    fn editing_a_paragraph_with_a_note_number_keeps_its_lines() {
++        let Some(mut core) = load_document("samples/SO-SUEOP.hwp") else {
++            return;
++        };
++        let starts = |core: &crate::document_core::DocumentCore| -> Vec<u32> {
++            core.document().sections[0].paragraphs[519]
++                .line_segs
++                .iter()
++                .map(|seg| seg.text_start)
++                .collect()
++        };
++        let before = starts(&core);
++        assert_eq!(before.len(), 2);
++        let end = core.document().sections[0].paragraphs[519].text.chars().count();
++        core.insert_text_native(0, 519, end, "가").expect("insert");
++        core.delete_text_native(0, 519, end, 1).expect("delete");
++        assert_eq!(starts(&core).len(), 2);
++    }
++
++    /// [hwpRo] 미주 번호는 본문의 3/4 크기로, 한글은 한글 글꼴 · 숫자는 영문 글꼴로 그린다.
++    /// 같은 런에 수식이 있어도 빠지지 않는다.
++    #[test]
++    fn note_number_is_drawn_before_an_inline_equation() {
++        for (path, start, end) in [
++            ("samples/3-11월_실전_통합_2022.hwp", 34.1, 57.2),
++            ("samples/3-11월_실전_통합_2022.hwpx", 34.1, 57.2),
++        ] {
++            let Some(core) = load_document(path) else {
++                continue;
++            };
++            let tree = core.build_page_render_tree(0).expect("render tree");
++            let mut nodes = Vec::new();
++            collect_render_nodes(&tree.root, &mut nodes);
++            let marks: Vec<_> = nodes
++                .iter()
++                .filter_map(|node| match &node.node_type {
++                    RenderNodeType::FootnoteMarker(mark) if mark.para_index == 0 => {
++                        Some((node.bbox, mark))
++                    }
++                    _ => None,
++                })
++                .collect();
++            assert_eq!(marks.len(), 2, "{path}: 한글과 숫자 두 토막");
++            assert_eq!(marks[0].1.text, "문");
++            assert_ne!(marks[0].1.font_family, marks[1].1.font_family);
++            assert!((marks[0].0.x - start).abs() < 1.0, "{path}: {:?}", marks[0].0);
++            let last = marks[1].0;
++            assert!((last.x + last.width - end).abs() < 1.0, "{path}: {last:?}");
++        }
++    }
+ }
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index 9cd2377a1..2b3cbad57 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -1200,6 +1200,99 @@ fn note_marker_text_from_control(ctrl: Option<&Control>, fallback_number: u16) -
+     }
+ }
+ 
++/// [hwpRo] 이 줄보다 앞선 줄들에 든 탭 수. 저장된 탭 폭은 문단 전체의 탭 차례로 놓여 있다.
++fn tabs_before_line(composed: &ComposedParagraph, line_idx: usize) -> usize {
++    if composed.tab_extended.is_empty() {
++        return 0;
++    }
++    composed.lines[..line_idx.min(composed.lines.len())]
++        .iter()
++        .flat_map(|line| &line.runs)
++        .map(|run| run.text.matches('\t').count())
++        .sum()
++}
++
++/// [hwpRo] 본문에 붙는 각주·미주 번호와 그 폭. 번호의 글자 기준선은 상자 아랫변이다.
++/// 번호에 든 한글은 한글 글꼴로, 나머지는 영문 글꼴로 그려 토막이 둘 이상일 수 있다(한/글 2024 실측).
++fn note_marks(
++    control: Option<&Control>,
++    number: u16,
++    styles: &ResolvedStyleSet,
++    char_style_id: u32,
++    (section_index, para_index, control_index): (usize, usize, usize),
++) -> Vec<(FootnoteMarkerNode, f64)> {
++    let lang = |c: char| match c {
++        '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{AC00}'..='\u{D7AF}' => 0,
++        _ => 1,
++    };
++    let text: Vec<char> = note_marker_text_from_control(control, number).chars().collect();
++    text.chunk_by(|a, b| lang(*a) == lang(*b))
++        .map(|piece| {
++            let base = resolved_to_text_style(styles, char_style_id, lang(piece[0]));
++            let mark = FootnoteMarkerNode {
++                number,
++                text: piece.iter().collect(),
++                base_font_size: base.font_size,
++                font_family: base.font_family.clone(),
++                color: base.color,
++                bold: base.bold,
++                section_index,
++                para_index,
++                control_index,
++            };
++            let width = estimate_text_width(&mark.text, &mark.text_style());
++            (mark, width)
++        })
++        .collect()
++}
++
++/// [hwpRo] 줄을 나눌 때 세는 각주·미주 번호의 폭. 그리는 폭과 같다.
++pub(crate) fn note_mark_width(
++    control: &Control,
++    styles: &ResolvedStyleSet,
++    char_style_id: u32,
++) -> f64 {
++    let number = match control {
++        Control::Footnote(note) => note.number,
++        Control::Endnote(note) => note.number,
++        _ => return 0.0,
++    };
++    note_marks(Some(control), number, styles, char_style_id, (0, 0, 0))
++        .iter()
++        .map(|(_, width)| width)
++        .sum()
++}
++
++/// [hwpRo] 번호를 `x` 부터 그려 넣고 그 폭을 돌려준다. `baseline` 은 줄 위에서 본문 기준선까지다.
++fn push_note_marks(
++    tree: &mut PageLayoutContext,
++    parent: &mut RenderNode,
++    marks: Vec<(FootnoteMarkerNode, f64)>,
++    (x, y, baseline): (f64, f64, f64),
++) -> f64 {
++    let mut advance = 0.0;
++    for (mark, width) in marks {
++        let rise = mark.base_font_size * crate::renderer::NOTE_MARK_RISE_EM;
++        let id = tree.next_id();
++        parent.children.push(RenderNode::new(
++            id,
++            RenderNodeType::FootnoteMarker(mark),
++            BoundingBox::new(x + advance, y, width, baseline - rise),
++        ));
++        advance += width;
++    }
++    advance
++}
++
++/// [hwpRo] 저장된 탭 폭에서 이미 지나온 글의 몫을 뺀다
++fn skip_stored_tabs(stored: &mut Vec<[u16; 7]>, tabs: usize) {
++    stored.drain(..tabs.min(stored.len()));
++}
++
++fn count_tabs(chars: &[char]) -> usize {
++    chars.iter().filter(|c| **c == '\t').count()
++}
++
+ fn is_leading_endnote_marker_rendered_as_prefix(
+     para: Option<&Paragraph>,
+     control_index: usize,
+@@ -2611,40 +2704,20 @@ impl LayoutEngine {
+                                 line_run_start = ch_idx;
+                             }
+                             // FootnoteMarker 노드 삽입 (위첨자로 렌더링됨)
+-                            let fn_text = note_marker_text_from_control(
++                            let marks = note_marks(
+                                 para.controls.get(fn_ctrl_idx),
+                                 fn_num,
++                                styles,
++                                current_cs_id,
++                                (section_index, para_index, fn_ctrl_idx),
+                             );
+-                            let base_ts = resolved_to_text_style(styles, current_cs_id, 0);
+-                            let sup_font_size = (base_ts.font_size * 0.55).max(7.0);
+-                            let sup_ts = TextStyle {
+-                                font_size: sup_font_size,
+-                                font_family: base_ts.font_family.clone(),
+-                                ..Default::default()
+-                            };
+-                            let sup_w = estimate_text_width(&fn_text, &sup_ts);
+-                            let run_bbox_h = if wrapped_below_table {
++                            let text_baseline = if wrapped_below_table {
+                                 text_line_baseline
+                             } else {
+                                 baseline_dist
+                             };
+-                            let marker_id = tree.next_id();
+-                            let marker_node = RenderNode::new(
+-                                marker_id,
+-                                RenderNodeType::FootnoteMarker(FootnoteMarkerNode {
+-                                    number: fn_num,
+-                                    text: fn_text,
+-                                    base_font_size: base_ts.font_size,
+-                                    font_family: base_ts.font_family.clone(),
+-                                    color: base_ts.color,
+-                                    section_index,
+-                                    para_index,
+-                                    control_index: fn_ctrl_idx,
+-                                }),
+-                                BoundingBox::new(inline_x, current_y, sup_w, run_bbox_h),
+-                            );
+-                            col_node.children.push(marker_node);
+-                            inline_x += sup_w;
++                            let at = (inline_x, current_y, text_baseline);
++                            inline_x += push_note_marks(tree, col_node, marks, at);
+                             line_run_x = inline_x;
+                         }
+ 
+@@ -3830,8 +3903,8 @@ impl LayoutEngine {
+             }
+         }
+ 
+-        // [Issue #926] Endnote 인라인 마커 — 첫 줄 앞에 일반 텍스트로 emit
+-        // 한컴에서 미주 마커는 위첨자가 아닌 본문 크기 텍스트로 표시
++        // [Issue #926] Endnote 인라인 마커 — 첫 줄 앞에 emit
++        // [hwpRo] 크기와 높이는 본문 중간의 각주·미주 번호와 같다(한/글 2024 실측)
+         let mut endnote_marker_x_advance = 0.0f64;
+         if start_line == 0 {
+             if let Some(p) = para {
+@@ -3856,68 +3929,25 @@ impl LayoutEngine {
+                         ) {
+                             continue;
+                         }
+-                        let marker_text =
+-                            format!("{} ", note_marker_text_from_control(Some(ctrl), en.number));
+                         let first_cs_id = p
+                             .char_shapes
+                             .first()
+-                            .map(|cs| cs.char_shape_id as usize)
++                            .map(|cs| cs.char_shape_id)
+                             .unwrap_or(0);
+-                        let ts = resolved_to_text_style(styles, first_cs_id as u32, 0);
+-                        let marker_w = estimate_text_width(&marker_text, &ts);
+-                        let marker_y = y
+-                            + spacing_before
+-                            + hwpunit_to_px(
+-                                composed
+-                                    .lines
+-                                    .first()
+-                                    .map(|l| l.baseline_distance)
+-                                    .unwrap_or(0),
+-                                self.dpi,
+-                            );
+-                        let marker_x = col_area.x + margin_left + indent;
+-                        let marker_id = tree.next_id();
+-                        let marker_node = RenderNode::new(
+-                            marker_id,
+-                            RenderNodeType::TextRun(TextRunNode {
+-                                text: marker_text,
+-                                style: ts,
+-                                char_shape_id: Some(first_cs_id as u32),
+-                                para_shape_id: Some(composed.para_style_id),
+-                                section_index: Some(section_index),
+-                                para_index: Some(para_index),
+-                                char_start: Some(0),
+-                                cell_context: None,
+-                                is_para_end: false,
+-                                is_line_break_end: false,
+-                                rotation: 0.0,
+-                                is_vertical: false,
+-                                char_overlap: None,
+-                                border_fill_id: 0,
+-                                baseline: hwpunit_to_px(
+-                                    composed
+-                                        .lines
+-                                        .first()
+-                                        .map(|l| l.baseline_distance)
+-                                        .unwrap_or(0),
+-                                    self.dpi,
+-                                ),
+-                                field_marker: FieldMarkerType::None,
+-                                layout_positions: None,
+-                                display_text: None,
+-                            }),
+-                            BoundingBox::new(
+-                                marker_x,
+-                                y + spacing_before,
+-                                marker_w,
+-                                hwpunit_to_px(
+-                                    composed.lines.first().map(|l| l.line_height).unwrap_or(0),
+-                                    self.dpi,
+-                                ),
+-                            ),
++                        let marks = note_marks(
++                            Some(ctrl),
++                            en.number,
++                            styles,
++                            first_cs_id,
++                            (section_index, para_index, ctrl_idx),
++                        );
++                        let baseline = composed.lines.first().map_or(0, |l| l.baseline_distance);
++                        let at = (
++                            col_area.x + margin_left + indent + endnote_marker_x_advance,
++                            y + spacing_before,
++                            hwpunit_to_px(baseline, self.dpi),
+                         );
+-                        col_node.children.push(marker_node);
+-                        endnote_marker_x_advance += marker_w;
++                        endnote_marker_x_advance += push_note_marks(tree, col_node, marks, at);
+                     }
+                 }
+             }
+@@ -5246,7 +5276,7 @@ impl LayoutEngine {
+             // 이미 삽입한 도형 마커 추적
+             let mut shape_marker_inserted = vec![false; shape_markers.len()];
+             // cross-run 탭 감지용 inline_tabs(composed.tab_extended) 커서 — Task #290
+-            let mut inline_tab_cursor_render: usize = 0;
++            let mut inline_tab_cursor_render = tabs_before_line(composed, line_idx);
+             let emit_state = self.emit_line_runs(
+                 tree,
+                 &mut line_node,
+@@ -5970,6 +6000,7 @@ impl LayoutEngine {
+             text_style.available_width = available_width;
+             text_style.text_start_offset = effective_margin_left;
+             text_style.inline_tabs = composed.tab_extended.clone();
++            skip_stored_tabs(&mut text_style.inline_tabs, inline_tab_cursor_render);
+             if pending_right_leader_digit_render {
+                 if run.text.trim().is_empty() {
+                     pending_right_leader_digit_render = true;
+@@ -6225,7 +6256,7 @@ impl LayoutEngine {
+                     &run.text,
+                     &positions,
+                     &text_style,
+-                    &composed.tab_extended,
++                    &text_style.inline_tabs,
+                 );
+             }
+             // 교차 run 오른쪽/가운데 탭 감지 — Task #290:
+@@ -6314,6 +6345,36 @@ impl LayoutEngine {
+                     para_index, line_idx, run_idx, run_char_pos, run_char_end, y, line_height, line_spacing_px, raw_lh, baseline, run_tacs);
+             }
+ 
++            // run 내 각주 위치 수집 (run 내 상대 위치, 각주 번호, fn_positions 인덱스, control 인덱스)
++            // 마지막 run에서는 run_char_end 위치의 각주도 포함 (문단 끝 각주)
++            let is_last = is_last_run_of_line(run_idx);
++            let run_fn_markers: Vec<(usize, u16, usize, usize)> = fn_positions
++                .iter()
++                .enumerate()
++                .filter_map(|(fni, &(fpos, fnum, ctrl_idx))| {
++                    if is_leading_endnote_marker_rendered_as_prefix(
++                        para,
++                        ctrl_idx,
++                        line_idx,
++                        start_line,
++                        fpos,
++                        comp_line.char_start,
++                    ) {
++                        // 미주는 첫 줄 앞에 번호를 이미 그린다.
++                        // 같은 위치의 위첨자 마커를 다시 만들면 `문26)`처럼 제목이 중복된다.
++                        fn_marker_inserted[fni] = true;
++                        return None;
++                    }
++                    let in_range = fpos >= run_char_pos
++                        && (fpos < run_char_end || (is_last && fpos == run_char_end));
++                    if !fn_marker_inserted[fni] && in_range {
++                        Some((fpos - run_char_pos, fnum, fni, ctrl_idx))
++                    } else {
++                        None
++                    }
++                })
++                .collect();
++
+             if run_tacs.is_empty() {
+                 // tac 없음: 기존 렌더링 경로
+                 // 선행 공백 분리
+@@ -6429,36 +6490,6 @@ impl LayoutEngine {
+                 let mut fn_split_extra = 0.0f64; // 각주 마커 삽입으로 인한 추가 폭
+                 let mut emitted_text_width = full_width;
+                 {
+-                    // run 내 각주 위치 수집 (run 내 상대 위치, 각주 번호, fn_positions 인덱스, control 인덱스)
+-                    // 마지막 run에서는 run_char_end 위치의 각주도 포함 (문단 끝 각주)
+-                    let is_last = is_last_run_of_line(run_idx);
+-                    let run_fn_markers: Vec<(usize, u16, usize, usize)> = fn_positions
+-                        .iter()
+-                        .enumerate()
+-                        .filter_map(|(fni, &(fpos, fnum, ctrl_idx))| {
+-                            if is_leading_endnote_marker_rendered_as_prefix(
+-                                para,
+-                                ctrl_idx,
+-                                line_idx,
+-                                start_line,
+-                                fpos,
+-                                comp_line.char_start,
+-                            ) {
+-                                // 미주는 첫 줄 앞에 본문 크기 번호를 별도 TextRun으로 이미 그린다.
+-                                // 같은 위치의 위첨자 마커를 다시 만들면 `문26)`처럼 제목이 중복된다.
+-                                fn_marker_inserted[fni] = true;
+-                                return None;
+-                            }
+-                            let in_range = fpos >= run_char_pos
+-                                && (fpos < run_char_end || (is_last && fpos == run_char_end));
+-                            if !fn_marker_inserted[fni] && in_range {
+-                                Some((fpos - run_char_pos, fnum, fni, ctrl_idx))
+-                            } else {
+-                                None
+-                            }
+-                        })
+-                        .collect();
+-
+                     if run_fn_markers.is_empty() {
+                         // 각주 없음: 기존 방식으로 전체 TextRun 생성
+                         let run_x = x;
+@@ -6544,37 +6575,20 @@ impl LayoutEngine {
+                                 sub_x += seg_w;
+                                 emitted_text_width += seg_w;
+                                 sub_char_offset += rel_pos - seg_start;
++                                skip_stored_tabs(
++                                    &mut text_style.inline_tabs,
++                                    count_tabs(&run_chars[seg_start..rel_pos]),
++                                );
+                             }
+                             // FootnoteMarker 노드
+-                            let fn_text = note_marker_text_from_control(
++                            let marks = note_marks(
+                                 para.and_then(|p| p.controls.get(ctrl_idx)),
+                                 fnum,
++                                styles,
++                                run.char_style_id,
++                                (section_index, para_index, ctrl_idx),
+                             );
+-                            let base_ts = &text_style;
+-                            let sup_size = (base_ts.font_size * 0.55).max(7.0);
+-                            let sup_ts = TextStyle {
+-                                font_size: sup_size,
+-                                font_family: base_ts.font_family.clone(),
+-                                color: base_ts.color,
+-                                ..Default::default()
+-                            };
+-                            let sup_w = estimate_text_width(&fn_text, &sup_ts);
+-                            let fid = tree.next_id();
+-                            let fn_node = RenderNode::new(
+-                                fid,
+-                                RenderNodeType::FootnoteMarker(FootnoteMarkerNode {
+-                                    number: fnum,
+-                                    text: fn_text,
+-                                    base_font_size: base_ts.font_size,
+-                                    font_family: base_ts.font_family.clone(),
+-                                    color: base_ts.color,
+-                                    section_index,
+-                                    para_index,
+-                                    control_index: ctrl_idx,
+-                                }),
+-                                BoundingBox::new(sub_x, y, sup_w, line_height),
+-                            );
+-                            line_node.children.push(fn_node);
++                            let sup_w = push_note_marks(tree, line_node, marks, (sub_x, y, baseline));
+                             sub_x += sup_w;
+                             fn_split_extra += sup_w;
+                             seg_start = rel_pos;
+@@ -6664,6 +6678,17 @@ impl LayoutEngine {
+                 // 글상자(TextBox) 자체와 그 내부 텍스트("개화" 같은)는
+                 // shape_layout 이 inline_shape_position 을 보고 별도 패스에서 렌더하므로 중복되지 않는다.
+ 
++                // [hwpRo] 같은 런에 든 각주·미주 번호도 제 자리에서 글을 끊고 그린다
++                let mut run_tacs = run_tacs;
++                for &(rel, number, fni, ctrl_idx) in &run_fn_markers {
++                    fn_marker_inserted[fni] = true;
++                    let control = para.and_then(|p| p.controls.get(ctrl_idx));
++                    let ids = (section_index, para_index, ctrl_idx);
++                    let marks = note_marks(control, number, styles, run.char_style_id, ids);
++                    run_tacs.push((rel, marks.iter().map(|(_, width)| width).sum(), ctrl_idx));
++                }
++                run_tacs.sort_by_key(|&(rel, _, ctrl_idx)| (rel, ctrl_idx));
++
+                 for &(tac_rel, tac_advance, tac_ci) in &run_tacs {
+                     let (om_l, om_r, om_t, om_b) = para
+                         .and_then(|p| p.controls.get(tac_ci))
+@@ -6677,6 +6702,10 @@ impl LayoutEngine {
+                     if seg_start < tac_rel {
+                         let seg_text: String = run_chars[seg_start..tac_rel].iter().collect();
+                         let mut seg_style = text_style.clone();
++                        skip_stored_tabs(
++                            &mut seg_style.inline_tabs,
++                            count_tabs(&run_chars[..seg_start]),
++                        );
+                         seg_style.line_x_offset = x - col_area.x;
+                         // [Issue #6179] 이 조각의 마지막 탭 뒤에 TAC 개체가 오면,
+                         // 되밀기 폭에 그 개체 폭을 포함시킨다 (조각 경계로 잘려
+@@ -6699,7 +6728,7 @@ impl LayoutEngine {
+                                 &seg_text,
+                                 &positions,
+                                 &seg_style,
+-                                &composed.tab_extended,
++                                &seg_style.inline_tabs,
+                             );
+                         }
+                         let seg_w = estimate_text_width(&seg_text, &seg_style);
+@@ -6747,6 +6776,16 @@ impl LayoutEngine {
+                         x += seg_w;
+                         sub_char_offset += seg_char_count;
+                     }
++                    if let Some(&(_, number, _, _)) =
++                        run_fn_markers.iter().find(|marker| marker.3 == tac_ci)
++                    {
++                        let control = para.and_then(|p| p.controls.get(tac_ci));
++                        let ids = (section_index, para_index, tac_ci);
++                        let marks = note_marks(control, number, styles, run.char_style_id, ids);
++                        x += push_note_marks(tree, line_node, marks, (x, y, baseline));
++                        seg_start = tac_rel;
++                        continue;
++                    }
+                     x += om_l;
+                     // 인라인 이미지 렌더링: 텍스트 흐름 순서에 맞게 이 위치에서 직접 렌더링
+                     if let (Some(p), Some(bdc)) = (para, bin_data_content) {
+@@ -7108,6 +7147,10 @@ impl LayoutEngine {
+                 let remaining: String = run_chars[seg_start..].iter().collect();
+                 if !remaining.is_empty() {
+                     let mut seg_style = text_style.clone();
++                    skip_stored_tabs(
++                        &mut seg_style.inline_tabs,
++                        count_tabs(&run_chars[..seg_start]),
++                    );
+                     seg_style.line_x_offset = x - col_area.x;
+                     if has_tabs && remaining.contains('\t') {
+                         let positions = compute_char_positions(&remaining, &seg_style);
+@@ -7115,7 +7158,7 @@ impl LayoutEngine {
+                             &remaining,
+                             &positions,
+                             &seg_style,
+-                            &composed.tab_extended,
++                            &seg_style.inline_tabs,
+                         );
+                     }
+                     let seg_w = estimate_text_width(&remaining, &seg_style);
+@@ -7665,7 +7708,7 @@ impl LayoutEngine {
+         let mut run_char_pos_est = comp_line.char_start;
+         let mut included_tac_width_in_est = 0.0f64;
+         // cross-run 탭 감지용 inline_tabs(composed.tab_extended) 커서 — Task #290
+-        let mut inline_tab_cursor_est: usize = 0;
++        let mut inline_tab_cursor_est = tabs_before_line(composed, line_idx);
+         for (run_idx_est, run) in comp_line.runs.iter().enumerate() {
+             let run_char_count_est = if run.char_overlap.is_some() {
+                 let chars: Vec<char> = run.text.chars().collect();
+@@ -7681,6 +7724,7 @@ impl LayoutEngine {
+             ts.available_width = available_width;
+             ts.text_start_offset = effective_margin_left;
+             ts.inline_tabs = composed.tab_extended.clone();
++            skip_stored_tabs(&mut ts.inline_tabs, inline_tab_cursor_est);
+             if pending_right_leader_digit_est {
+                 if run.text.trim().is_empty() {
+                     pending_right_leader_digit_est = true;
+@@ -7920,17 +7964,11 @@ impl LayoutEngine {
+                 if fpos >= run_char_pos_est
+                     && (fpos < run_char_end_est || (is_last_run_est && fpos == run_char_end_est))
+                 {
+-                    let fn_text = note_marker_text_from_control(
+-                        para.and_then(|p| p.controls.get(ctrl_idx)),
+-                        fnum,
+-                    );
+-                    let sup_size = (ts.font_size * 0.55).max(7.0);
+-                    let sup_ts = TextStyle {
+-                        font_size: sup_size,
+-                        font_family: ts.font_family.clone(),
+-                        ..Default::default()
+-                    };
+-                    est_x += estimate_text_width(&fn_text, &sup_ts);
++                    let control = para.and_then(|p| p.controls.get(ctrl_idx));
++                    est_x += note_marks(control, fnum, styles, run.char_style_id, (0, 0, ctrl_idx))
++                        .iter()
++                        .map(|(_, width)| width)
++                        .sum::<f64>();
+                 }
+             }
+             run_char_pos_est = run_char_end_est;
+diff --git a/src/renderer/layout/paragraph_layout/issue_2439_lineseg_indent_tests.rs b/src/renderer/layout/paragraph_layout/issue_2439_lineseg_indent_tests.rs
+index 86f02fc55..c708ec600 100644
+--- a/src/renderer/layout/paragraph_layout/issue_2439_lineseg_indent_tests.rs
++++ b/src/renderer/layout/paragraph_layout/issue_2439_lineseg_indent_tests.rs
+@@ -85,6 +85,7 @@ fn synthetic_lineseg_indent_tree() -> crate::renderer::render_tree::PageRenderTr
+     let composed: Vec<_> = paragraphs.iter().map(compose_paragraph).collect();
+     let styles = ResolvedStyleSet {
+         hwp3_variant: false,
++        outline_numbering_id: 1,
+         char_styles: vec![ResolvedCharStyle::default(), ResolvedCharStyle::default()],
+         para_styles: vec![
+             ResolvedParaStyle {
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+index 0025042a9..ec27aec46 100644
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -9762,26 +9762,18 @@ impl LayoutEngine {
+             } else {
+                 f64::INFINITY
+             };
+-            cell.paragraphs.windows(2).any(|pair| {
+-                match (
+-                    pair[0]
+-                        .line_segs
+-                        .iter()
+-                        .rev()
+-                        .find(|seg| !line_seg_is_synthetic(seg)),
+-                    pair[1]
+-                        .line_segs
+-                        .iter()
+-                        .find(|seg| !line_seg_is_synthetic(seg)),
+-                ) {
+-                    (Some(prev), Some(cur)) => {
+-                        let prev_end = prev.vertical_pos.saturating_add(prev.line_height);
+-                        cur.vertical_pos >= 0
+-                            && cur.vertical_pos < prev_end
+-                            && hwpunit_to_px(prev_end, self.dpi) >= frame_floor
+-                    }
+-                    _ => false,
+-                }
++            // [hwpRo] 한 문단의 줄 사이에서 쪽이 넘어간 칸도 같은 증거다.
++            let lines: Vec<_> = cell
++                .paragraphs
++                .iter()
++                .flat_map(|para| &para.line_segs)
++                .filter(|seg| !line_seg_is_synthetic(seg))
++                .collect();
++            lines.windows(2).any(|pair| {
++                let prev_end = pair[0].vertical_pos.saturating_add(pair[0].line_height);
++                pair[1].vertical_pos >= 0
++                    && pair[1].vertical_pos < prev_end
++                    && hwpunit_to_px(prev_end, self.dpi) >= frame_floor
+             })
+         };
+         // [#5880] 칸 전체 저장 사다리가 자명하게 선형-정확한가 — 이웃 문단마다
+@@ -10065,7 +10057,8 @@ impl LayoutEngine {
+                                     let hwpx_exact_slot = !profile.hwpx_stored_layout()
+                                         || profile.hwp5_origin_hwpx()
+                                         || (forward - slot).abs() <= 2;
+-                                    full_line_box
++                                    // [hwpRo] 저장 자리가 제 줄만큼 나아가면 작은 빈 줄도 한/글은 그대로 둔다
++                                    (full_line_box || (forward - slot).abs() <= 2)
+                                         && hwpx_exact_slot
+                                         && next.vertical_pos
+                                             >= seg.vertical_pos.saturating_add(seg.line_height)
+diff --git a/src/renderer/layout/table_partial.rs b/src/renderer/layout/table_partial.rs
+index 940cf0aad..b3f524a68 100644
+--- a/src/renderer/layout/table_partial.rs
++++ b/src/renderer/layout/table_partial.rs
+@@ -3729,6 +3729,21 @@ impl LayoutEngine {
+             } else {
+                 y_start + effective_vertical_offset
+             }
++        } else if self.profile.get().hwpx_stored_layout()
++            && !self.profile.get().hwp5_origin_hwpx()
++            && matches!(
++                table.common.text_wrap,
++                crate::model::shape::TextWrap::InFrontOfText
++            )
++            && matches!(
++            table.common.vert_rel_to,
++            crate::model::shape::VertRelTo::Para
++        ) && !table.common.treat_as_char
++        {
++            // [hwpRo] 글 앞 표는 나뉜 조각도 통째 표처럼 바깥 위 여백 아래에서 시작한다
++            y_start
++                + effective_vertical_offset
++                + hwpunit_to_px(table.outer_margin_top as i32, self.dpi)
+         } else {
+             y_start + effective_vertical_offset
+         };
+diff --git a/src/renderer/layout/tests.rs b/src/renderer/layout/tests.rs
+index ee3eb7ab2..3d6e69435 100644
+--- a/src/renderer/layout/tests.rs
++++ b/src/renderer/layout/tests.rs
+@@ -738,6 +738,7 @@ fn test_layout_with_composed_styles() {
+ 
+     let styles = ResolvedStyleSet {
+         hwp3_variant: false,
++        outline_numbering_id: 1,
+         char_styles: vec![
+             ResolvedCharStyle {
+                 font_family: "함초롬돋움".to_string(),
+@@ -876,6 +877,7 @@ fn test_layout_multi_run_x_position() {
+     let composed: Vec<_> = paragraphs.iter().map(|p| compose_paragraph(p)).collect();
+     let styles = ResolvedStyleSet {
+         hwp3_variant: false,
++        outline_numbering_id: 1,
+         char_styles: vec![
+             ResolvedCharStyle {
+                 font_size: 16.0,
+@@ -964,6 +966,7 @@ fn test_resolved_to_text_style() {
+ 
+     let styles = ResolvedStyleSet {
+         hwp3_variant: false,
++        outline_numbering_id: 1,
+         char_styles: vec![ResolvedCharStyle {
+             font_family: "나눔고딕".to_string(),
+             font_size: 14.0,
+@@ -999,6 +1002,7 @@ fn test_resolved_to_text_style_with_ratio() {
+ 
+     let styles = ResolvedStyleSet {
+         hwp3_variant: false,
++        outline_numbering_id: 1,
+         char_styles: vec![ResolvedCharStyle {
+             font_family: "함초롬돋움".to_string(),
+             font_size: 16.0,
+@@ -1271,6 +1275,7 @@ fn test_layout_table_basic() {
+     // border_fill_id=1은 styles.border_styles[0]을 참조 (1-indexed)
+     let styles = ResolvedStyleSet {
+         hwp3_variant: false,
++        outline_numbering_id: 1,
+         border_styles: vec![ResolvedBorderStyle::default()],
+         ..Default::default()
+     };
+@@ -2001,6 +2006,7 @@ fn test_tac_leading_width_block_table_full_line() {
+     };
+     let styles = ResolvedStyleSet {
+         hwp3_variant: false,
++        outline_numbering_id: 1,
+         char_styles: vec![ResolvedCharStyle {
+             font_size: 20.0,
+             letter_spacing: -1.6,
+@@ -2097,6 +2103,7 @@ fn test_tac_leading_width_inline_table_partial() {
+     };
+     let styles = ResolvedStyleSet {
+         hwp3_variant: false,
++        outline_numbering_id: 1,
+         char_styles: vec![ResolvedCharStyle {
+             font_size: 20.0,
+             ..Default::default()
+@@ -2789,6 +2796,7 @@ fn page_bg_color_and_image_present(is_section_first: bool) -> (bool, bool) {
+ 
+     let styles = ResolvedStyleSet {
+         hwp3_variant: false,
++        outline_numbering_id: 1,
+         border_styles: vec![ResolvedBorderStyle {
+             fill_color: Some(0x00F0F0F0),
+             image_fill: Some(ResolvedImageFill {
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+index 0a3b87fc5..cf53e17d9 100644
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -2,7 +2,7 @@
+ 
+ use super::super::font_metrics_data;
+ use super::super::font_symbol_widths::{font_symbol_width, missing_symbol_width};
+-use super::super::hancom_latin_widths::{hancom_font_space_width, hancom_latin_width, widens_when_bold};
++use super::super::hancom_latin_widths::{hancom_font_space_width, hancom_latin_width, widens_when_bold, OLD_HUMAN_FACE};
+ use super::super::kerning::{ExactFontSourceHandle, KerningRunMeasurement, KerningSourceSession};
+ use super::super::style_resolver::ResolvedStyleSet;
+ use super::super::{TabLeaderInfo, TabStop, TextStyle};
+@@ -1442,7 +1442,10 @@ pub(crate) fn char_width_decision<'a>(
+         && style
+             .font_family
+             .split(',')
+-            .any(|face| widens_when_bold(face.trim()))
++            .any(|face| {
++                widens_when_bold(face.trim())
++                    || (face == OLD_HUMAN_FACE && ('가'..='힣').contains(&c))
++            })
+     {
+         base_width_raw + font_size * 0.05
+     } else {
+@@ -2205,6 +2208,23 @@ mod tests {
+ 
+     /// 한/글 2024 실측: 옛 한/글 글꼴은 진하게에서 글자마다 0.05em 넓어지고 설치 글꼴은 그대로다.
+     /// 고정폭 빈칸(U+2007)은 0.25em 이다.
++    #[test]
++    fn bold_old_human_face_widens_hangul_only() {
++        let width = |face: &str, bold: bool, text: &str| {
++            let style = TextStyle {
++                font_family: face.to_string(),
++                font_size: 100.0,
++                bold,
++                ..Default::default()
++            };
++            estimate_text_width_unrounded(text, &style)
++        };
++        let old = format!("휴먼명조,{OLD_HUMAN_FACE}");
++        assert!((width(&old, true, "가") - width(&old, false, "가") - 5.0).abs() < 0.5);
++        assert_eq!(width(&old, true, "a1)漢"), width(&old, false, "a1)漢"));
++        assert_eq!(width("휴먼명조", true, "가"), width("휴먼명조", false, "가"));
++    }
++
+     #[test]
+     fn hancom_bold_and_fixed_space_widths() {
+         let width = |face: &str, bold: bool, text: &str| {
+diff --git a/src/renderer/layout/utils.rs b/src/renderer/layout/utils.rs
+index 8de00d05a..9d4173444 100644
+--- a/src/renderer/layout/utils.rs
++++ b/src/renderer/layout/utils.rs
+@@ -259,9 +259,11 @@ pub(crate) fn paragraph_head_sample(
+         HeadType::None => return None,
+         HeadType::Outline | HeadType::Number => {
+             let default_outline;
+-            // 개요 번호의 정의는 구역이 정하지만 여기서는 구역을 모른다 — 보통 첫 정의다.
+-            let numbering_id =
+-                resolve_numbering_id(para_style.head_type, para_style.numbering_id, 1);
++            let numbering_id = resolve_numbering_id(
++                para_style.head_type,
++                para_style.numbering_id,
++                styles.outline_numbering_id.max(1),
++            );
+             let numbering = match (numbering_id as usize)
+                 .checked_sub(1)
+                 .and_then(|index| styles.numberings.get(index))
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index 2cdb0046a..4ff5485b5 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -298,6 +298,11 @@ pub const SCRIPT_FONT_SCALE: f64 = 0.64;
+ pub const SUPERSCRIPT_RISE_EM: f64 = 0.44;
+ /// 아래첨자 baseline 하향 이동량 (본문 글꼴 크기 대비 em).
+ pub const SUBSCRIPT_DROP_EM: f64 = 0.12;
++/// [hwpRo] 본문에 붙는 각주·미주 번호의 글꼴 크기 배율. 위첨자 글자 모양보다 크고 덜 올라간다
++/// (한/글 2024 에서 10·14·20·32pt 로 쟀다).
++pub const NOTE_MARK_FONT_SCALE: f64 = 0.75;
++/// 각주·미주 번호의 baseline 상향 이동량 (본문 글꼴 크기 대비 em).
++pub const NOTE_MARK_RISE_EM: f64 = 0.21;
+ 
+ impl TextStyle {
+     /// 위첨자/아래첨자 run 의 **그리기** 글꼴 크기와 baseline 을 계산한다.
+diff --git a/src/renderer/pagination.rs b/src/renderer/pagination.rs
+index f953e38d0..be226d301 100644
+--- a/src/renderer/pagination.rs
++++ b/src/renderer/pagination.rs
+@@ -493,10 +493,23 @@ pub struct ColumnContent {
+     /// 조각을 본문으로 읽는다(실측: `overflow_cell_baseline` 래칫 62 → 63줄).
+     pub overlay_continuations: Vec<OverlayContinuation>,
+     /// [#4568] 이 단에서 잔여 행을 다음 쪽에 넘긴 overlay 표의 **앵커 쪽 컷**.
+-    /// `(para_index, control_index, end_row)` — 앵커 그리기는 `0..end_row` 만 그린다.
++    /// 앵커 그리기는 `0..end_row` 만 그린다.
+     /// 넘긴 행을 앵커 쪽에서도 전부 그리면(bleed) 시각적으로는 클립돼 안 보이지만
+     /// render tree 에 쪽 밖 줄이 남아 `overflow_cell_baseline` 래칫에 계상된다.
+-    pub overlay_cuts: Vec<(usize, usize, usize)>,
++    pub overlay_cuts: Vec<OverlayCut>,
++}
++
++/// [#4568] 쪽 아래에서 잘린 overlay 표의 앵커 쪽 조각.
++#[derive(Debug, Clone)]
++pub struct OverlayCut {
++    pub para_index: usize,
++    pub control_index: usize,
++    /// 이 쪽에 그리는 마지막 행의 다음(exclusive)
++    pub end_row: usize,
++    /// [hwpRo] 마지막 행이 행 안에서 나뉘면 칸마다 이 쪽에 그린 양. 나뉘지 않으면 비어 있다.
++    pub end_cut: Vec<usize>,
++    /// [hwpRo] 마지막 행을 쪽 아래에 맞춘 높이(px)
++    pub end_row_height: Option<f64>,
+ }
+ 
+ /// [#4568] 쪽을 넘긴 overlay 표의 잔여 행 조각.
+@@ -508,6 +521,8 @@ pub struct OverlayContinuation {
+     pub control_index: usize,
+     /// 이 단에서 그릴 첫 행 (inclusive). 앞 쪽이 이미 그린 행 수와 같다.
+     pub start_row: usize,
++    /// [hwpRo] 첫 행이 앞 쪽에서 일부 그려졌으면 칸마다 그린 양
++    pub start_cut: Vec<usize>,
+     /// [#5792] 이 단 최상단에 잔여 행이 차지하는 높이(px). 0 이면 예약하지 않는다.
+     ///
+     /// 뒤따르는 흐름이 잔여 행의 자리를 스스로 만드는 형상(#4514 필러 문단)에서는
+diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
+index 88f53cc2d..0b459dd52 100644
+--- a/src/renderer/render_tree.rs
++++ b/src/renderer/render_tree.rs
+@@ -562,19 +562,21 @@ impl PlaceholderNode {
+     }
+ }
+ 
+-/// 각주/미주 마커 렌더 노드
++/// 각주/미주 마커 렌더 노드. 상자의 아랫변이 번호의 글자 기준선이다.
+ #[derive(Debug, Clone, Serialize)]
+ pub struct FootnoteMarkerNode {
+     /// 각주 번호
+     pub number: u16,
+     /// 위첨자 텍스트 ("1)" 등)
+     pub text: String,
+-    /// 기본 폰트 크기 (본문 크기, 위첨자는 이것의 55%)
++    /// 기본 폰트 크기 (본문 크기, 번호는 이것의 `NOTE_MARK_FONT_SCALE` 배)
+     pub base_font_size: f64,
+     /// 폰트 패밀리
+     pub font_family: String,
+     /// 글자 색
+     pub color: u32,
++    /// 번호가 붙은 자리의 글자가 굵은가
++    pub bold: bool,
+     /// 소속 구역/문단 인덱스
+     pub section_index: usize,
+     pub para_index: usize,
+@@ -582,6 +584,19 @@ pub struct FootnoteMarkerNode {
+     pub control_index: usize,
+ }
+ 
++impl FootnoteMarkerNode {
++    /// 번호를 그릴 글자 모양
++    pub fn text_style(&self) -> super::TextStyle {
++        super::TextStyle {
++            font_size: self.base_font_size * super::NOTE_MARK_FONT_SCALE,
++            font_family: self.font_family.clone(),
++            color: self.color,
++            bold: self.bold,
++            ..Default::default()
++        }
++    }
++}
++
+ /// 양식 개체 렌더 노드
+ #[derive(Debug, Clone, Serialize)]
+ pub struct FormObjectNode {
+diff --git a/src/renderer/skia/renderer.rs b/src/renderer/skia/renderer.rs
+index 9e54b640c..9d3cd3540 100644
+--- a/src/renderer/skia/renderer.rs
++++ b/src/renderer/skia/renderer.rs
+@@ -978,17 +978,12 @@ impl SkiaLayerRenderer {
+                         }
+                         PaintOp::GlyphOutline { .. } => {}
+                         PaintOp::FootnoteMarker { bbox, marker } => {
+-                            let style = crate::renderer::TextStyle {
+-                                font_family: marker.font_family.clone(),
+-                                font_size: (marker.base_font_size * 0.55).max(7.0),
+-                                color: marker.color,
+-                                ..Default::default()
+-                            };
++                            let style = marker.text_style();
+                             text_replay.draw_text(
+                                 &marker.text,
+                                 *bbox,
+                                 &style,
+-                                bbox.height * 0.4,
++                                bbox.height,
+                                 0.0,
+                                 false,
+                                 None,
+@@ -2881,6 +2876,7 @@ mod tests {
+             base_font_size: 18.0,
+             font_family: String::new(),
+             color: 0x00000000,
++            bold: false,
+             section_index: 0,
+             para_index: 0,
+             control_index: 0,
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+index e176ffa18..6f432bac3 100644
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -14,7 +14,7 @@ use crate::model::ColorRef;
+ use crate::renderer::font_rule_layout_name_projection::{
+     find_font_rule_layout_name, GeneratedFontRuleProjection,
+ };
+-use crate::renderer::hancom_latin_widths::has_hancom_latin_widths;
++use crate::renderer::hancom_latin_widths::{has_hancom_latin_widths, is_old_human_face};
+ use crate::renderer::layout::font_space_em;
+ 
+ /// HWP 언어 카테고리 수 (한국어, 영어, 한자, 일본어, 기타, 기호, 사용자)
+@@ -87,6 +87,8 @@ pub struct ResolvedCharStyle {
+     pub shade_color: ColorRef,
+     /// [deepRFP] 언어별 글자 상하 위치(글자 크기의 %, 음수면 위로 — 한/글 `offset`)
+     pub char_offsets: [i8; 7],
++    /// [hwpRo] 줄을 나눌 때만 한글을 0.05em 넓게 세는 굵은 글인지(HWP3 의 휴먼명조·휴먼고딕·휴먼옛체)
++    pub wraps_wider: bool,
+ }
+ 
+ impl Default for ResolvedCharStyle {
+@@ -124,6 +126,7 @@ impl Default for ResolvedCharStyle {
+             kerning: false,
+             shade_color: 0x00FFFFFF,
+             char_offsets: [0; 7],
++            wraps_wider: false,
+         }
+     }
+ }
+@@ -350,6 +353,8 @@ pub struct ResolvedStyleSet {
+     /// [#2070] HWP3 → HWP5 변환본 여부 (Document::is_hwp3_variant 전파).
+     /// 변환본 한정 레거시 폭 규칙(전체 폭) 게이트에 사용.
+     pub hwp3_variant: bool,
++    /// [hwpRo] 제 번호 정의가 없는 개요 문단이 쓰는 정의(1부터) — 구역이 정한다
++    pub outline_numbering_id: u16,
+     /// 한 pagination/edit transaction의 모든 fresh-layout 소비자가 함께 읽는
+     /// exact-font source snapshot. Font payload는 registry의 Arc에 한 번만 있고,
+     /// 스타일 복제는 snapshot owner만 공유한다.
+@@ -372,7 +377,14 @@ pub fn resolve_styles(doc_info: &DocInfo, dpi: f64) -> ResolvedStyleSet {
+ /// is passed separately to consumers that need it.
+ pub(crate) fn resolve_styles_for_document(document: &Document, dpi: f64) -> ResolvedStyleSet {
+     let profile = document.layout_profile();
+-    resolve_styles_with_variant(&document.doc_info, dpi, profile.hwp3_layout())
++    let mut styles = resolve_styles_with_variant(&document.doc_info, dpi, profile.hwp3_layout());
++    styles.outline_numbering_id = document
++        .sections
++        .iter()
++        .map(|section| section.section_def.outline_numbering_id)
++        .find(|id| *id > 0)
++        .unwrap_or(1);
++    styles
+ }
+ 
+ /// [Task #1001] HWP3 → HWP5 변환본 인지하여 ParaShape spacing/margin 추가 보정.
+@@ -396,6 +408,7 @@ pub fn resolve_styles_with_variant(
+         numberings,
+         bullets,
+         hwp3_variant: is_hwp3_variant,
++        outline_numbering_id: 1,
+         kerning_measurement_context: None,
+         horizontal_shaping_context: None,
+     }
+@@ -410,6 +423,20 @@ fn resolve_char_styles(doc_info: &DocInfo, dpi: f64) -> Vec<ResolvedCharStyle> {
+         .collect()
+ }
+ 
++/// HWP3 에서 읽은 글꼴은 원본 레코드(HWP5)도 글꼴 유형 정보(HWPX)도 없다.
++fn is_hwp3_human_face(doc_info: &DocInfo, font_id: u16) -> bool {
++    doc_info
++        .font_faces
++        .first()
++        .and_then(|fonts| fonts.get(font_id as usize))
++        .is_some_and(|font| {
++            font.alt_type == 2
++                && font.raw_data.is_none()
++                && font.type_info.is_none()
++                && is_old_human_face(&font.name)
++        })
++}
++
+ /// 개별 CharShape 해소
+ fn resolve_single_char_style(cs: &CharShape, doc_info: &DocInfo, dpi: f64) -> ResolvedCharStyle {
+     // base_size는 HWPUNIT 단위
+@@ -481,6 +508,7 @@ fn resolve_single_char_style(cs: &CharShape, doc_info: &DocInfo, dpi: f64) -> Re
+         kerning: cs.kerning,
+         shade_color: cs.shade_color,
+         char_offsets: cs.char_offsets,
++        wraps_wider: cs.bold && is_hwp3_human_face(doc_info, cs.font_ids[0]),
+     }
+ }
+ 
+@@ -1112,6 +1140,29 @@ mod tests {
+     }
+ 
+     /// 옛 글꼴 이름을 TTF 로 적은 문서는 한/글처럼 HY 글꼴이나 대체 글꼴로 쓴다.
++    /// [hwpRo] 굵은 휴먼명조는 HWP3 에서 읽었을 때만 줄 나눔에서 넓다.
++    #[test]
++    fn bold_human_myeongjo_wraps_wider_only_from_hwp3() {
++        let wider = |bold: bool, type_info: Option<[u8; 10]>, raw_data: Option<Vec<u8>>| {
++            let doc_info = DocInfo {
++                font_faces: vec![vec![Font {
++                    name: "휴먼명조".to_string(),
++                    alt_type: 2,
++                    type_info,
++                    raw_data,
++                    ..Default::default()
++                }]],
++                ..Default::default()
++            };
++            let shape = CharShape { bold, ..Default::default() };
++            resolve_single_char_style(&shape, &doc_info, 96.0).wraps_wider
++        };
++        assert!(wider(true, None, None));
++        assert!(!wider(false, None, None));
++        assert!(!wider(true, Some([1; 10]), None));
++        assert!(!wider(true, None, Some(vec![0])));
++    }
++
+     #[test]
+     fn old_face_declared_as_ttf_uses_its_ttf_counterpart() {
+         let family = |name: &str, alt_type: u8, substitute: Option<&str>| {
+diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
+index ed385e80e..e2dd3f03c 100644
+--- a/src/renderer/svg.rs
++++ b/src/renderer/svg.rs
+@@ -539,18 +539,8 @@ impl SvgRenderer {
+                 }
+             }
+             RenderNodeType::FootnoteMarker(marker) => {
+-                let sup_size = (marker.base_font_size * 0.55).max(7.0);
+-                let color = color_to_svg(marker.color);
+-                let font_family = if marker.font_family.is_empty() {
+-                    "sans-serif"
+-                } else {
+-                    &marker.font_family
+-                };
+-                let y = node.bbox.y + node.bbox.height * 0.4;
+-                self.output.push_str(&format!(
+-                    "<text x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\" fill=\"{}\">{}</text>\n",
+-                    node.bbox.x, y, escape_xml(font_family), sup_size, color, escape_xml(&marker.text),
+-                ));
++                let baseline = node.bbox.y + node.bbox.height;
++                self.draw_text(&marker.text, node.bbox.x, baseline, &marker.text_style());
+             }
+             RenderNodeType::Rectangle(rect) => {
+                 self.open_shape_transform(&rect.transform, &node.bbox);
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+index 322ee2550..f26c52fe9 100644
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -1309,12 +1309,12 @@ struct TypesetState {
+     ///
+     /// [#5792] `reserve_px` 는 잔여 행이 새 쪽 흐름에서 예약해야 할 높이다 — 뒤따르는
+     /// 흐름이 그 자리를 스스로 만드는 형상(#4514 필러 문단)에서는 0 이다.
+-    pending_overlay_continuations: Vec<(usize, usize, usize, f64)>,
++    pending_overlay_continuations: Vec<crate::renderer::pagination::OverlayContinuation>,
+     /// [#4568] 현재 단에 이어 그릴 overlay 잔여 행 목록. `flush_column` 에서
+     /// `ColumnContent::overlay_continuations` 로 옮긴다.
+     current_column_overlay_continuations: Vec<crate::renderer::pagination::OverlayContinuation>,
+-    /// [#4568] 현재 단의 overlay 표 앵커 컷 — `(para, ctrl, end_row)`.
+-    current_column_overlay_cuts: Vec<(usize, usize, usize)>,
++    /// [#4568] 현재 단의 overlay 표 앵커 컷.
++    current_column_overlay_cuts: Vec<crate::renderer::pagination::OverlayCut>,
+     /// [Task #362] 현재 단에서 표 옆에 배치되는 wrap-around paragraphs.
+     /// flush_column 에서 ColumnContent 로 전달.
+     current_column_wrap_around_paras: Vec<crate::renderer::pagination::WrapAroundPara>,
+@@ -5679,19 +5679,10 @@ impl TypesetState {
+         // z-layer 장식이고, 항목으로 섞으면 이 조각이 단의 첫 항목이 되어
+         // `items.first()` 를 보는 휴리스틱이 조각을 본문으로 읽는다.
+         let mut overlay_top_reserve = 0.0f64;
+-        self.current_column_overlay_continuations.extend(
+-            std::mem::take(&mut self.pending_overlay_continuations)
+-                .into_iter()
+-                .map(|(para_index, control_index, start_row, remaining_px)| {
+-                    overlay_top_reserve = overlay_top_reserve.max(remaining_px);
+-                    crate::renderer::pagination::OverlayContinuation {
+-                        para_index,
+-                        control_index,
+-                        start_row,
+-                        reserve_px: remaining_px,
+-                    }
+-                }),
+-        );
++        for rest in std::mem::take(&mut self.pending_overlay_continuations) {
++            overlay_top_reserve = overlay_top_reserve.max(rest.reserve_px);
++            self.current_column_overlay_continuations.push(rest);
++        }
+         // 잔여 높이를 새 쪽 흐름에 무조건 예약하면 안 된다 — #4514 기제에서 필러
+         // 문단들이 이미 표 높이만큼 흐름 공간을 만들므로 이중 계상이 된다(실측:
+         // 예약 시 48 → 56쪽, 한컴 46쪽에서 더 멀어짐). 그래서 대기열 등록부(#5792
+@@ -20088,12 +20079,32 @@ impl TypesetEngine {
+                                 .position(|cum| *cum > room)
+                                 .map(|i| i.saturating_sub(1))
+                                 .unwrap_or(ft.row_heights.len());
+-                            if first_unfit > 0 && first_unfit < ft.row_heights.len() {
++                            let filled = ft
++                                .cumulative_heights
++                                .get(first_unfit)
++                                .copied()
++                                .unwrap_or(0.0);
++                            // [hwpRo] 한/글은 글 앞·뒤 표도 안 들어가는 행을 쪽 아래에서 나눈다(2024 실측).
++                            let split = self.overlay_row_split(
++                                st.profile,
++                                table,
++                                first_unfit,
++                                room - filled,
++                                styles,
++                            );
++                            let (end_row, next_row) = match &split {
++                                Some((_, cut)) => (
++                                    first_unfit + 1,
++                                    first_unfit + usize::from(cut.is_empty()),
++                                ),
++                                None => (first_unfit, first_unfit),
++                            };
++                            if end_row > 0 && first_unfit < ft.row_heights.len() {
++                                let (end_row_height, cut) =
++                                    split.map_or((None, Vec::new()), |(h, cut)| (Some(h), cut));
+                                 let remaining_px = (ft.effective_height
+-                                    - ft.cumulative_heights
+-                                        .get(first_unfit)
+-                                        .copied()
+-                                        .unwrap_or(0.0))
++                                    - filled
++                                    - end_row_height.unwrap_or(0.0))
+                                 .max(0.0);
+                                 // [#5792] 잔여 행이 놓일 자리를 뒤따르는 흐름이 스스로
+                                 // 만드는가? #4514 형상은 앵커 뒤 빈 필러 문단들이 표
+@@ -20120,25 +20131,41 @@ impl TypesetEngine {
+                                 if std::env::var("RHWP_TABLE_DRIFT").is_ok() {
+                                     eprintln!(
+                                         "OVERLAY_CONT: pi={} ci={} start_row={} remaining={:.1} reserve={:.1} room={:.1}",
+-                                        para_idx, ctrl_idx, first_unfit, remaining_px, reserve_px,
++                                        para_idx, ctrl_idx, next_row, remaining_px, reserve_px,
+                                         room,
+                                     );
+                                 }
+-                                st.pending_overlay_continuations.push((
+-                                    para_idx,
+-                                    ctrl_idx,
+-                                    first_unfit,
+-                                    reserve_px,
+-                                ));
+-                                st.current_column_overlay_cuts.push((
+-                                    para_idx,
+-                                    ctrl_idx,
+-                                    first_unfit,
+-                                ));
++                                if next_row < ft.row_heights.len() {
++                                    st.pending_overlay_continuations.push(
++                                        crate::renderer::pagination::OverlayContinuation {
++                                            para_index: para_idx,
++                                            control_index: ctrl_idx,
++                                            start_row: next_row,
++                                            start_cut: cut.clone(),
++                                            reserve_px,
++                                        },
++                                    );
++                                }
++                                st.current_column_overlay_cuts.push(
++                                    crate::renderer::pagination::OverlayCut {
++                                        para_index: para_idx,
++                                        control_index: ctrl_idx,
++                                        end_row,
++                                        end_cut: cut,
++                                        end_row_height,
++                                    },
++                                );
+                             }
+                         }
+                         // [#4514] 흐름 소비 0 배치 — 이 앵커는 #1955 흡수 대상이 아니다.
+                         st.overlay_shape_shortcut_para = Some(para_idx);
++                        if let Some(line) =
++                            crate::renderer::float_placement::overlay_table_host_line_advance_hu(
++                                para, ctrl_idx,
++                            )
++                        {
++                            st.current_height += hwpunit_to_px(line, self.dpi);
++                        }
+                         continue;
+                     }
+                     let is_column_top = st.current_height < 1.0;
+@@ -22110,6 +22137,37 @@ impl TypesetEngine {
+         }
+     }
+ 
++    /// [hwpRo] 글 앞·뒤 표에서 쪽 아래에 걸린 행을 나눌 자리 — (이 쪽에 그리는 높이, 칸마다 그린 양).
++    /// 글이 모두 들어가면 양은 비어 있고 다음 쪽은 다음 행부터 시작한다.
++    fn overlay_row_split(
++        &self,
++        profile: crate::model::provenance::LayoutCompatibilityProfile,
++        table: &crate::model::table::Table,
++        row: usize,
++        room: f64,
++        styles: &ResolvedStyleSet,
++    ) -> Option<(f64, Vec<usize>)> {
++        use crate::model::table::TablePageBreak;
++        let crossed = table.cells.iter().any(|cell| {
++            let first = cell.row as usize;
++            cell.row_span > 1 && first <= row && row < first + cell.row_span as usize
++        });
++        if crossed || matches!(table.page_break, TablePageBreak::None) {
++            return None;
++        }
++        // 나뉜 표의 아래 끝은 바깥 여백만큼 본문 바닥에서 떨어진다
++        let margins = i32::from(table.outer_margin_top) + i32::from(table.outer_margin_bottom);
++        let band = room - hwpunit_to_px(margins, self.dpi);
++        let engine = crate::renderer::layout::LayoutEngine::new(self.dpi);
++        engine.set_layout_profile(profile);
++        let padding = engine.row_remaining_visible_padding_height(table, row, &[], styles);
++        let cut = engine.advance_row_cut(table, row, &[], band - padding, styles);
++        (cut.consumed_height > 0.0 && cut.consumed_height + padding <= band).then(|| {
++            let end = if cut.fully_consumed { Vec::new() } else { cut.end_cut };
++            (band, end)
++        })
++    }
++
+     /// [deepRFP] 이어지는 조각의 시작 컷이 어느 한 행 칸을 앞 쪽에서 일부만 썼고(0 < 컷 < 칸 유닛 수 — 칸 글줄
+     /// 중간에서 갈린 행) 앞 쪽 조각이 늘인 조각인지(어느 칸도 '늘이지 않는 조각'이 아님 — `cell_cut_piece_is_stale`).
+     /// `block` 이면 컷은 묶음 `[b_start, b_end)` 에 걸친 칸의 (행, 열) 순, 아니면 행 `b_start` 의 한 행 칸 열 순.
+@@ -26017,10 +26075,22 @@ impl TypesetEngine {
+         // 일반 행 강제 배치 경로가 통째로 밀어넣어 본문 초과(예: pi=242 vert_off 38px,
+         // 잔여 65.4px 로 보였으나 실가용 23.4px < 행0 34.9px). 루프 내 page_avail
+         // (host_before_overhead/vert_offset_overhead) 와 동일 overhead 를 가드에도 적용.
++        // [hwpRo] 글 앞 표의 첫 조각은 호스트 문단의 위 간격과 상관없이 문단 윗변에서 시작한다(2024 실측).
++        let host_spacing_before = if st.profile.hwpx_stored_layout()
++            && !st.profile.hwp5_origin_hwpx()
++            && !table.common.treat_as_char
++            && matches!(
++                table.common.text_wrap,
++                crate::model::shape::TextWrap::InFrontOfText
++            ) {
++            0.0
++        } else {
++            ft.host_spacing.before
++        };
+         let (first_frag_overhead, first_frag_outer_bottom) = {
+             let (host_before, fragment_outer_bottom) = partial_rowbreak_fragment_spacing_px(
+                 table,
+-                ft.host_spacing.before,
++                host_spacing_before,
+                 false,
+                 ft.strict_following_plain_text_fit,
+                 crate::renderer::float_placement::native_empty_host_cellbreak_fragment_repeats_outer_margin(
+@@ -26526,7 +26596,7 @@ impl TypesetEngine {
+             table_footnotes: ft.table_footnotes.clone(),
+             footnote_margin: fn_margin,
+             host_spacing_total,
+-            host_spacing_before: ft.host_spacing.before,
++            host_spacing_before,
+             host_spacing_after_only: ft.host_spacing.spacing_after_only,
+             terminal_nested_child_host_line_spacing: native_terminal_child_host_line_spacing(
+                 self.profile.get().hwp5_stored_pagination_layout(),
+diff --git a/src/renderer/web_canvas.rs b/src/renderer/web_canvas.rs
+index 1cb61f810..de78a0906 100644
+--- a/src/renderer/web_canvas.rs
++++ b/src/renderer/web_canvas.rs
+@@ -1103,12 +1103,8 @@ impl WebCanvasRenderer {
+     }
+ 
+     fn render_footnote_marker(&mut self, bbox: &BoundingBox, marker: &FootnoteMarkerNode) {
+-        let sup_size = (marker.base_font_size * 0.55).max(7.0);
+-        let font = format!("{:.1}px {}", sup_size, marker.font_family);
+-        self.ctx.set_font(&font);
+-        self.ctx.set_fill_style_str(&color_to_css(marker.color));
+-        let y = bbox.y + bbox.height * 0.4;
+-        let _ = self.ctx.fill_text(&marker.text, bbox.x, y);
++        let baseline = bbox.y + bbox.height;
++        self.draw_text(&marker.text, bbox.x, baseline, &marker.text_style());
+     }
+ 
+     fn render_raw_svg(&mut self, bbox: &BoundingBox, raw: &RawSvgNode) {
+diff --git a/tests/issue_1139_inline_picture_duplicate.rs b/tests/issue_1139_inline_picture_duplicate.rs
+index 9d18caa40..69ac1331f 100644
+--- a/tests/issue_1139_inline_picture_duplicate.rs
++++ b/tests/issue_1139_inline_picture_duplicate.rs
+@@ -46,17 +46,21 @@ fn render_tree_contains_text(node: &RenderNode, needle: &str) -> bool {
+         .any(|child| render_tree_contains_text(child, needle))
+ }
+ 
++/// 그리는 차례로 이은 글에서 센다. 번호는 글꼴마다 토막이 나뉜다(`문` + `26)`).
+ fn count_render_text_occurrences(node: &RenderNode, needle: &str) -> usize {
+-    let here = match &node.node_type {
+-        RenderNodeType::TextRun(run) => run.text.matches(needle).count(),
+-        RenderNodeType::FootnoteMarker(marker) => marker.text.matches(needle).count(),
+-        _ => 0,
+-    };
+-    here + node
+-        .children
+-        .iter()
+-        .map(|child| count_render_text_occurrences(child, needle))
+-        .sum::<usize>()
++    fn collect(node: &RenderNode, out: &mut String) {
++        match &node.node_type {
++            RenderNodeType::TextRun(run) => out.push_str(&run.text),
++            RenderNodeType::FootnoteMarker(marker) => out.push_str(&marker.text),
++            _ => {}
++        }
++        for child in &node.children {
++            collect(child, out);
++        }
++    }
++    let mut text = String::new();
++    collect(node, &mut text);
++    text.matches(needle).count()
+ }
+ 
+ fn svg_attr_f64(tag: &str, name: &str) -> Option<f64> {
+@@ -418,17 +422,18 @@ fn issue_1293_equation_control_is_not_always_treat_as_char() {
+ 
+ #[test]
+ fn issue_1189_2022_nov_page1_question1_marker_gap_matches_pdf() {
++    // [hwpRo] 한/글 2024: 번호는 본문의 3/4 크기라 x=57.2 에서 끝나고 수식은 x=58.0 에서 시작한다.
+     let bytes = std::fs::read("samples/3-11월_실전_통합_2022.hwp").expect("sample");
+     let doc = HwpDocument::from_bytes(&bytes).expect("parse");
+     let tree = doc.build_page_render_tree(0).expect("page 1 render tree");
+ 
+     let question1_eq = find_equation_bbox(&tree.root, 0, 4).expect("문1 수식");
+     assert!(
+-        question1_eq.x <= 72.0,
++        question1_eq.x <= 60.0,
+         "문1 본문 미주 마커 앞 HWP5 placeholder가 0폭이어야 수식이 한컴/PDF처럼 문항 번호 바로 뒤에 붙음: {question1_eq:?}"
+     );
+     assert!(
+-        question1_eq.x >= 68.0,
++        question1_eq.x >= 56.0,
+         "문1 수식이 문항 번호와 겹치면 안 됨: {question1_eq:?}"
+     );
+ }
